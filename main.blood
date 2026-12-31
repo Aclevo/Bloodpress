@@ -1850,16 +1850,6 @@ fn handle_discussion_post(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> h
     redirect_response("/wp-admin/options-discussion.php?settings-updated=true")
 }
 
-fn handle_placeholder(req: http.Request, mut db: bsqlite.Database, cap: str, active: str, title: str, text: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let user_opt = guard_admin(req, mut db)?
-    let .Some(user) = user_opt else { return login_redirect() }
-    if !role_can(user.role, cap) {
-        return forbidden()
-    }
-    let site = site_title(mut db)?
-    html_response(200, render_placeholder(site, user, active, title, text))
-}
-
 fn theme_apply(mut db: bsqlite.Database, page: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let css = theme_global_css(mut db)?
     let out = page.replace("</head>", "${css}</head>")
@@ -1971,6 +1961,32 @@ fn handle_plugins_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_plugins") {
         return forbidden()
+    }
+    if http.Request.method(req) is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        if form_get(bpairs, "_wpnonce") != nonce("plugins_bulk", user.id) {
+            return forbidden()
+        }
+        let bulk_action = form_get(bpairs, "action")
+        for i in 0..bpairs.len() {
+            match bpairs.get_view(i) {
+                .Some(kv) => {
+                    if kv.0 == "checked[]" {
+                        let pid = plugin_canonical(kv.1.clone())
+                        if pid.len() > 0u64 {
+                            if bulk_action == "activate" {
+                                let _ = set_plugin_active(mut db, pid, true)?
+                            } else if bulk_action == "deactivate" || bulk_action == "delete" {
+                                let _ = set_plugin_active(mut db, pid, false)?
+                            }
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        return redirect_response("/wp-admin/plugins.php?bulk=done&plugin_status=all")
     }
     let action = form_get(pairs, "action")
     if action == "activate" || action == "deactivate" {
@@ -2618,27 +2634,8 @@ fn site_health_checks(mut db: bsqlite.Database) -> (Vec<str>, Vec<str>, Vec<str>
     (crit, rec, pass)
 }
 
-fn health_test_result(name: str, label: str, status: str, description: str) -> http.Response {
-    let badge_label = "Critical"
-    let badge_color = "red"
-    if status == "good" { badge_label = "Good"; badge_color = "green" }
-    if status == "recommended" { badge_label = "Recommended"; badge_color = "orange" }
-    let body = "{\"label\":\"${label}\",\"status\":\"${status}\",\"badge\":{\"label\":\"${badge_label}\",\"color\":\"${badge_color}\"},\"description\":\"${description}\",\"test\":\"${name}\"}"
-    json_ok(body)
-}
-
 fn json_ok(body: str) -> http.Response {
     http.Response.text(200, body.clone()).with_content_type("application/json; charset=UTF-8")
-}
-
-fn site_health_json_list(items: Vec<str>) -> str {
-    let out = "["
-    for i in 0..items.len() {
-        if i > 0u64 { out.push(",") }
-        out.push("\"${items[i]}\"")
-    }
-    out.push("]")
-    out
 }
 
 fn handle_site_health(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {

@@ -2204,11 +2204,6 @@ pub fn render_general_settings(
     admin_shell(site, "General Settings", user, "general", content, 0i64)
 }
 
-pub fn render_placeholder(site: str, user: User, active: str, title: str, text: str) -> str {
-    let content = "<h1>${esc(title)}</h1>\n<div class=\"card\"><p>${esc(text)}</p></div>"
-    admin_shell(site, title, user, active, content, 0i64)
-}
-
 pub struct MediaSettingsValues {
     pub thumbnail_size_w: str,
     pub thumbnail_size_h: str,
@@ -3520,6 +3515,18 @@ pub fn render_site_editor(site: str, user: User) -> str {
               <p>Template preview loaded from Ipsum.</p>
             </div>
           </div>
+          <section id="identity" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Identity</h2>
+            <p>Site title, tagline, and logo come from General Settings and the active theme.</p>
+          </section>
+          <section id="pages" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Pages</h2>
+            <p>Manage published pages and menu locations from the Pages screen.</p>
+          </section>
+          <section id="navigation" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Navigation</h2>
+            <p>Navigation menus are loaded from the active Ipsum theme.</p>
+          </section>
           <section id="styles" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
             <h2>Styles</h2>
             <p>Global Styles</p>
@@ -3877,7 +3884,7 @@ pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, 
           <td><input type="checkbox" name="checked[]" value="${id}"></td>
           <td><strong class="plugin-name">${esc(name)}</strong>
             <div class="plugin-meta">Version ${plugin_version(id.clone())} | By ${esc(plugin_author(id.clone()))} | <span class="plugin-status">${status_label}</span></div>
-            <div class="row-actions"><a href="${action_href}">${action_label}</a> | <a href="/wp-admin/plugins.php?action=delete&amp;plugin=${id}">Delete</a> | <a href="#details-${id}">Show more details</a></div>
+            <div class="row-actions"><a href="${action_href}">${action_label}</a> | <a href="#details-${id}">Show more details</a></div>
             <div class="plugin-details" id="details-${id}">${esc(plugin_description(id.clone()))}</div>
           </td>
           <td>${esc(plugin_description(id.clone()))}</td>
@@ -3904,14 +3911,18 @@ pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, 
         <button type="submit" class="button">Search Plugins</button>
       </form>
     </div>
-    <div style="margin:10px 0;">
-      <select name="action"><option value="-1">Bulk actions</option><option value="activate">Activate</option><option value="deactivate">Deactivate</option><option value="update">Update</option><option value="delete">Delete</option><option value="enable-auto-updates">Enable Auto-updates</option><option value="disable-auto-updates">Disable Auto-updates</option></select>
-      <button type="submit" class="button">Apply</button>
-    </div>
-    <table class="wp-list-table widefat fixed striped">
-      <thead><tr><th>Plugin</th><th>Description</th><th>Automatic Updates</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>
+    <form method="post" action="/wp-admin/plugins.php">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce("plugins_bulk", user.id))}">
+      <input type="hidden" name="bulk" value="1">
+      <div style="margin:10px 0;">
+        <select name="action"><option value="-1">Bulk actions</option><option value="activate">Activate</option><option value="deactivate">Deactivate</option><option value="update">Update</option><option value="delete">Delete</option><option value="enable-auto-updates">Enable Auto-updates</option><option value="disable-auto-updates">Disable Auto-updates</option></select>
+        <button type="submit" class="button">Apply</button>
+      </div>
+      <table class="wp-list-table widefat fixed striped">
+        <thead><tr><th>Plugin</th><th>Description</th><th>Automatic Updates</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </form>
     """
     admin_shell(site, "Plugins", user, "plugins", content, 0i64)
 }
