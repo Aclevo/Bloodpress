@@ -142,7 +142,7 @@ test "phase1 login, cookie, admin guard and logout" {
             let get_login = http.call(.Get, "/wp-login.php")
             assert get_login.status == 200
             let login_html = body_of(get_login)
-            assert index_of(login_html, "Log In ‹ Bloodpress Lab — WordPress") >= 0i64
+            assert index_of(login_html, "Log In ‹ Bloodpress Lab — Bloodpress") >= 0i64
             assert index_of(login_html, "name=\"log\"") >= 0i64
             assert index_of(login_html, "name=\"pwd\"") >= 0i64
             assert index_of(login_html, "Remember Me") >= 0i64
@@ -191,8 +191,8 @@ test "phase1 login, cookie, admin guard and logout" {
             let dash = http.call(.Get, "/wp-admin/", cookie_header(token.clone()))
             assert dash.status == 200
             let dash_html = body_of(dash)
-            assert index_of(dash_html, "Dashboard ‹ Bloodpress Lab — WordPress") >= 0i64
-            assert index_of(dash_html, "Thank you for creating with WordPress.") >= 0i64
+            assert index_of(dash_html, "Dashboard ‹ Bloodpress Lab — Bloodpress") >= 0i64
+            assert index_of(dash_html, "Thank you for creating with Bloodpress.") >= 0i64
             assert index_of(dash_html, "Version 7.2") >= 0i64
 
             let bad_logout = http.call(.Get, "/wp-login.php?action=logout", cookie_header(token.clone()))
@@ -253,14 +253,14 @@ test "phase1 publish and read, draft privacy, ordering and slug generation" {
             let list = http.call(.Get, "/wp-admin/edit.php", cookie.clone())
             assert list.status == 200
             let list_html = body_of(list)
-            assert index_of(list_html, "Posts ‹ Bloodpress Lab — WordPress") >= 0i64
+            assert index_of(list_html, "Posts ‹ Bloodpress Lab — Bloodpress") >= 0i64
             assert index_of(list_html, "My First Post") >= 0i64
             assert index_of(list_html, "Draft") >= 0i64
 
             let edit = http.call(.Get, "/wp-admin/post.php?post=${draft.id}&action=edit", cookie.clone())
             assert edit.status == 200
             let edit_html = body_of(edit)
-            assert index_of(edit_html, "Edit Post ‹ Bloodpress Lab — WordPress") >= 0i64
+            assert index_of(edit_html, "Edit Post ‹ Bloodpress Lab — Bloodpress") >= 0i64
             assert index_of(edit_html, "value=\"My First Post\"") >= 0i64
             assert index_of(edit_html, "value=\"my-first-post\"") >= 0i64
 

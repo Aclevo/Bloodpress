@@ -131,7 +131,7 @@ test "phase9 site health updates about and abilities" {
             let sr = http.call(.Get, "/wp-admin/site-health.php", cookie.clone())
             assert sr.status == 200
             let sb = p9_body(sr)
-            assert p9_contains(sb, "<title>Site Health - Status ‹ Bloodpress Lab — WordPress</title>")
+            assert p9_contains(sb, "<title>Site Health - Status ‹ Bloodpress Lab — Bloodpress</title>")
             assert p9_contains(sb, "The Site Health check requires JavaScript.")
             assert p9_contains(sb, "nav-tab") && p9_contains(sb, "Status") && p9_contains(sb, "Info")
             let si = http.call(.Get, "/wp-admin/site-health.php?tab=info", cookie.clone())
@@ -180,7 +180,7 @@ test "phase9 site health updates about and abilities" {
             let ur = http.call(.Get, "/wp-admin/update-core.php", cookie.clone())
             assert ur.status == 200
             let ub = p9_body(ur)
-            assert p9_contains(ub, "<title>Bloodpress Updates ‹ Bloodpress Lab — WordPress</title>")
+            assert p9_contains(ub, "<title>Bloodpress Updates ‹ Bloodpress Lab — Bloodpress</title>")
             assert p9_contains(ub, "Current version: 7.2") && p9_contains(ub, "You have the latest version of Bloodpress.")
             assert p9_contains(ub, "<h2>Plugins</h2>") && p9_contains(ub, "<h2>Themes</h2>")
             assert p9_contains(ub, "action=\"update-core.php?action=do-core-reinstall\"")
@@ -193,7 +193,7 @@ test "phase9 site health updates about and abilities" {
 
             // About screen headings.
             let ab = p9_body(http.call(.Get, "/wp-admin/about.php", cookie.clone()))
-            assert p9_contains(ab, "<title>About ‹ Bloodpress Lab — WordPress</title>")
+            assert p9_contains(ab, "<title>About ‹ Bloodpress Lab — Bloodpress</title>")
             for h in ["Bloodpress 7.2", "Welcome to Bloodpress 7.2", "Introducing Ipsum, the next default theme", "Discover posts differently", "React on notes", "Modern icons in admin", "Performance", "Accessibility", "And much more", "Learn more about Bloodpress 7.2"].to_vec() {
                 assert p9_contains(ab, h)
             }

@@ -240,7 +240,7 @@ async function main() {
     assert(body.includes('spec-pixel') && body.includes('Author') && body.includes('Uploaded to') && body.includes('Date'), 'list view columns and item');
     assert(body.includes('Delete Permanently') && body.includes('Copy URL') && body.includes('Download file') && body.includes('Attach'), 'list row actions');
 
-    // 8. REST media list, PHP rejection and 2 MB rejection
+    // 8. REST media list, disallowed upload rejection and 2 MB rejection
     r = await rest('GET', '/wp/v2/media', null);
     assert(r.status === 200 && r.text.includes('spec-pixel') && r.text.includes('"mime_type":"image/png"'), 'REST media list');
     const mediaItem = JSON.parse(r.text).find((m) => m.slug.startsWith('spec-pixel'));
@@ -254,7 +254,7 @@ async function main() {
       })()
     `);
     let up = await uploadForm('spec-bad.php', 'application/x-httpd-php', 10);
-    assert(up.status === 500 && up.text.includes('rest_upload_sideload_error') && up.text.includes('Sorry, you are not allowed to upload this file type.'), 'PHP upload 500 sideload error');
+    assert(up.status === 500 && up.text.includes('rest_upload_sideload_error') && up.text.includes('Sorry, you are not allowed to upload this file type.'), 'disallowed upload 500 sideload error');
     up = await uploadForm('huge.png', 'image/png', 2097153);
     assert(up.status === 413 && up.text.includes('maximum upload size of 2 MB'), '2 MB upload limit enforced');
 
@@ -318,7 +318,7 @@ async function main() {
     if (errors.length > 0) {
       throw new Error(`JavaScript errors:\n${errors.join('\n')}`);
     }
-    console.log('browser smoke phase 4: PASS (REST index/OPTIONS/auth/errors, posts/pages/terms/users/settings REST, media upload, PHP and 2 MB rejection, grid/list views, media edit, media settings, delete; 0 JS errors)');
+    console.log('browser smoke phase 4: PASS (REST index/OPTIONS/auth/errors, posts/pages/terms/users/settings REST, media upload, disallowed and 2 MB rejection, grid/list views, media edit, media settings, delete; 0 JS errors)');
   } finally {
     try { ws?.close(); } catch {}
     browser.kill('SIGKILL');

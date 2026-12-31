@@ -351,7 +351,7 @@ fn json_array_join(items: Vec<str>) -> str {
     out
 }
 
-pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let crit: Vec<str> = Vec.new()
     let rec: Vec<str> = Vec.new()
     let pas: Vec<str> = Vec.new()
@@ -395,6 +395,16 @@ pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str ne
     } else {
         crit.push(health_check_item("The REST API encountered an error", "critical", "A self-request to the REST API root returned HTTP ${rest_status}."))
     }
+    (crit, rec, pas)
+}
+
+pub fn site_health_counts(mut db: bsqlite.Database, db_path: str) -> (i64, i64, i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let (crit, rec, pas) = site_health_check_lists(mut db, db_path)?
+    (crit.len().to_i64(), rec.len().to_i64(), pas.len().to_i64())
+}
+
+pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let (crit, rec, pas) = site_health_check_lists(mut db, db_path)?
     "{\"critical\":${json_array_join(crit)},\"recommended\":${json_array_join(rec)},\"passed\":${json_array_join(pas)}}"
 }
 

@@ -134,7 +134,7 @@ fn admin_bar_html(site: str, user: User, edit_post_id: i64, comment_count: i64) 
     let name_esc = esc(user.display_name)
     """
     <div class="admin-bar"><div class="wrap">
-      <a class="wp-logo" href="/wp-admin/">W</a>
+      <a class="wp-logo" href="/wp-admin/">B</a>
       <a href="/">${site_esc}</a>
       <a href="/wp-admin/site-editor.php">Edit Site</a>
       ${bubble}
@@ -568,7 +568,7 @@ priv fn render_login_ex(
     } else {
         ""
     }
-    let doc_title = "Log In ‹ ${esc(site)} — WordPress"
+    let doc_title = "Log In ‹ ${esc(site)} — Bloodpress"
     let site_esc = esc(site)
     let redirect_esc = esc(redirect_to)
     let register_link = if show_register { " | <a href=\"/wp-login.php?action=register\">Register</a>" } else { "" }
@@ -658,7 +658,7 @@ pub fn admin_shell(
     content: str,
     pending_comments: i64,
 ) -> str {
-    let doc_title = "${esc(page_title)} ‹ ${esc(site)} — WordPress"
+    let doc_title = "${esc(page_title)} ‹ ${esc(site)} — Bloodpress"
     let site_esc = esc(site)
     let name_esc = esc(user.display_name)
     let initial = esc(user.display_name[0..1].clone())
@@ -705,7 +705,7 @@ pub fn admin_shell(
     } else { "" }
     let tools_act = if active == "tools" || active == "import" || active == "export" || active == "privacy-export" || active == "privacy-erase" || active == "theme-editor" || active == "plugin-editor" { "active" } else { "" }
     let tools_menu = if is_admin {
-        "<a class=\"${if active == "tools" { "active" } else { "" }}\" href=\"/wp-admin/tools.php\">Available Tools</a><a class=\"${if active == "import" { "active" } else { "" }}\" href=\"/wp-admin/import.php\">Import</a><a class=\"${if active == "export" { "active" } else { "" }}\" href=\"/wp-admin/export.php\">Export</a><a class=\"${tools_act}\" href=\"/wp-admin/site-health.php\">Site Health <span class=\"awaiting-mod site-health-count\">2</span></a><a class=\"${if active == "privacy-export" { "active" } else { "" }}\" href=\"/wp-admin/export-personal-data.php\">Export Personal Data</a><a class=\"${if active == "privacy-erase" { "active" } else { "" }}\" href=\"/wp-admin/erase-personal-data.php\">Erase Personal Data</a><a class=\"${if active == "theme-editor" { "active" } else { "" }}\" href=\"/wp-admin/theme-editor.php\">Theme File Editor</a><a class=\"${if active == "plugin-editor" { "active" } else { "" }}\" href=\"/wp-admin/plugin-editor.php\">Plugin File Editor</a>"
+        "<a class=\"${if active == "tools" { "active" } else { "" }}\" href=\"/wp-admin/tools.php\">Available Tools</a><a class=\"${if active == "import" { "active" } else { "" }}\" href=\"/wp-admin/import.php\">Import</a><a class=\"${if active == "export" { "active" } else { "" }}\" href=\"/wp-admin/export.php\">Export</a><a class=\"${tools_act}\" href=\"/wp-admin/site-health.php\">Site Health <span class=\"awaiting-mod site-health-count\" style=\"display:none\"></span></a><a class=\"${if active == "privacy-export" { "active" } else { "" }}\" href=\"/wp-admin/export-personal-data.php\">Export Personal Data</a><a class=\"${if active == "privacy-erase" { "active" } else { "" }}\" href=\"/wp-admin/erase-personal-data.php\">Erase Personal Data</a><a class=\"${if active == "theme-editor" { "active" } else { "" }}\" href=\"/wp-admin/theme-editor.php\">Theme File Editor</a><a class=\"${if active == "plugin-editor" { "active" } else { "" }}\" href=\"/wp-admin/plugin-editor.php\">Plugin File Editor</a>"
     } else { "" }
     let settings_menu = if is_admin {
         "<a class=\"${if active == "general" { "active" } else { "" }}\" href=\"/wp-admin/options-general.php\">General</a><a class=\"${if active == "connectors" { "active" } else { "" }}\" href=\"/wp-admin/options-connectors.php\">Connectors</a><a class=\"${if active == "writing" { "active" } else { "" }}\" href=\"/wp-admin/options-writing.php\">Writing</a><a class=\"${if active == "reading" { "active" } else { "" }}\" href=\"/wp-admin/options-reading.php\">Reading</a><a class=\"${if active == "discussion" { "active" } else { "" }}\" href=\"/wp-admin/options-discussion.php\">Discussion</a><a class=\"${if active == "media-settings" { "active" } else { "" }}\" href=\"/wp-admin/options-media.php\">Media</a><a class=\"${if active == "permalinks" { "active" } else { "" }}\" href=\"/wp-admin/options-permalink.php\">Permalinks</a><a class=\"${if active == "privacy" { "active" } else { "" }}\" href=\"/wp-admin/options-privacy.php\">Privacy</a>"
@@ -713,7 +713,7 @@ pub fn admin_shell(
     let is_dashboard = active == "dashboard"
     let is_list = active == "posts" || active == "pages" || active == "comments" || active == "users" || active == "media"
     let screen_widgets = if is_dashboard {
-        "<label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_site_health\" name=\"dashboard_site_health\" checked> Site Health Status</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_right_now\" name=\"dashboard_right_now\" checked> At a Glance</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_activity\" name=\"dashboard_activity\" checked> Activity</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_quick_press\" name=\"dashboard_quick_press\" checked> Quick Draft</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_primary\" name=\"dashboard_primary\" checked> WordPress Events and News</label>"
+        "<label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_site_health\" name=\"dashboard_site_health\" checked> Site Health Status</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_right_now\" name=\"dashboard_right_now\" checked> At a Glance</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_activity\" name=\"dashboard_activity\" checked> Activity</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_quick_press\" name=\"dashboard_quick_press\" checked> Quick Draft</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_primary\" name=\"dashboard_primary\" checked> Bloodpress Events and News</label>"
     } else if active == "privacy-export" || active == "privacy-erase" {
         "<label><input type=\"checkbox\" checked name=\"email\"> Email</label><label><input type=\"checkbox\" checked name=\"status\"> Status</label><label><input type=\"checkbox\" checked name=\"created_timestamp\"> Created</label><label><input type=\"checkbox\" checked name=\"next_steps\"> Next Steps</label>"
     } else if is_list {
@@ -741,7 +741,7 @@ pub fn admin_shell(
     </head>
     <body class="wp-admin wp-core-ui">
     <div id="adminbar">
-      <a class="wp-logo" href="/wp-admin/" title="WordPress">W</a>
+      <a class="wp-logo" href="/wp-admin/" title="Bloodpress">B</a>
       <a href="/">${site_esc}</a>
       <a href="/wp-admin/site-editor.php">Edit Site</a>
       <a href="/wp-admin/edit-comments.php">Comments ${bubble}</a>
@@ -782,7 +782,29 @@ pub fn admin_shell(
       ${content}
       </main>
     </div>
-    <footer class="admin-footer"><p>Thank you for creating with WordPress.</p><p>Version 7.2</p></footer>
+    <footer class="admin-footer"><p>Thank you for creating with Bloodpress.</p><p>Version 7.2</p></footer>
+    <script>
+    (function () {
+        var meta = document.querySelector('meta[name="wp-api-nonce"]');
+        var nonce = meta ? meta.getAttribute('content') : '';
+        var badge = document.querySelector('.site-health-count');
+        if (!badge || !nonce) { return; }
+        fetch('/index.php?rest_route=' + encodeURIComponent('/wp-site-health/v1/checks'), {
+            credentials: 'same-origin',
+            headers: { 'X-WP-Nonce': nonce }
+        }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+            if (!data) { return; }
+            var crit = data.critical || [];
+            if (crit.length > 0) {
+                badge.textContent = String(crit.length);
+                badge.style.display = '';
+            } else {
+                badge.textContent = '';
+                badge.style.display = 'none';
+            }
+        }).catch(function () {});
+    })();
+    </script>
     </body>
     </html>
     """
@@ -799,7 +821,17 @@ pub fn render_dashboard(
     pending_n: i64,
     recent_posts: Vec<Post>,
     recent_comments: Vec<Comment>,
+    health_critical: i64,
+    health_recommended: i64,
 ) -> str {
+    let health_state = if health_critical > 0i64 {
+        let word = if health_critical == 1i64 { "critical issue" } else { "critical issues" }
+        "${health_critical} ${word}"
+    } else {
+        "No issues found"
+    }
+    let rec_word = if health_recommended == 1i64 { "recommended improvement" } else { "recommended improvements" }
+    let health_summary = "Site Health: <strong>${health_state}</strong> · <strong>${health_recommended} ${rec_word}</strong>"
     let recent_html: str = ""
     let n = if recent_posts.len() > 5u64 { 5u64 } else { recent_posts.len() }
     for i in 0..n {
@@ -820,7 +852,7 @@ pub fn render_dashboard(
     <h1>Dashboard</h1>
     <div id="dashboard-widgets">
     <div class="card welcome-panel" id="dashboard_welcome">
-      <h2>Welcome to WordPress!</h2>
+      <h2>Welcome to Bloodpress!</h2>
       <p>You have <strong>${total}</strong> posts, <strong>${pages_n}</strong> pages, and <strong>${comments_n}</strong> comments.</p>
       <div class="welcome-cards" style="display:flex;gap:12px;flex-wrap:wrap;">
         <div class="card" style="flex:1;min-width:180px;"><h3>Author rich content with blocks and patterns</h3><p>Use the block editor to build posts and pages.</p></div>
@@ -832,7 +864,7 @@ pub fn render_dashboard(
     </div>
     <div class="card" id="dashboard_site_health">
       <h2>Site Health Status</h2>
-      <p class="site-health-status">Site Health is <strong>Should be improved</strong>.</p>
+      <p class="site-health-status">${health_summary}</p>
       <p><a href="/wp-admin/site-health.php">View Site Health</a></p>
     </div>
     <div class="card" id="dashboard_right_now">
@@ -857,8 +889,8 @@ pub fn render_dashboard(
       </form>
     </div>
     <div class="card" id="dashboard_primary">
-      <h2>WordPress Events and News</h2>
-      <p>The WordPress Events and News feeds require JavaScript. An error occurred. Please try again.</p>
+      <h2>Bloodpress Events and News</h2>
+      <p>The Bloodpress Events and News feeds require JavaScript. An error occurred. Please try again.</p>
       <form method="post" action="/wp-admin/index.php">
         <label>Location <input type="text" name="community-events-location" id="community-events-location" value=""></label>
       </form>
@@ -1808,7 +1840,7 @@ pub fn render_install_language() -> str {
       </form>
     </div>
     """
-    installer_shell("WordPress › Installation", content)
+    installer_shell("Bloodpress › Installation", content)
 }
 
 priv fn render_install_details(language: str, title: str, user_name: str, email: str, error: str) -> str {
@@ -1831,11 +1863,11 @@ priv fn render_install_details(language: str, title: str, user_name: str, email:
         <tr><th><label for="admin_email">Your Email</label></th><td><input type="email" name="admin_email" id="admin_email" value="${esc(email)}"></td></tr>
         <tr><th>Search Engine Visibility</th><td><label class="check"><input type="checkbox" name="blog_public" value="0" checked> Discourage search engines from indexing this site</label></td></tr>
         </table>
-        <p><button type="submit" name="submit" value="Install WordPress" class="button">Install WordPress</button></p>
+        <p><button type="submit" name="submit" value="Install Bloodpress" class="button">Install Bloodpress</button></p>
       </form>
     </div>
     """
-    installer_shell("WordPress › Installation", content)
+    installer_shell("Bloodpress › Installation", content)
 }
 
 pub fn render_install_success(site_title: str, username: str, password: str, generated: bool) -> str {
@@ -1847,7 +1879,7 @@ pub fn render_install_success(site_title: str, username: str, password: str, gen
     let content = """
     <h1>Success!</h1>
     <div class="card">
-      <p>WordPress has been installed. Thank you, and enjoy!</p>
+      <p>Bloodpress has been installed. Thank you, and enjoy!</p>
       <table>
         <tr><th>Username</th><td>${esc(username)}</td></tr>
         <tr><th>Password</th><td>${esc(password)}<p class="help">${esc(pw_line)}</p></td></tr>
@@ -1855,7 +1887,7 @@ pub fn render_install_success(site_title: str, username: str, password: str, gen
       <p><a class="button" href="/wp-login.php" style="display:inline-block;text-decoration:none;">Log In</a></p>
     </div>
     """
-    installer_shell("WordPress › Installation", content)
+    installer_shell("Bloodpress › Installation", content)
 }
 
 fn auth_shell(site: str, doc_title: str, content: str) -> str {
@@ -1884,7 +1916,7 @@ pub fn render_lost_password(site: str, error: str, notice: str) -> str {
     } else if notice.len() > 0u64 {
         "<div class=\"notice notice-info\"><p>${esc(notice)}</p></div>"
     } else { "" }
-    let doc_title = "Lost Password ‹ ${esc(site)} — WordPress"
+    let doc_title = "Lost Password ‹ ${esc(site)} — Bloodpress"
     let content = """
     ${msg}
     <h1>Lost Password</h1>
@@ -1903,7 +1935,7 @@ pub fn render_register(site: str, error: str) -> str {
     let msg = if error.len() > 0u64 {
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
     } else { "" }
-    let doc_title = "Registration Form ‹ ${esc(site)} — WordPress"
+    let doc_title = "Registration Form ‹ ${esc(site)} — Bloodpress"
     let content = """
     ${msg}
     <h1>Registration Form</h1>
@@ -2187,7 +2219,7 @@ pub fn render_general_settings(
         <tr><th><label for="blogname">Site Title</label></th><td><input type="text" name="blogname" id="blogname" value="${esc(cfg.blogname)}"></td></tr>
         <tr><th><label for="blogdescription">Tagline</label></th><td><input type="text" name="blogdescription" id="blogdescription" value="${esc(cfg.blogdescription)}"></td></tr>
         <tr><th>Site Icon</th><td><p>Site Icon controls are not available in this phase.</p></td></tr>
-        <tr><th><label for="siteurl">WordPress Address (URL)</label></th><td><input type="text" name="siteurl" id="siteurl" value="${esc(cfg.siteurl)}"></td></tr>
+        <tr><th><label for="siteurl">Bloodpress Address (URL)</label></th><td><input type="text" name="siteurl" id="siteurl" value="${esc(cfg.siteurl)}"></td></tr>
         <tr><th><label for="home">Site Address (URL)</label></th><td><input type="text" name="home" id="home" value="${esc(cfg.home)}"></td></tr>
         <tr><th><label for="new_admin_email">Administration Email Address</label></th><td><input type="email" name="new_admin_email" id="new_admin_email" value="${esc(cfg.new_admin_email)}"><p style=\"color:#50575e;font-size:12px;\">Confirmation e-mail is required before this address becomes active.</p></td></tr>
         <tr><th>Membership</th><td><label><input type="checkbox" name="users_can_register" value="1"${reg_chk}> Anyone can register</label></td></tr>
@@ -3565,7 +3597,7 @@ pub fn render_site_editor(site: str, user: User) -> str {
     <script>${site_editor_js()}</script>
     """
     let out = admin_shell(site, "Site Editor", user, "", content, 0i64)
-    let titled = out.replace("<title>Site Editor ‹ ${esc(site)} — WordPress</title>", "<title>Index ‹ Template ‹ ${esc(site)} ‹ Editor — WordPress</title>")
+    let titled = out.replace("<title>Site Editor ‹ ${esc(site)} — Bloodpress</title>", "<title>Index ‹ Template ‹ ${esc(site)} ‹ Editor — Bloodpress</title>")
     titled.replace("<body class=\"wp-admin wp-core-ui\">", "<body class=\"wp-admin wp-core-ui site-editor-php block-editor-page wp-theme-ipsum\">")
 }
 
@@ -3993,9 +4025,9 @@ pub fn render_wp_error(message: str) -> str {
     """
     <!DOCTYPE html>
     <html lang="en-US">
-    <head><meta charset="utf-8"><title>WordPress › Error</title></head>
+    <head><meta charset="utf-8"><title>Bloodpress › Error</title></head>
     <body class="error-page">
-      <h1>WordPress › Error</h1>
+      <h1>Bloodpress › Error</h1>
       <p>${esc(message)}</p>
     </body>
     </html>
@@ -4256,7 +4288,7 @@ pub fn render_tools(site: str, user: User) -> str {
 }
 
 pub fn render_import(site: str, user: User) -> str {
-    let importers = ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "WordPress"]
+    let importers = ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "Bloodpress"]
     let rows = ""
     for i in 0..importers.len() {
         let n = importers[i]
@@ -4265,7 +4297,7 @@ pub fn render_import(site: str, user: User) -> str {
     }
     let content = """
     <h1>Import</h1>
-    <p>If you have posts or comments in another system, WordPress can import those into this site. To get started, choose a system to import from below:</p>
+    <p>If you have posts or comments in another system, Bloodpress can import those into this site. To get started, choose a system to import from below:</p>
     <table class="wp-list-table"><thead><tr><th>Importer</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
     <p>If the importer you need is not listed, search the plugin directory to see if one is available.</p>
     <p><a href="/wp-admin/plugin-install.php?tab=search&type=term&s=importer">Search the plugin directory</a></p>
@@ -4313,7 +4345,7 @@ pub fn render_export(site: str, user: User, months: Vec<str>, cats: Vec<Term>, u
     let ate = export_month_select("attachment_end_date", "attachment_end_date", months)
     let content = """
     <h1>Export</h1>
-    <p>Export your site content as a WordPress eXtended RSS (WXR) file.</p>
+    <p>Export your site content as a Bloodpress eXtended RSS (WXR) file.</p>
     <form method="get" action="/wp-admin/export.php" class="card">
       <input type="hidden" name="download" value="true">
       <h2>Choose what to export</h2>

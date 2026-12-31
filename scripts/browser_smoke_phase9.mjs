@@ -113,7 +113,7 @@ async function main() {
 
     // 1. Site Health async check flow.
     await navigate(`${base}/wp-admin/site-health.php`);
-    assert((await evaluate('document.title')) === 'Site Health - Status ‹ Bloodpress Lab — WordPress', 'site health title');
+    assert((await evaluate('document.title')) === 'Site Health - Status ‹ Bloodpress Lab — Bloodpress', 'site health title');
     assert(await evaluate(`!!document.querySelector('a.nav-tab[href="/wp-admin/site-health.php?tab=info"]')`), 'info tab link');
     await waitFor(`document.querySelector('#health-results').textContent.includes('Should be improved')`, 'site health JS results');
     let health = await evaluate(`document.querySelector('#health-results').textContent`);
@@ -135,7 +135,7 @@ async function main() {
 
     // 2. Updates screen.
     await navigate(`${base}/wp-admin/update-core.php`);
-    assert((await evaluate('document.title')) === 'Bloodpress Updates ‹ Bloodpress Lab — WordPress', 'updates title');
+    assert((await evaluate('document.title')) === 'Bloodpress Updates ‹ Bloodpress Lab — Bloodpress', 'updates title');
     const updates = await evaluate('document.body.textContent');
     for (const t of ['Bloodpress Updates', 'Current version: 7.2', 'You have the latest version of Bloodpress.', 'Plugins', 'Themes', 'Re-install version 7.2']) {
       assert(updates.includes(t), 'updates text ' + t);
@@ -147,7 +147,7 @@ async function main() {
 
     // 3. About screen.
     await navigate(`${base}/wp-admin/about.php`);
-    assert((await evaluate('document.title')) === 'About ‹ Bloodpress Lab — WordPress', 'about title');
+    assert((await evaluate('document.title')) === 'About ‹ Bloodpress Lab — Bloodpress', 'about title');
     const about = await evaluate('document.body.textContent');
     for (const t of ['Bloodpress 7.2', 'Welcome to Bloodpress 7.2', 'Introducing Ipsum, the next default theme', 'Discover posts differently', 'React on notes', 'Modern icons in admin', 'Performance', 'Accessibility', 'And much more', 'Learn more about Bloodpress 7.2']) {
       assert(about.includes(t), 'about heading ' + t);

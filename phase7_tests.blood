@@ -128,7 +128,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let th = http.call(.Get, "/wp-admin/themes.php", cookie.clone())
             assert th.status == 200
             let thb = p7_body(th)
-            assert p7_contains(thb, "<title>Themes ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(thb, "<title>Themes ‹ Bloodpress Lab — Bloodpress</title>")
             assert p7_contains(thb, "Active: Ipsum")
             assert p7_contains(thb, "Customize")
             assert p7_contains(thb, "Twenty Twenty-Five")
@@ -169,7 +169,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let ti = http.call(.Get, "/wp-admin/theme-install.php?browse=popular", cookie.clone())
             assert ti.status == 200
             let tib = p7_body(ti)
-            assert p7_contains(tib, "<title>Add Themes ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(tib, "<title>Add Themes ‹ Bloodpress Lab — Bloodpress</title>")
             let theme_names = ["Ipsum", "Twenty Twenty-Five", "Hello Elementor", "Astra", "Twenty Twenty-Four", "Kadence", "Twenty Twenty-Three"]
             for i in 0..theme_names.len() {
                 assert p7_contains(tib, theme_names[i])
@@ -192,7 +192,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let pl = http.call(.Get, "/wp-admin/plugins.php", cookie.clone())
             assert pl.status == 200
             let plb = p7_body(pl)
-            assert p7_contains(plb, "<title>Plugins ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(plb, "<title>Plugins ‹ Bloodpress Lab — Bloodpress</title>")
             assert p7_contains(plb, "Akismet Anti-spam: Spam Protection")
             assert p7_contains(plb, "Hello Dolly")
             assert p7_contains(plb, "All (2)")
@@ -247,7 +247,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let pi = http.call(.Get, "/wp-admin/plugin-install.php", cookie.clone())
             assert pi.status == 200
             let pib = p7_body(pi)
-            assert p7_contains(pib, "<title>Add Plugins ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(pib, "<title>Add Plugins ‹ Bloodpress Lab — Bloodpress</title>")
             let plugin_cards = ["Copyroom", "Goodword", "PMScripts", "Animando", "Kapiyo", "Taselo", "Aptnex"]
             for i in 0..plugin_cards.len() {
                 assert p7_contains(pib, plugin_cards[i])
@@ -269,7 +269,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let fonts = http.call(.Get, "/wp-admin/font-library.php?p=%2Ffont-list", cookie.clone())
             assert fonts.status == 200
             let fb = p7_body(fonts)
-            assert p7_contains(fb, "<title>Fonts ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(fb, "<title>Fonts ‹ Bloodpress Lab — Bloodpress</title>")
             assert p7_contains(fb, "<h1>Fonts</h1>")
             assert p7_contains(fb, "Theme")
             assert p7_contains(fb, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
@@ -278,19 +278,19 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let wg = http.call(.Get, "/wp-admin/widgets.php", cookie.clone())
             assert wg.status == 500
             let wgb = p7_body(wg)
-            assert p7_contains(wgb, "<title>WordPress › Error</title>")
+            assert p7_contains(wgb, "<title>Bloodpress › Error</title>")
             assert p7_contains(wgb, "The theme you are currently using is not widget-aware, meaning that it has no sidebars that you are able to change. For information on making your theme widget-aware, please follow these instructions .")
             let nm = http.call(.Get, "/wp-admin/nav-menus.php", cookie.clone())
             assert nm.status == 500
             let nmb = p7_body(nm)
-            assert p7_contains(nmb, "<title>WordPress › Error</title>")
+            assert p7_contains(nmb, "<title>Bloodpress › Error</title>")
             assert p7_contains(nmb, "Your theme does not support navigation menus or widgets.")
 
             // Theme File Editor screen, warnings and blocked writes.
             let te = http.call(.Get, "/wp-admin/theme-editor.php", cookie.clone())
             assert te.status == 200
             let teb = p7_body(te)
-            assert p7_contains(teb, "<title>Edit Themes ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(teb, "<title>Edit Themes ‹ Bloodpress Lab — Bloodpress</title>")
             assert p7_contains(teb, "Editing Ipsum (active)")
             assert p7_contains(teb, "name=\"theme\"")
             assert p7_contains(teb, "name=\"newcontent\"")
@@ -302,7 +302,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert !p7_contains(teb, "PHP errors")
             let te_trav = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "../../wp-config.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert te_trav.status == 403
-            assert p7_contains(p7_body(te_trav), "WordPress › Error")
+            assert p7_contains(p7_body(te_trav), "Bloodpress › Error")
             let te_save = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("submit", "Update File")]))
             assert te_save.status == 403
             assert p7_contains(p7_body(te_save), "File saving is disabled")
@@ -311,7 +311,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let pe = http.call(.Get, "/wp-admin/plugin-editor.php", cookie.clone())
             assert pe.status == 200
             let peb = p7_body(pe)
-            assert p7_contains(peb, "<title>Edit Plugins ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(peb, "<title>Edit Plugins ‹ Bloodpress Lab — Bloodpress</title>")
             assert p7_contains(peb, "Editing Akismet Anti-spam: Spam Protection (inactive)")
             assert p7_contains(peb, "name=\"plugin\"")
             assert p7_contains(peb, "name=\"newcontent\"")
@@ -322,7 +322,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert !p7_contains(peb, "PHP errors")
             let pe_trav = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "../../evil.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert pe_trav.status == 403
-            assert p7_contains(p7_body(pe_trav), "WordPress › Error")
+            assert p7_contains(p7_body(pe_trav), "Bloodpress › Error")
             let pe_save = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert pe_save.status == 403
             assert p7_contains(p7_body(pe_save), "File saving is disabled")

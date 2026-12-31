@@ -140,7 +140,7 @@ test "phase2 installer three steps on empty database" {
             let start = http.call(.Get, "/wp-admin/install.php")
             assert start.status == 200
             let start_html = p2_body(start)
-            assert p2_index(start_html, "<title>WordPress › Installation</title>") >= 0i64
+            assert p2_index(start_html, "<title>Bloodpress › Installation</title>") >= 0i64
             assert p2_index(start_html, "action=\"?step=1\"") >= 0i64
             assert p2_index(start_html, "name=\"language\"") >= 0i64
             assert p2_index(start_html, "English (United States)") >= 0i64
@@ -158,7 +158,7 @@ test "phase2 installer three steps on empty database" {
             assert p2_index(step1_html, "name=\"pw_weak\"") >= 0i64
             assert p2_index(step1_html, "name=\"admin_email\"") >= 0i64
             assert p2_index(step1_html, "name=\"blog_public\" value=\"0\"") >= 0i64
-            assert p2_index(step1_html, "value=\"Install WordPress\"") >= 0i64
+            assert p2_index(step1_html, "value=\"Install Bloodpress\"") >= 0i64
             assert p2_index(step1_html, "name=\"language\" value=\"en_US\"") >= 0i64
             assert p2_index(step1_html, "Usernames can contain only alphanumeric characters") >= 0i64
 
@@ -170,14 +170,14 @@ test "phase2 installer three steps on empty database" {
                 ("admin_password2", "secretpass"),
                 ("admin_email", "siteadmin@example.test"),
                 ("blog_public", "0"),
-                ("submit", "Install WordPress"),
+                ("submit", "Install Bloodpress"),
             ])
             let step2 = http.call(.Post, "/wp-admin/install.php?step=2", "Content-Type: application/x-www-form-urlencoded", step2_body)
             assert step2.status == 200
             let done_html = p2_body(step2)
-            assert p2_index(done_html, "<title>WordPress › Installation</title>") >= 0i64
+            assert p2_index(done_html, "<title>Bloodpress › Installation</title>") >= 0i64
             assert p2_index(done_html, "Success!") >= 0i64
-            assert p2_index(done_html, "WordPress has been installed. Thank you, and enjoy!") >= 0i64
+            assert p2_index(done_html, "Bloodpress has been installed. Thank you, and enjoy!") >= 0i64
             assert p2_index(done_html, "Username") >= 0i64
             assert p2_index(done_html, "siteadmin") >= 0i64
             assert p2_index(done_html, "Your chosen password.") >= 0i64
@@ -315,7 +315,7 @@ test "phase2 registration toggle and general settings save protocol" {
             let settings = http.call(.Get, "/wp-admin/options-general.php", cookie.clone())
             assert settings.status == 200
             let sh = p2_body(settings)
-            assert p2_index(sh, "<title>General Settings ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(sh, "<title>General Settings ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p2_index(sh, "value=\"option_page\"") < 0i64
             assert p2_index(sh, "name=\"option_page\" value=\"general\"") >= 0i64
             assert p2_index(sh, "action=\"/wp-admin/options.php\"") >= 0i64
@@ -351,7 +351,7 @@ test "phase2 registration toggle and general settings save protocol" {
             assert after_partial.status == 200
             let aph = p2_body(after_partial)
             assert p2_index(aph, "The email address entered did not appear to be a valid email address. Please enter a valid email address.") >= 0i64
-            assert p2_index(aph, "The WordPress address you entered did not appear to be a valid URL. Please enter a valid URL.") >= 0i64
+            assert p2_index(aph, "The Bloodpress address you entered did not appear to be a valid URL. Please enter a valid URL.") >= 0i64
             assert p2_index(aph, "The Site address you entered did not appear to be a valid URL. Please enter a valid URL.") >= 0i64
             assert p2_index(aph, "name=\"start_of_week\"") >= 0i64
             assert p2_index(aph, "<option value=\"0\" selected>Sunday</option>") >= 0i64
@@ -359,7 +359,7 @@ test "phase2 registration toggle and general settings save protocol" {
             let reg_on = http.call(.Get, "/wp-login.php?action=register")
             assert reg_on.status == 200
             let rh = p2_body(reg_on)
-            assert p2_index(rh, "<title>Registration Form ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(rh, "<title>Registration Form ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p2_index(rh, "Registration Form") >= 0i64
             assert p2_index(rh, "name=\"user_login\"") >= 0i64
             assert p2_index(rh, "name=\"user_email\"") >= 0i64
@@ -422,7 +422,7 @@ test "phase2 users, roles, profile and subscriber access matrix" {
             let users = http.call(.Get, "/wp-admin/users.php", cookie.clone())
             assert users.status == 200
             let uh = p2_body(users)
-            assert p2_index(uh, "<title>Users ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(uh, "<title>Users ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p2_index(uh, "Username") >= 0i64
             assert p2_index(uh, "Name") >= 0i64
             assert p2_index(uh, "Email") >= 0i64
@@ -434,7 +434,7 @@ test "phase2 users, roles, profile and subscriber access matrix" {
             let new_form = http.call(.Get, "/wp-admin/user-new.php", cookie.clone())
             assert new_form.status == 200
             let nf = p2_body(new_form)
-            assert p2_index(nf, "<title>Add User ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(nf, "<title>Add User ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p2_index(nf, "id=\"createuser\"") >= 0i64
             assert p2_index(nf, "name=\"user_login\"") >= 0i64
             assert p2_index(nf, "name=\"email\"") >= 0i64
@@ -498,7 +498,7 @@ test "phase2 users, roles, profile and subscriber access matrix" {
             let sub_prof = http.call(.Get, "/wp-admin/profile.php", sub_cookie.clone())
             assert sub_prof.status == 200
             let sph = p2_body(sub_prof)
-            assert p2_index(sph, "<title>Profile ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(sph, "<title>Profile ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p2_index(sph, "Personal Options") >= 0i64
             assert p2_index(sph, "Name") >= 0i64
             assert p2_index(sph, "Contact Info") >= 0i64

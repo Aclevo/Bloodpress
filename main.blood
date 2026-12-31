@@ -497,14 +497,14 @@ fn guard_admin(req: http.Request, mut db: bsqlite.Database) -> Option<User> need
 }
 
 fn forbidden() -> http.Response {
-    html_response(403, "<!DOCTYPE html><html><head><title>WordPress › Error</title></head><body><p>Sorry, you are not allowed to access this page.</p></body></html>")
+    html_response(403, "<!DOCTYPE html><html><head><title>Bloodpress › Error</title></head><body><p>Sorry, you are not allowed to access this page.</p></body></html>")
 }
 
 fn login_redirect() -> http.Response {
     redirect_response("/wp-login.php?redirect_to=%2Fwp-admin%2F")
 }
 
-fn handle_dashboard(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_dashboard(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "dashboard") {
@@ -519,7 +519,8 @@ fn handle_dashboard(req: http.Request, mut db: bsqlite.Database) -> http.Respons
     let pending_n = count_pending_comments(mut db)?
     let recent_posts = list_admin_posts(mut db, "post", "")?
     let recent_comments = list_comments_admin(mut db, "all", user.id)?
-    html_response(200, render_dashboard(site, user, total, published, drafts, pages_n, comments_n, pending_n, recent_posts, recent_comments))
+    let (health_critical, health_recommended, _health_passed) = site_health_counts(mut db, db_path)?
+    html_response(200, render_dashboard(site, user, total, published, drafts, pages_n, comments_n, pending_n, recent_posts, recent_comments, health_critical, health_recommended))
 }
 
 fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -1186,7 +1187,7 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     if is_valid_url(siteurl_in) {
         set_option(mut db, "siteurl", siteurl_in)?
     } else {
-        push_flash_notice(mut db, "The WordPress address you entered did not appear to be a valid URL. Please enter a valid URL.")?
+        push_flash_notice(mut db, "The Bloodpress address you entered did not appear to be a valid URL. Please enter a valid URL.")?
     }
     let home_in = form_get(pairs, "home").trim().clone()
     if is_valid_url(home_in) {
@@ -2376,7 +2377,7 @@ fn build_wxr(mut db: bsqlite.Database, content: str, cat_f: i64, post_author: i6
     let h = get_option(mut db, "home", DEFAULT_SITEURL)?
     let home = if h.ends_with("/") { h[0..h.len() - 1u64].clone() } else { h }
     let now = now_utc()
-    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"\n\txmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\"\n\txmlns:content=\"http://purl.org/rss/1.0/modules/content/\"\n\txmlns:wfw=\"http://wellformedweb.org/CommentAPI/\"\n\txmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\txmlns:wp=\"http://wordpress.org/export/1.2/\"\n>\n<channel>\n  <title>${esc(site)}</title>\n  <link>${esc(home)}</link>\n  <description>${esc(home)}</description>\n  <pubDate>${esc(now)}</pubDate>\n  <language>en-US</language>\n  <wp:wxr_version>1.2</wp:wxr_version>\n  <wp:base_site_url>${esc(home)}</wp:base_site_url>\n  <wp:base_blog_url>${esc(home)}</wp:base_blog_url>\n  <generator>WordPress/7.2</generator>\n"
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"\n\txmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\"\n\txmlns:content=\"http://purl.org/rss/1.0/modules/content/\"\n\txmlns:wfw=\"http://wellformedweb.org/CommentAPI/\"\n\txmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\txmlns:wp=\"http://wordpress.org/export/1.2/\"\n>\n<channel>\n  <title>${esc(site)}</title>\n  <link>${esc(home)}</link>\n  <description>${esc(home)}</description>\n  <pubDate>${esc(now)}</pubDate>\n  <language>en-US</language>\n  <wp:wxr_version>1.2</wp:wxr_version>\n  <wp:base_site_url>${esc(home)}</wp:base_site_url>\n  <wp:base_blog_url>${esc(home)}</wp:base_blog_url>\n  <generator>Bloodpress/7.2</generator>\n"
     let users = list_users(mut db, "")?
     for i in 0..users.len() {
         match users.get_view(i) {
@@ -2514,7 +2515,7 @@ fn handle_export(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Data
             }
         }
         let base = if slug.len() > 0u64 { slug } else { "site" }
-        let filename = "${base}.WordPress.${day}.xml"
+        let filename = "${base}.Bloodpress.${day}.xml"
         return http.Response.text(200, xml).with_content_type("text/xml; charset=UTF-8").with_added_header("Content-Disposition", "attachment; filename=${filename}")
     }
     let months = export_months(mut db)?
@@ -2934,7 +2935,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_login_get(req, pairs, mut db)?
     }
     if path == "/wp-admin" || path == "/wp-admin/" {
-        return handle_dashboard(req, mut db)?
+        return handle_dashboard(req, mut db, db_path.clone())?
     }
     if path == "/wp-admin/site-editor.php" {
         return handle_site_editor(req, mut db)?

@@ -116,7 +116,7 @@ test "phase8 settings tools privacy export and import" {
             let wr = http.call(.Get, "/wp-admin/options-writing.php", cookie.clone())
             assert wr.status == 200
             let wrb = p8_body(wr)
-            assert p8_contains(wrb, "<title>Writing Settings ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(wrb, "<title>Writing Settings ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(wrb, "Writing Settings") && p8_contains(wrb, "Post via email") && p8_contains(wrb, "Update Services")
             assert p8_contains(wrb, "name=\"default_category\"") && p8_contains(wrb, "value=\"110\"") && p8_contains(wrb, "value=\"mail.example.com\"") && p8_contains(wrb, "value=\"login@example.com\"") && p8_contains(wrb, "https://rpc.pingomatic.com/")
             let wrp = p8_admin_post(token.clone(), "/wp-admin/options.php", [("option_page", "writing"), ("_wpnonce", nonce("options-writing", 1i64)), ("default_category", "1"), ("default_post_format", "quote"), ("mailserver_url", "mail.new.test"), ("mailserver_port", "111"), ("mailserver_login", "writer@example.test"), ("mailserver_pass", "secret"), ("default_email_category", "1"), ("ping_sites", "https://rpc.pingomatic.com/")].to_vec())
@@ -130,7 +130,7 @@ test "phase8 settings tools privacy export and import" {
             let pl = http.call(.Get, "/wp-admin/options-permalink.php", cookie.clone())
             assert pl.status == 200
             let plb = p8_body(pl)
-            assert p8_contains(plb, "<title>Permalink Settings ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(plb, "<title>Permalink Settings ‹ Bloodpress Lab — Bloodpress</title>")
             for f in ["Common Settings", "Optional", "name=\"selection\"", "name=\"permalink_structure\"", "name=\"category_base\"", "name=\"tag_base\"", "name=\"wp_random_base\"", "value=\"/%year%/%monthnum%/%day%/%postname%/\"", "value=\"/archives/%post_id%/\"", "value=\"/%postname%/\"", "value=\"custom\""].to_vec() {
                 assert p8_contains(plb, f)
             }
@@ -160,7 +160,7 @@ test "phase8 settings tools privacy export and import" {
             let pr = http.call(.Get, "/wp-admin/options-privacy.php", cookie.clone())
             assert pr.status == 200
             let prb = p8_body(pr)
-            assert p8_contains(prb, "<title>Privacy ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(prb, "<title>Privacy ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(prb, "<h1>Privacy</h1>") && p8_contains(prb, "Privacy Settings")
             assert p8_contains(prb, "The Privacy Settings require JavaScript.")
             assert p8_contains(prb, "value=\"create-privacy-page\"") && p8_contains(prb, ">Create</button>")
@@ -180,18 +180,18 @@ test "phase8 settings tools privacy export and import" {
 
             // Connectors, Tools and Import screens.
             let co = p8_body(http.call(.Get, "/wp-admin/options-connectors.php", cookie.clone()))
-            assert p8_contains(co, "<title>Connectors ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(co, "<title>Connectors ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(co, "<h1>Connectors</h1>")
             for p in ["Akismet Anti-spam", "Anthropic", "Google", "OpenAI"].to_vec() { assert p8_contains(co, p) }
             assert p8_contains(co, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
             let to = p8_body(http.call(.Get, "/wp-admin/tools.php", cookie.clone()))
-            assert p8_contains(to, "<title>Tools ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(to, "<title>Tools ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(to, "<h1>Tools</h1>") && p8_contains(to, "Categories and Tags Converter")
             assert p8_contains(to, "If you want to convert your categories to tags (or vice versa), use the Categories and Tags Converter available from the Import screen.")
             let im = p8_body(http.call(.Get, "/wp-admin/import.php", cookie.clone()))
-            assert p8_contains(im, "<title>Import ‹ Bloodpress Lab — WordPress</title>")
-            assert p8_contains(im, "If you have posts or comments in another system, WordPress can import those into this site. To get started, choose a system to import from below:")
-            for imp in ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "WordPress"].to_vec() {
+            assert p8_contains(im, "<title>Import ‹ Bloodpress Lab — Bloodpress</title>")
+            assert p8_contains(im, "If you have posts or comments in another system, Bloodpress can import those into this site. To get started, choose a system to import from below:")
+            for imp in ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "Bloodpress"].to_vec() {
                 assert p8_contains(im, imp)
             }
             assert p8_contains(im, "Install Now") && p8_contains(im, "Details")
@@ -203,7 +203,7 @@ test "phase8 settings tools privacy export and import" {
             let ex = http.call(.Get, "/wp-admin/export.php", cookie.clone())
             assert ex.status == 200
             let exb = p8_body(ex)
-            assert p8_contains(exb, "<title>Export ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(exb, "<title>Export ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(exb, "<h1>Export</h1>")
             for f in ["name=\"content\" value=\"all\" checked", "name=\"content\" value=\"posts\"", "name=\"content\" value=\"pages\"", "name=\"content\" value=\"attachment\"", "name=\"cat\"", "name=\"post_author\"", "name=\"post_start_date\"", "name=\"post_end_date\"", "name=\"post_status\"", "name=\"page_author\"", "name=\"page_start_date\"", "name=\"page_end_date\"", "name=\"page_status\"", "name=\"attachment_start_date\"", "name=\"attachment_end_date\"", "name=\"download\" value=\"true\"", "Download Export File", "<option value=\"0\">— Select —</option>", "2026-12", "2027-01", "<option value=\"publish\">Published</option>", ">All</option>"].to_vec() {
                 assert p8_contains(exb, f)
@@ -211,9 +211,9 @@ test "phase8 settings tools privacy export and import" {
             assert p8_index(exb, "<option value=\"12\"") < 0i64
             let allex = http.call(.Get, "/wp-admin/export.php?download=true&content=all", cookie.clone())
             assert allex.status == 200
-            assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.WordPress.2026-12-31.xml"
+            assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.Bloodpress.2026-12-31.xml"
             let ax = p8_body(allex)
-            for el in ["<rss version=\"2.0\"", "<wp:wxr_version>1.2</wp:wxr_version>", "<wp:base_site_url>", "<wp:base_blog_url>", "<generator>WordPress/7.2</generator>", "<wp:author>", "<wp:author_login>admin</wp:author_login>", "<wp:category>", "<wp:tag>", "Spec Probe Post", "Sample Page", "Privacy Policy", "spec-pixel", "<wp:post_type>attachment</wp:post_type>", "<wp:status>inherit</wp:status>", "<wp:comment>", "<dc:creator>", "<content:encoded>", "<excerpt:encoded>", "<wp:postmeta>", "domain=\"category\"", "domain=\"post_tag\"", "domain=\"post_format\""].to_vec() {
+            for el in ["<rss version=\"2.0\"", "<wp:wxr_version>1.2</wp:wxr_version>", "<wp:base_site_url>", "<wp:base_blog_url>", "<generator>Bloodpress/7.2</generator>", "<wp:author>", "<wp:author_login>admin</wp:author_login>", "<wp:category>", "<wp:tag>", "Spec Probe Post", "Sample Page", "Privacy Policy", "spec-pixel", "<wp:post_type>attachment</wp:post_type>", "<wp:status>inherit</wp:status>", "<wp:comment>", "<dc:creator>", "<content:encoded>", "<excerpt:encoded>", "<wp:postmeta>", "domain=\"category\"", "domain=\"post_tag\"", "domain=\"post_format\""].to_vec() {
                 assert p8_contains(ax, el)
             }
             let postsex = http.call(.Get, "/wp-admin/export.php?download=true&content=posts", cookie.clone())
@@ -237,7 +237,7 @@ test "phase8 settings tools privacy export and import" {
             let pe = http.call(.Get, "/wp-admin/export-personal-data.php", cookie.clone())
             assert pe.status == 200
             let peb = p8_body(pe)
-            assert p8_contains(peb, "<title>Export Personal Data ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(peb, "<title>Export Personal Data ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(peb, "<h1>Export Personal Data</h1>")
             assert p8_contains(peb, "This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.")
             assert p8_contains(peb, "class=\"wp-privacy-request-form") && p8_contains(peb, "name=\"action\" value=\"add_export_personal_data_request\"") && p8_contains(peb, "name=\"type_of_action\" value=\"export_personal_data\"") && p8_contains(peb, "name=\"username_or_email_for_privacy_request\"") && p8_contains(peb, "name=\"send_confirmation_email\" value=\"1\" checked") && p8_contains(peb, "value=\"Send Request\"")
@@ -250,7 +250,7 @@ test "phase8 settings tools privacy export and import" {
             let er = http.call(.Get, "/wp-admin/erase-personal-data.php", cookie.clone())
             assert er.status == 200
             let erb = p8_body(er)
-            assert p8_contains(erb, "<title>Erase Personal Data ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(erb, "<title>Erase Personal Data ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(erb, "Add Data Erasure Request")
             assert p8_contains(erb, "name=\"action\" value=\"add_remove_personal_data_request\"") && p8_contains(erb, "name=\"type_of_action\" value=\"remove_personal_data\"")
             let erp = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("_wpnonce", nonce("privacy_request", 1i64)), ("action", "add_remove_personal_data_request"), ("type_of_action", "remove_personal_data"), ("username_or_email_for_privacy_request", "admin"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
@@ -279,15 +279,15 @@ test "phase8 admin shell dashboard posts list and front admin bar" {
             let da = http.call(.Get, "/wp-admin/", cookie.clone())
             assert da.status == 200
             let d = p8_body(da)
-            assert p8_contains(d, "<title>Dashboard ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(d, "<title>Dashboard ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(d, "Ctrl+K") && p8_contains(d, "Howdy, admin") && p8_contains(d, "Edit Site")
             for m in ["Dashboard", "All Posts", "Add Post", "Categories", "Tags", "Library", "Add Media File", "All Pages", "Add Page", "Comments", "Themes", "Add Theme", "Editor", "Fonts", "Installed Plugins", "Add Plugin", "All Users", "Add User", "Profile", "Available Tools", "Import", "Export", "Site Health", "Export Personal Data", "Erase Personal Data", "Theme File Editor", "Plugin File Editor", "General", "Connectors", "Writing", "Reading", "Discussion", "Media", "Permalinks", "Privacy", "Collapse Menu"].to_vec() {
                 assert p8_contains(d, m)
             }
-            assert p8_contains(d, "Thank you for creating with WordPress.") && p8_contains(d, "Version 7.2")
-            assert p8_contains(d, "Site Health <span class=\"awaiting-mod site-health-count\">2</span>")
+            assert p8_contains(d, "Thank you for creating with Bloodpress.") && p8_contains(d, "Version 7.2")
+            assert p8_contains(d, "Site Health <span class=\"awaiting-mod site-health-count\" style=\"display:none\"></span>") && !p8_contains(d, "site-health-count\">2</span>")
             assert p8_contains(d, "Screen Options") && p8_contains(d, "Help")
-            for w in ["Author rich content with blocks and patterns", "Customize your entire site with block themes", "Switch up your site’s look &amp; feel with Styles", "Dismiss", "Site Health Status", "Should be improved", "At a Glance", "Activity", "Recently Published", "Recent Comments", "Quick Draft", "WordPress Events and News", "The WordPress Events and News feeds require JavaScript. An error occurred. Please try again.", "name=\"dashboard_site_health\"", "name=\"dashboard_right_now\"", "name=\"dashboard_activity\"", "name=\"dashboard_quick_press\"", "name=\"dashboard_primary\"", "name=\"post_title\"", "name=\"content\"", "name=\"save\"", "name=\"replycontent\"", "name=\"community-events-location\""].to_vec() {
+            for w in ["Author rich content with blocks and patterns", "Customize your entire site with block themes", "Switch up your site’s look &amp; feel with Styles", "Dismiss", "Site Health Status", "No issues found", "1 recommended improvement", "At a Glance", "Activity", "Recently Published", "Recent Comments", "Quick Draft", "Bloodpress Events and News", "The Bloodpress Events and News feeds require JavaScript. An error occurred. Please try again.", "name=\"dashboard_site_health\"", "name=\"dashboard_right_now\"", "name=\"dashboard_activity\"", "name=\"dashboard_quick_press\"", "name=\"dashboard_primary\"", "name=\"post_title\"", "name=\"content\"", "name=\"save\"", "name=\"replycontent\"", "name=\"community-events-location\""].to_vec() {
                 assert p8_contains(d, w)
             }
 
@@ -295,7 +295,7 @@ test "phase8 admin shell dashboard posts list and front admin bar" {
             let ps = http.call(.Get, "/wp-admin/edit.php", cookie.clone())
             assert ps.status == 200
             let pb = p8_body(ps)
-            assert p8_contains(pb, "<title>Posts ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(pb, "<title>Posts ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(pb, "class=\"posts-filter\"") && p8_contains(pb, "name=\"cat\"") && p8_contains(pb, "name=\"m\"") && p8_contains(pb, "name=\"author\"") && p8_contains(pb, "name=\"s\"")
             for b in ["Bulk actions", "Move to Trash", "Edit", "Apply"].to_vec() { assert p8_contains(pb, b) }
             for q in ["post_title", "post_name", "name=\"mm\"", "name=\"jj\"", "name=\"aa\"", "name=\"hh\"", "name=\"mn\"", "post_author", "post_password"].to_vec() { assert p8_contains(pb, q) }

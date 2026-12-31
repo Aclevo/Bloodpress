@@ -134,7 +134,7 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
             let edit_seed = http.call(.Get, "/wp-admin/post.php?post=1&action=edit", cookie.clone())
             assert edit_seed.status == 200
             let eh = p6_body(edit_seed)
-            assert p6_contains(eh, "<title>Edit Post “Hello world!” ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(eh, "<title>Edit Post “Hello world!” ‹ Bloodpress Lab — Bloodpress</title>")
             assert p6_contains(eh, "block-editor-page")
             assert p6_contains(eh, "post-php")
             assert p6_contains(eh, "post-type-post")
@@ -154,11 +154,11 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
             let new_post = http.call(.Get, "/wp-admin/post-new.php", cookie.clone())
             assert new_post.status == 200
             let nph = p6_body(new_post)
-            assert p6_contains(nph, "<title>Add New Post ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(nph, "<title>Add New Post ‹ Bloodpress Lab — Bloodpress</title>")
             assert p6_contains(nph, "post-new-php")
             let new_page = http.call(.Get, "/wp-admin/post-new.php?post_type=page", cookie.clone())
             assert new_page.status == 200
-            assert p6_contains(p6_body(new_page), "<title>Add New Page ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(p6_body(new_page), "<title>Add New Page ‹ Bloodpress Lab — Bloodpress</title>")
             assert p6_contains(p6_body(new_page), "post-type-page")
 
             // Editor REST reads: 11 templates, 8 parts, 120 patterns, styles, menus and fonts.
@@ -207,7 +207,7 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
 
             // Editor for the created post shows correct quoted title and revision count.
             let edit_created = p6_body(http.call(.Get, "/wp-admin/post.php?post=${pid}&action=edit", cookie.clone()))
-            assert p6_contains(edit_created, "<title>Edit Post “Phase6 Probe” ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(edit_created, "<title>Edit Post “Phase6 Probe” ‹ Bloodpress Lab — Bloodpress</title>")
             assert p6_contains(edit_created, "Revisions 1")
             assert p6_contains(edit_created, "Move to trash")
 
@@ -275,7 +275,7 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
             let se = http.call(.Get, "/wp-admin/site-editor.php", cookie.clone())
             assert se.status == 200
             let seh = p6_body(se)
-            assert p6_contains(seh, "<title>Index ‹ Template ‹ Bloodpress Lab ‹ Editor — WordPress</title>")
+            assert p6_contains(seh, "<title>Index ‹ Template ‹ Bloodpress Lab ‹ Editor — Bloodpress</title>")
             assert p6_contains(seh, "site-editor-php")
             assert p6_contains(seh, "block-editor-page")
             assert p6_contains(seh, "wp-theme-ipsum")

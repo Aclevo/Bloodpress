@@ -524,7 +524,7 @@ test "phase4 media upload metadata validation library and settings" {
                 .Some(ct) => assert ct == "image/png"
                 .None => assert false
             }
-            // PHP upload returns 500 rest_upload_sideload_error
+            // Disallowed upload returns 500 rest_upload_sideload_error
             let bad = p4_upload(token.clone(), "spec-bad.php", "application/x-httpd-php", std.bytes.of_str("<?php echo 1; ?>"))
             assert bad.status == 500
             assert p4_index(p4_res_text(bad), "\"code\":\"rest_upload_sideload_error\"") >= 0i64

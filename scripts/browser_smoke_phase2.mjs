@@ -116,13 +116,13 @@ async function main() {
 
     // 1. Installer language step
     await navigate(`${base}/wp-admin/install.php`);
-    assert((await evaluate('document.title')) === 'WordPress › Installation', 'installer title');
+    assert((await evaluate('document.title')) === 'Bloodpress › Installation', 'installer title');
     assert(await evaluate(`!!document.querySelector('form[action="?step=1"] select[name=language]')`), 'language form present');
     assert((await evaluate(`document.querySelectorAll('select[name=language] option').length`)) >= 140, '140+ locales');
 
     // 2. Installer details step
     await submitAndWait('form[action="?step=1"] button[type=submit]', 'language submit');
-    assert((await evaluate('document.title')) === 'WordPress › Installation', 'installer step 2 title');
+    assert((await evaluate('document.title')) === 'Bloodpress › Installation', 'installer step 2 title');
     assert(await evaluate(`!!document.querySelector('form[action="install.php?step=2"]')`), 'details form present');
     await evaluate(`
       document.querySelector('#weblog_title').value = 'Browser Site';
@@ -137,7 +137,7 @@ async function main() {
     // 3. Installer success
     await waitFor(`document.body.textContent.includes('Success!')`, 'install success');
     const successText = await evaluate('document.body.textContent');
-    assert(successText.includes('WordPress has been installed. Thank you, and enjoy!'), 'success text');
+    assert(successText.includes('Bloodpress has been installed. Thank you, and enjoy!'), 'success text');
     assert(successText.includes('browseradmin'), 'success username');
     assert(successText.includes('Your chosen password.'), 'success password text');
     assert(await evaluate(`!!document.querySelector('a[href="/wp-login.php"]')`), 'login link');
@@ -151,13 +151,13 @@ async function main() {
       true;
     `);
     await waitFor(`location.pathname === '/wp-admin/' && document.readyState === 'complete'`, 'admin login redirect');
-    assert((await evaluate('document.title')) === 'Dashboard ‹ Browser Site — WordPress', 'dashboard title');
+    assert((await evaluate('document.title')) === 'Dashboard ‹ Browser Site — Bloodpress', 'dashboard title');
     let body = await evaluate('document.body.textContent');
     assert(body.includes('Settings') && body.includes('Users'), 'admin menu shows Users and Settings');
 
     // 5. General Settings: defaults, save, enable registration
     await navigate(`${base}/wp-admin/options-general.php`);
-    assert((await evaluate('document.title')) === 'General Settings ‹ Browser Site — WordPress', 'settings title');
+    assert((await evaluate('document.title')) === 'General Settings ‹ Browser Site — Bloodpress', 'settings title');
     assert((await evaluate(`document.querySelector('#blogname').value`)) === 'Browser Site', 'seeded title');
     await evaluate(`
       document.querySelector('#blogdescription').value = 'Browser Tagline';
@@ -172,7 +172,7 @@ async function main() {
     assert((await evaluate(`document.querySelector('#blogdescription').value`)) === 'Browser Tagline', 'tagline persisted');
 
     await navigate(`${base}/wp-login.php?action=register`);
-    assert((await evaluate('document.title')) === 'Registration Form ‹ Browser Site — WordPress', 'registration form title');
+    assert((await evaluate('document.title')) === 'Registration Form ‹ Browser Site — Bloodpress', 'registration form title');
     assert((await evaluate('document.body.textContent')).includes('Registration confirmation will be emailed to you.'), 'registration text');
 
     // 6. Disable registration again
@@ -190,7 +190,7 @@ async function main() {
 
     // 7. Add subscriber via Add User form
     await navigate(`${base}/wp-admin/user-new.php`);
-    assert((await evaluate('document.title')) === 'Add User ‹ Browser Site — WordPress', 'add user title');
+    assert((await evaluate('document.title')) === 'Add User ‹ Browser Site — Bloodpress', 'add user title');
     await evaluate(`
       document.querySelector('#user_login').value = 'browser-sub';
       document.querySelector('#email').value = 'browser-sub@example.test';
@@ -209,7 +209,7 @@ async function main() {
 
     // 8. Profile edit saves
     await navigate(`${base}/wp-admin/profile.php`);
-    assert((await evaluate('document.title')) === 'Profile ‹ Browser Site — WordPress', 'profile title');
+    assert((await evaluate('document.title')) === 'Profile ‹ Browser Site — Bloodpress', 'profile title');
     await evaluate(`
       document.querySelector('#first_name').value = 'Edited';
       document.querySelector('#display_name').value = 'Browser Admin';
@@ -238,9 +238,9 @@ async function main() {
       true;
     `);
     await waitFor(`location.pathname === '/wp-admin/profile.php' && document.readyState === 'complete'`, 'subscriber login redirect');
-    assert((await evaluate('document.title')) === 'Profile ‹ Browser Site — WordPress', 'subscriber profile title');
+    assert((await evaluate('document.title')) === 'Profile ‹ Browser Site — Bloodpress', 'subscriber profile title');
     await navigate(`${base}/wp-admin/`);
-    assert((await evaluate('document.title')) === 'Dashboard ‹ Browser Site — WordPress', 'subscriber dashboard allowed');
+    assert((await evaluate('document.title')) === 'Dashboard ‹ Browser Site — Bloodpress', 'subscriber dashboard allowed');
     await navigate(`${base}/wp-admin/options-general.php`);
     assert((await evaluate('document.body.textContent')).includes('Sorry, you are not allowed to access this page.'), 'subscriber settings 403');
     await navigate(`${base}/wp-admin/users.php`);

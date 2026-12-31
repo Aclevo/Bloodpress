@@ -127,13 +127,14 @@ async function main() {
 
     // 1. Dashboard, widgets, admin bar, menu map, Screen Options/Help.
     let body = await evaluate('document.body.textContent');
-    assert((await evaluate('document.title')) === 'Dashboard ‹ Bloodpress Lab — WordPress', 'dashboard title');
+    assert((await evaluate('document.title')) === 'Dashboard ‹ Bloodpress Lab — Bloodpress', 'dashboard title');
     assert(body.includes('Howdy, admin') && body.includes('Edit Site') && body.includes('Ctrl+K'), 'admin bar essentials');
     for (const m of ['Dashboard', 'All Posts', 'Add Post', 'Categories', 'Tags', 'Library', 'Add Media File', 'All Pages', 'Add Page', 'Comments', 'Themes', 'Add Theme', 'Editor', 'Fonts', 'Installed Plugins', 'Add Plugin', 'All Users', 'Add User', 'Profile', 'Available Tools', 'Import', 'Export', 'Site Health', 'Export Personal Data', 'Erase Personal Data', 'Theme File Editor', 'Plugin File Editor', 'General', 'Connectors', 'Writing', 'Reading', 'Discussion', 'Media', 'Permalinks', 'Privacy', 'Collapse Menu']) {
       assert(body.includes(m), 'menu item ' + m);
     }
-    assert(body.includes('Thank you for creating with WordPress.') && body.includes('Version 7.2'), 'admin footer');
-    for (const w of ['Author rich content with blocks and patterns', 'Customize your entire site with block themes', 'Switch up your site’s look & feel with Styles', 'Dismiss', 'Site Health Status', 'Should be improved', 'At a Glance', 'Activity', 'Recently Published', 'Recent Comments', 'Quick Draft', 'WordPress Events and News', 'The WordPress Events and News feeds require JavaScript. An error occurred. Please try again.']) {
+    assert(body.includes('Thank you for creating with Bloodpress.') && body.includes('Version 7.2'), 'admin footer');
+    assert(await evaluate(`(() => { const b = document.querySelector('.site-health-count'); return !!b && getComputedStyle(b).display === 'none' && b.textContent === ''; })()`), 'site health badge hidden with no critical issues');
+    for (const w of ['Author rich content with blocks and patterns', 'Customize your entire site with block themes', 'Switch up your site’s look & feel with Styles', 'Dismiss', 'Site Health Status', 'No issues found', '1 recommended improvement', 'At a Glance', 'Activity', 'Recently Published', 'Recent Comments', 'Quick Draft', 'Bloodpress Events and News', 'The Bloodpress Events and News feeds require JavaScript. An error occurred. Please try again.']) {
       assert(body.includes(w), 'dashboard widget ' + w);
     }
     await evaluate(`document.querySelector('#welcome-dismiss').click(); true;`);
@@ -152,7 +153,7 @@ async function main() {
 
     // 2. Writing Settings save and persistence.
     await navigate(`${base}/wp-admin/options-writing.php`);
-    assert((await evaluate('document.title')) === 'Writing Settings ‹ Bloodpress Lab — WordPress', 'writing title');
+    assert((await evaluate('document.title')) === 'Writing Settings ‹ Bloodpress Lab — Bloodpress', 'writing title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Writing Settings') && body.includes('Post via email') && body.includes('Update Services'), 'writing sections');
     await evaluate(`
@@ -168,7 +169,7 @@ async function main() {
 
     // 3. Permalink Settings custom edge and plain restore.
     await navigate(`${base}/wp-admin/options-permalink.php`);
-    assert((await evaluate('document.title')) === 'Permalink Settings ‹ Bloodpress Lab — WordPress', 'permalinks title');
+    assert((await evaluate('document.title')) === 'Permalink Settings ‹ Bloodpress Lab — Bloodpress', 'permalinks title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Common Settings') && body.includes('Optional') && await evaluate(`!!document.querySelector('input[name="wp_random_base"]') && !!document.querySelector('input[name="category_base"]') && !!document.querySelector('input[name="tag_base"]')`), 'permalink fields');
     assert(await evaluate(`!!document.querySelector('input[name="selection"][value="/archives/%post_id%/"]') && !!document.querySelector('input[name="selection"][value="custom"]')`), 'permalink radios');
@@ -198,7 +199,7 @@ async function main() {
 
     // 4. Privacy Settings: select and create page.
     await navigate(`${base}/wp-admin/options-privacy.php`);
-    assert((await evaluate('document.title')) === 'Privacy ‹ Bloodpress Lab — WordPress', 'privacy title');
+    assert((await evaluate('document.title')) === 'Privacy ‹ Bloodpress Lab — Bloodpress', 'privacy title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Privacy Settings') && body.includes('The Privacy Settings require JavaScript.'), 'privacy settings text');
     await evaluate(`
@@ -220,18 +221,18 @@ async function main() {
 
     // 5. Connectors, Tools, Import.
     await navigate(`${base}/wp-admin/options-connectors.php`);
-    assert((await evaluate('document.title')) === 'Connectors ‹ Bloodpress Lab — WordPress', 'connectors title');
+    assert((await evaluate('document.title')) === 'Connectors ‹ Bloodpress Lab — Bloodpress', 'connectors title');
     body = await evaluate('document.body.textContent');
     for (const p of ['Akismet Anti-spam', 'Anthropic', 'Google', 'OpenAI']) assert(body.includes(p), 'connector ' + p);
     assert(body.includes('This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.'), 'connectors JS fallback');
     await navigate(`${base}/wp-admin/tools.php`);
-    assert((await evaluate('document.title')) === 'Tools ‹ Bloodpress Lab — WordPress', 'tools title');
+    assert((await evaluate('document.title')) === 'Tools ‹ Bloodpress Lab — Bloodpress', 'tools title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Categories and Tags Converter') && body.includes('If you want to convert your categories to tags (or vice versa), use the Categories and Tags Converter available from the Import screen.'), 'tools content');
     await navigate(`${base}/wp-admin/import.php`);
-    assert((await evaluate('document.title')) === 'Import ‹ Bloodpress Lab — WordPress', 'import title');
+    assert((await evaluate('document.title')) === 'Import ‹ Bloodpress Lab — Bloodpress', 'import title');
     body = await evaluate('document.body.textContent');
-    for (const imp of ['Blogger', 'Categories and Tags Converter', 'LiveJournal', 'Movable Type and TypePad', 'RSS', 'Tumblr', 'WordPress']) assert(body.includes(imp), 'importer ' + imp);
+    for (const imp of ['Blogger', 'Categories and Tags Converter', 'LiveJournal', 'Movable Type and TypePad', 'RSS', 'Tumblr', 'Bloodpress']) assert(body.includes(imp), 'importer ' + imp);
     assert(body.includes('Install Now') && body.includes('Details'), 'importer links');
     await evaluate(`document.querySelector('a[href*="plugin-install.php?tab=search"]').click(); true;`);
     await waitFor(`location.pathname === '/wp-admin/plugin-install.php' && document.readyState === 'complete'`, 'import install link');
@@ -239,7 +240,7 @@ async function main() {
 
     // 6. Export form and WXR downloads.
     await navigate(`${base}/wp-admin/export.php`);
-    assert((await evaluate('document.title')) === 'Export ‹ Bloodpress Lab — WordPress', 'export title');
+    assert((await evaluate('document.title')) === 'Export ‹ Bloodpress Lab — Bloodpress', 'export title');
     body = await evaluate('document.body.textContent');
     for (const f of ['All content', 'Posts', 'Pages', 'Media', 'Download Export File', '2026-12', '2027-01', '— Select —']) assert(body.includes(f), 'export label ' + f);
     assert(await evaluate(`!!document.querySelector('input[name="content"][value="all"]:checked') && !!document.querySelector('input[name="download"][value="true"]') && !!document.querySelector('select[name="cat"]') && !!document.querySelector('select[name="post_author"]') && !!document.querySelector('select[name="post_start_date"]') && !!document.querySelector('select[name="post_end_date"]') && !!document.querySelector('select[name="post_status"]') && !!document.querySelector('select[name="page_author"]') && !!document.querySelector('select[name="page_start_date"]') && !!document.querySelector('select[name="page_end_date"]') && !!document.querySelector('select[name="page_status"]') && !!document.querySelector('select[name="attachment_start_date"]') && !!document.querySelector('select[name="attachment_end_date"]')`), 'export fields');
@@ -252,7 +253,7 @@ async function main() {
     `);
     assert(download.status === 200, 'export status');
     assert(download.ct === 'text/xml; charset=UTF-8', 'export content type ' + download.ct);
-    assert(download.cd === 'attachment; filename=bloodpresslab.WordPress.2026-12-31.xml', 'export disposition ' + download.cd);
+    assert(download.cd === 'attachment; filename=bloodpresslab.Bloodpress.2026-12-31.xml', 'export disposition ' + download.cd);
     assert(!download.bad, 'export XML parses');
     for (const el of ['wxr_version', 'wp:base_site_url', 'wp:base_blog_url', 'wp:author', 'wp:category', 'wp:comment', 'Phase Eight Smoke Post', 'Hello world!', 'Sample Page', 'Privacy Policy']) {
       assert(download.text.includes(el), 'export XML has ' + el);
@@ -264,7 +265,7 @@ async function main() {
 
     // 7. Privacy export and erase request creation and pending row.
     await navigate(`${base}/wp-admin/export-personal-data.php`);
-    assert((await evaluate('document.title')) === 'Export Personal Data ‹ Bloodpress Lab — WordPress', 'privacy export title');
+    assert((await evaluate('document.title')) === 'Export Personal Data ‹ Bloodpress Lab — Bloodpress', 'privacy export title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Export Personal Data') && body.includes('This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.'), 'privacy export intro');
     assert(await evaluate(`!!document.querySelector('form.wp-privacy-request-form input[name="action"][value="add_export_personal_data_request"]') && !!document.querySelector('form.wp-privacy-request-form input[name="type_of_action"][value="export_personal_data"]') && !!document.querySelector('input[name="send_confirmation_email"][value="1"]:checked')`), 'privacy export form fields');
@@ -277,7 +278,7 @@ async function main() {
     body = await evaluate('document.body.textContent');
     assert(body.includes('admin@example.test') && body.includes('Pending') && body.includes('Waiting for confirmation') && body.includes('Download personal data') && body.includes('Complete request') && body.includes('Show more details'), 'privacy export row');
     await navigate(`${base}/wp-admin/erase-personal-data.php`);
-    assert((await evaluate('document.title')) === 'Erase Personal Data ‹ Bloodpress Lab — WordPress', 'privacy erase title');
+    assert((await evaluate('document.title')) === 'Erase Personal Data ‹ Bloodpress Lab — Bloodpress', 'privacy erase title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Add Data Erasure Request') && await evaluate(`!!document.querySelector('form.wp-privacy-request-form input[name="action"][value="add_remove_personal_data_request"]') && !!document.querySelector('form.wp-privacy-request-form input[name="type_of_action"][value="remove_personal_data"]')`), 'privacy erase form');
     await evaluate(`
@@ -291,7 +292,7 @@ async function main() {
 
     // 8. Posts list filters, quick edit fields, bulk trash and restore.
     await navigate(`${base}/wp-admin/edit.php`);
-    assert((await evaluate('document.title')) === 'Posts ‹ Bloodpress Lab — WordPress', 'posts title');
+    assert((await evaluate('document.title')) === 'Posts ‹ Bloodpress Lab — Bloodpress', 'posts title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Bulk actions') && body.includes('Move to Trash'), 'bulk actions visible');
     assert(await evaluate(`!!document.querySelector('select[name="cat"]') && !!document.querySelector('select[name="m"]') && !!document.querySelector('select[name="author"]') && !!document.querySelector('input[name="s"]') && !!document.querySelector('select[name="action"]') && !!document.querySelector('select[name="action2"]')`), 'posts filters and bulk selects');

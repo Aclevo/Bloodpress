@@ -130,17 +130,17 @@ async function main() {
       true;
     `);
     await waitFor(`location.pathname === '/wp-admin/' && document.readyState === 'complete'`, 'login redirect');
-    assert((await evaluate('document.title')) === 'Dashboard ‹ Bloodpress Lab — WordPress', 'dashboard title');
+    assert((await evaluate('document.title')) === 'Dashboard ‹ Bloodpress Lab — Bloodpress', 'dashboard title');
     assert((await evaluate('document.body.textContent')).includes('At a Glance'), 'dashboard shows At a Glance');
 
     // 4. Posts list
     await navigate(`${base}/wp-admin/edit.php`);
-    assert((await evaluate('document.title')) === 'Posts ‹ Bloodpress Lab — WordPress', 'posts list title');
+    assert((await evaluate('document.title')) === 'Posts ‹ Bloodpress Lab — Bloodpress', 'posts list title');
     assert((await evaluate('document.body.textContent')).includes('Hello world!'), 'posts list shows seeded post');
 
     // 5. Post editor
     await navigate(`${base}/wp-admin/post-new.php`);
-    assert((await evaluate('document.title')) === 'Add New Post ‹ Bloodpress Lab — WordPress', 'editor title');
+    assert((await evaluate('document.title')) === 'Add New Post ‹ Bloodpress Lab — Bloodpress', 'editor title');
     assert(await evaluate(`!!document.querySelector('#post') && !!document.querySelector('textarea[name=post_content]')`), 'editor form present');
 
     if (errors.length > 0) {

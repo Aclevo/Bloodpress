@@ -677,7 +677,7 @@ pub fn seed_default_content(mut db: bsqlite.Database) needs { std.sys.Fs, std.sy
     }
     if comment_count == 0i64 && hello_id > 0i64 {
         let _ = db.exec_params(
-            "INSERT INTO comments (comment_post_ID, comment_author, comment_author_email, comment_content, comment_approved, comment_date, comment_type) VALUES (?, 'A WordPress Commenter', 'wapuu@wordpress.example', ?, '1', ?, 'comment')",
+            "INSERT INTO comments (comment_post_ID, comment_author, comment_author_email, comment_content, comment_approved, comment_date, comment_type) VALUES (?, 'A Bloodpress Commenter', 'wapuu@bloodpress.example', ?, '1', ?, 'comment')",
             [
                 pv_int(hello_id),
                 pv_text("Welcome! This is a sample comment on the first post."),

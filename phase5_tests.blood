@@ -180,7 +180,7 @@ test "phase5 anonymous comment moderation flow and forms" {
             let list = http.call(.Get, "/wp-admin/edit-comments.php", cookie.clone())
             assert list.status == 200
             let lb = p5_body(list)
-            assert p5_index(lb, "<title>Comments ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p5_index(lb, "<title>Comments ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p5_index(lb, "All <span class=\"count\">(2)</span>") >= 0i64
             assert p5_index(lb, "Mine <span class=\"count\">(0)</span>") >= 0i64
             assert p5_index(lb, "Pending <span class=\"count\">(1)</span>") >= 0i64
@@ -470,7 +470,7 @@ test "phase5 discussion settings defaults save and effects" {
             let r = http.call(.Get, "/wp-admin/options-discussion.php", cookie.clone())
             assert r.status == 200
             let b = p5_body(r)
-            assert p5_index(b, "<title>Discussion Settings ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p5_index(b, "<title>Discussion Settings ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p5_index(b, "<h2>Discussion Settings</h2>") >= 0i64
             assert p5_index(b, "<h2>Avatars</h2>") >= 0i64
             assert p5_index(b, "name=\"default_pingback_flag\" type=\"checkbox\" value=\"1\" checked") >= 0i64

@@ -136,7 +136,7 @@ async function main() {
 
     // 1. Themes: switch to Twenty Twenty-Five and back, badges and front body classes follow.
     await navigate(`${base}/wp-admin/themes.php`);
-    assert((await evaluate('document.title')) === 'Themes ‹ Bloodpress Lab — WordPress', 'themes title');
+    assert((await evaluate('document.title')) === 'Themes ‹ Bloodpress Lab — Bloodpress', 'themes title');
     let body = await evaluate('document.body.textContent');
     assert(body.includes('Active: Ipsum') && body.includes('Customize') && body.includes('Add Theme'), 'themes active card');
     assert(body.includes('Twenty Twenty-Five') && body.includes('Twenty Twenty-Four') && body.includes('Twenty Twenty-Three') && body.includes('Live Preview') && body.includes('Theme Details'), 'themes cards');
@@ -154,7 +154,7 @@ async function main() {
 
     // 2. Add Theme: cards, upload form, unsafe file rejected, valid zip guarded.
     await navigate(`${base}/wp-admin/theme-install.php?browse=popular`);
-    assert((await evaluate('document.title')) === 'Add Themes ‹ Bloodpress Lab — WordPress', 'add themes title');
+    assert((await evaluate('document.title')) === 'Add Themes ‹ Bloodpress Lab — Bloodpress', 'add themes title');
     body = await evaluate('document.body.textContent');
     for (const name of ['Ipsum', 'Twenty Twenty-Five', 'Hello Elementor', 'Astra', 'Twenty Twenty-Four', 'Kadence', 'Twenty Twenty-Three']) {
       assert(body.includes(name), 'theme card ' + name);
@@ -174,7 +174,7 @@ async function main() {
 
     // 3. Plugins: list, filters, activate/deactivate Hello Dolly, REST status follows.
     await navigate(`${base}/wp-admin/plugins.php`);
-    assert((await evaluate('document.title')) === 'Plugins ‹ Bloodpress Lab — WordPress', 'plugins title');
+    assert((await evaluate('document.title')) === 'Plugins ‹ Bloodpress Lab — Bloodpress', 'plugins title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Akismet Anti-spam: Spam Protection') && body.includes('Hello Dolly'), 'plugin rows');
     assert(body.includes('All (2)') && body.includes('Inactive (2)') && body.includes('Recently Active (1)') && body.includes('Auto-updates Disabled (2)'), 'plugin filters');
@@ -205,7 +205,7 @@ async function main() {
 
     // 4. Add Plugins: cards, fields, unsafe upload rejected, valid guarded.
     await navigate(`${base}/wp-admin/plugin-install.php`);
-    assert((await evaluate('document.title')) === 'Add Plugins ‹ Bloodpress Lab — WordPress', 'add plugins title');
+    assert((await evaluate('document.title')) === 'Add Plugins ‹ Bloodpress Lab — Bloodpress', 'add plugins title');
     body = await evaluate('document.body.textContent');
     for (const name of ['Copyroom', 'Goodword', 'PMScripts', 'Animando', 'Kapiyo', 'Taselo', 'Aptnex']) {
       assert(body.includes(name), 'plugin card ' + name);
@@ -221,21 +221,21 @@ async function main() {
 
     // 5. Fonts screen.
     await navigate(`${base}/wp-admin/font-library.php?p=%2Ffont-list`);
-    assert((await evaluate('document.title')) === 'Fonts ‹ Bloodpress Lab — WordPress', 'fonts title');
+    assert((await evaluate('document.title')) === 'Fonts ‹ Bloodpress Lab — Bloodpress', 'fonts title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Fonts') && body.includes('Theme') && body.includes('This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.'), 'fonts fallback');
 
     // 6. Legacy block-theme routes show exact error title and text.
     await navigate(`${base}/wp-admin/widgets.php`);
-    assert((await evaluate('document.title')) === 'WordPress › Error', 'widgets error title');
+    assert((await evaluate('document.title')) === 'Bloodpress › Error', 'widgets error title');
     assert((await evaluate('document.body.textContent')).includes('The theme you are currently using is not widget-aware, meaning that it has no sidebars that you are able to change. For information on making your theme widget-aware, please follow these instructions .'), 'widgets error text');
     await navigate(`${base}/wp-admin/nav-menus.php`);
-    assert((await evaluate('document.title')) === 'WordPress › Error', 'menus error title');
+    assert((await evaluate('document.title')) === 'Bloodpress › Error', 'menus error title');
     assert((await evaluate('document.body.textContent')).includes('Your theme does not support navigation menus or widgets.'), 'menus error text');
 
     // 7. Theme File Editor: screen, selectors, warnings, blocked writes.
     await navigate(`${base}/wp-admin/theme-editor.php`);
-    assert((await evaluate('document.title')) === 'Edit Themes ‹ Bloodpress Lab — WordPress', 'theme editor title');
+    assert((await evaluate('document.title')) === 'Edit Themes ‹ Bloodpress Lab — Bloodpress', 'theme editor title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Editing Ipsum (active)') && body.includes('CSS editor') && body.includes('minified stylesheet') && body.includes('Errors in this file') && !body.includes('PHP errors'), 'theme editor warnings');
     assert(await evaluate(`!!document.querySelector('select[name="theme"]') && !!document.querySelector('textarea[name="newcontent"]') && !!document.querySelector('input[type="hidden"][name="file"]') && !!document.querySelector('[name="submit"]')`), 'theme editor fields');
@@ -244,7 +244,7 @@ async function main() {
       HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
       true;
     `);
-    await waitFor(`document.body.textContent.includes('WordPress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'theme traversal blocked');
+    await waitFor(`document.body.textContent.includes('Bloodpress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'theme traversal blocked');
     await navigate(`${base}/wp-admin/theme-editor.php`);
     await evaluate(`
       document.querySelector('textarea[name="newcontent"]').value = '/* changed */';
@@ -255,7 +255,7 @@ async function main() {
 
     // 8. Plugin File Editor: screen, selectors, docs, warnings, blocked writes.
     await navigate(`${base}/wp-admin/plugin-editor.php`);
-    assert((await evaluate('document.title')) === 'Edit Plugins ‹ Bloodpress Lab — WordPress', 'plugin editor title');
+    assert((await evaluate('document.title')) === 'Edit Plugins ‹ Bloodpress Lab — Bloodpress', 'plugin editor title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Editing Akismet Anti-spam: Spam Protection (inactive)') && body.includes('Documentation') && body.includes('Errors in this file') && !body.includes('PHP errors'), 'plugin editor labels and warnings');
     assert(await evaluate(`!!document.querySelector('select[name="plugin"]') && !!document.querySelector('textarea[name="newcontent"]') && !!document.querySelector('input[type="hidden"][name="file"]') && !!document.querySelector('[name="submit"]')`), 'plugin editor fields');
@@ -264,7 +264,7 @@ async function main() {
       HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
       true;
     `);
-    await waitFor(`document.body.textContent.includes('WordPress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'plugin traversal blocked');
+    await waitFor(`document.body.textContent.includes('Bloodpress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'plugin traversal blocked');
     await navigate(`${base}/wp-admin/plugin-editor.php`);
     await evaluate(`
       document.querySelector('textarea[name="newcontent"]').value = '<?php // changed';

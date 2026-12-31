@@ -311,7 +311,7 @@ test "phase3 pages hierarchy, terms, archives and search" {
             let pages_list = http.call(.Get, "/wp-admin/edit.php?post_type=page", cookie.clone())
             assert pages_list.status == 200
             let plh = p3_body(pages_list)
-            assert p3_index(plh, "<title>Pages ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(plh, "<title>Pages ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p3_index(plh, "Spec Probe Page") >= 0i64
             assert p3_index(plh, "Spec Child Page") >= 0i64
             assert p3_index(plh, "Add New Page") >= 0i64
@@ -353,7 +353,7 @@ test "phase3 pages hierarchy, terms, archives and search" {
             let cat_form = http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=category", cookie.clone())
             assert cat_form.status == 200
             let cfh = p3_body(cat_form)
-            assert p3_index(cfh, "<title>Categories ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(cfh, "<title>Categories ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p3_index(cfh, "name=\"tag-name\"") >= 0i64
             assert p3_index(cfh, "name=\"slug\"") >= 0i64
             assert p3_index(cfh, "name=\"parent\"") >= 0i64
@@ -399,7 +399,7 @@ test "phase3 pages hierarchy, terms, archives and search" {
 
             let tag_form = http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=post_tag", cookie.clone())
             assert tag_form.status == 200
-            assert p3_index(p3_body(tag_form), "<title>Tags ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(p3_body(tag_form), "<title>Tags ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p3_index(p3_body(tag_form), "Add New Tag") >= 0i64
             let tag_post = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=post_tag", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("_wpnonce", nonce("manage_categories", 1i64)), ("tag-name", "Spec Tag"), ("slug", "spec-tag"), ("description", "Tag description")]))
             assert tag_post.status == 302
@@ -495,7 +495,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
             let get = http.call(.Get, "/wp-admin/options-reading.php", cookie.clone())
             assert get.status == 200
             let gh = p3_body(get)
-            assert p3_index(gh, "<title>Reading Settings ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(gh, "<title>Reading Settings ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p3_index(gh, "name=\"show_on_front\"") >= 0i64
             assert p3_index(gh, "value=\"posts\" checked") >= 0i64
             assert p3_index(gh, "name=\"page_on_front\"") >= 0i64
