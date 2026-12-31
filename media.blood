@@ -1,0 +1,558 @@
+namespace bloodpress
+
+pub const MAX_UPLOAD_BYTES: i64 = 2097152
+
+pub struct UploadPart {
+    pub name: str,
+    pub filename: str,
+    pub content_type: str,
+    pub data: Vec<u8>,
+}
+
+pub enum UploadResult {
+    Ok { id: i64 },
+    BadType,
+    TooBig,
+    BadName,
+    WriteFail { message: str },
+}
+
+pub fn uploads_base(db_path: str) -> str {
+    let last = -1i64
+    for i in 0..db_path.len() {
+        if db_path.byte(i) == 47u8 {
+            last = i.to_i64()
+        }
+    }
+    if last >= 0i64 {
+        "${db_path[0..last.to_u64()].clone()}/uploads"
+    } else {
+        "uploads"
+    }
+}
+
+pub fn find_bytes(hay: [u8], needle: [u8], from: u64) -> i64 {
+    if needle.len() == 0u64 || hay.len() < needle.len() {
+        return -1i64
+    }
+    let limit = hay.len() - needle.len()
+    let i = from
+    while i <= limit {
+        let mut_ok = true
+        let j = 0u64
+        while j < needle.len() {
+            if hay[i + j] != needle[j] {
+                mut_ok = false
+                break
+            }
+            j = j + 1u64
+        }
+        if mut_ok {
+            return i.to_i64()
+        }
+        i = i + 1u64
+    }
+    -1i64
+}
+
+fn copy_range(src: [u8], start: u64, end: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let i = start
+    while i < end && i < src.len() {
+        out.push(src[i])
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn parse_multipart(body: [u8], content_type: str) -> Vec<UploadPart> {
+    let out: Vec<UploadPart> = Vec.new()
+    let bmark = match try content_type.find("boundary=") {
+        .Ok(i) => i,
+        .Err(_) => return out,
+    }
+    let rest = content_type[bmark + 9u64..].clone()
+    let mut_end = rest.len()
+    let semi = match try rest.find(";") {
+        .Ok(i) => i,
+        .Err(_) => rest.len(),
+    }
+    mut_end = semi
+    let bnd = rest[0..mut_end].clone().trim().clone()
+    if bnd.starts_with("\"") && bnd.ends_with("\"") && bnd.len() >= 2u64 {
+        bnd = bnd[1..bnd.len() - 1u64].clone()
+    }
+    let delim_str = "--${bnd}"
+    let delim = std.bytes.of_str(delim_str)
+    let crlf2 = std.bytes.of_str("\r\n\r\n")
+    let idx0 = find_bytes(body, delim.view_of(), 0u64)
+    if idx0 < 0i64 {
+        return out
+    }
+    let pos = idx0.to_u64() + delim.len()
+    loop {
+        if pos + 2u64 > body.len() {
+            break
+        }
+        if body[pos] == 45u8 && body[pos + 1u64] == 45u8 {
+            break
+        }
+        let hstart = if body[pos] == 13u8 && body[pos + 1u64] == 10u8 { pos + 2u64 } else { pos }
+        let hend_rel = find_bytes(body, crlf2.view_of(), hstart)
+        if hend_rel < 0i64 {
+            break
+        }
+        let hend = hend_rel.to_u64()
+        let hbytes = copy_range(body, hstart, hend)
+        let htext = std.text.from_utf8_slice(hbytes.view_of()) ?? ""
+        let dstart = hend + 4u64
+        let next_rel = find_bytes(body, delim.view_of(), dstart)
+        if next_rel < 0i64 {
+            break
+        }
+        let nidx = next_rel.to_u64()
+        let dend = if nidx >= 2u64 { nidx - 2u64 } else { nidx }
+        let data = copy_range(body, dstart, dend)
+        let name = header_param(htext, "name")
+        let filename = header_param(htext, "filename")
+        let ctype = header_line(htext, "content-type")
+        out.push(UploadPart { name: name, filename: filename, content_type: ctype, data: data })
+        pos = nidx + delim.len()
+    }
+    out
+}
+
+fn header_line(htext: str, lname: str) -> str {
+    for line in htext.split("\r\n") {
+        let lower = std.text.ascii_lower_str(line)
+        if lower.starts_with("${lname}:") {
+            return line[lname.len() + 1u64..].clone().trim().clone()
+        }
+    }
+    ""
+}
+
+fn header_param(htext: str, pname: str) -> str {
+    for line in htext.split("\r\n") {
+        let lower = std.text.ascii_lower_str(line)
+        if lower.starts_with("content-disposition:") {
+            let marker = "${pname}=\""
+            let lower_m = std.text.ascii_lower_str(marker)
+            let at = match try lower.find(lower_m) {
+                .Ok(i) => i,
+                .Err(_) => {
+                    let marker2 = "${pname}="
+                    let at2 = match try lower.find(std.text.ascii_lower_str(marker2)) {
+                        .Ok(i) => i,
+                        .Err(_) => continue,
+                    }
+                    at2 + marker2.len()
+                }
+            }
+            let quoted = lower_m == std.text.ascii_lower_str(marker)
+            let from = if quoted { at + marker.len() } else { at }
+            let end = if quoted {
+                match try line.find_from("\"", from) {
+                    .Ok(i) => i,
+                    .Err(_) => line.len(),
+                }
+            } else {
+                match try line.find_from(";", from) {
+                    .Ok(i) => i,
+                    .Err(_) => line.len(),
+                }
+            }
+            return line[from..end].clone()
+        }
+    }
+    ""
+}
+
+pub fn ext_of(filename: str) -> str {
+    let last = -1i64
+    for i in 0..filename.len() {
+        if filename.byte(i) == 46u8 {
+            last = i.to_i64()
+        }
+    }
+    if last < 0i64 {
+        return ""
+    }
+    std.text.ascii_lower_str(filename[last.to_u64() + 1u64..].clone())
+}
+
+pub fn mime_for_ext(ext: str) -> str {
+    match ext {
+        "png" => "image/png"
+        "jpg" => "image/jpeg"
+        "jpeg" => "image/jpeg"
+        "gif" => "image/gif"
+        "webp" => "image/webp"
+        "pdf" => "application/pdf"
+        "txt" => "text/plain"
+        "mp3" => "audio/mpeg"
+        "mp4" => "video/mp4"
+        "doc" => "application/msword"
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xls" => "application/vnd.ms-excel"
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "zip" => "application/zip"
+        "csv" => "text/csv"
+        _ => "",
+    }
+}
+
+pub fn media_type_of(mime: str) -> str {
+    if mime.starts_with("image/") { return "image" }
+    if mime.starts_with("audio/") { return "audio" }
+    if mime.starts_with("video/") { return "video" }
+    if mime == "application/pdf" || mime.starts_with("text/") || mime == "application/msword" || mime.starts_with("application/vnd.openxmlformats-officedocument.wordprocessingml") || mime == "application/vnd.ms-excel" || mime.starts_with("application/vnd.openxmlformats-officedocument.spreadsheetml") || mime == "application/csv" { return "document" }
+    if mime == "application/zip" { return "archive" }
+    "file"
+}
+
+fn be32(b: [u8], at: u64) -> u32 {
+    (b[at].to_u32() << 24u32) | (b[at + 1u64].to_u32() << 16u32) | (b[at + 2u64].to_u32() << 8u32) | b[at + 3u64].to_u32()
+}
+
+fn put_be32(mut out: std.bytes.Bytes, v: u32) {
+    out.push_byte(((v >> 24u32) & 255u32).to_u8())
+    out.push_byte(((v >> 16u32) & 255u32).to_u8())
+    out.push_byte(((v >> 8u32) & 255u32).to_u8())
+    out.push_byte((v & 255u32).to_u8())
+}
+
+fn crc32_bytes(data: [u8]) -> u32 {
+    let crc: u32 = 4294967295u32
+    for i in 0..data.len() {
+        crc = crc ^ data[i].to_u32()
+        let j = 0u64
+        while j < 8u64 {
+            if (crc & 1u32) != 0u32 {
+                crc = (crc >> 1u32) ^ 3988292384u32
+            } else {
+                crc = crc >> 1u32
+            }
+            j = j + 1u64
+        }
+    }
+    crc ^ 4294967295u32
+}
+
+fn png_chunk(mut out: std.bytes.Bytes, kind: str, data: Vec<u8>) {
+    put_be32(mut out, data.len().to_u32())
+    let kb = std.bytes.of_str(kind)
+    out.push_bytes(kb.view_of())
+    out.push_bytes(data.view_of())
+    let cb: Vec<u8> = Vec.new()
+    for i in 0..kb.len() {
+        cb.push(kb[i])
+    }
+    for i in 0..data.len() {
+        cb.push(data[i])
+    }
+    put_be32(mut out, crc32_bytes(cb.view_of()))
+}
+
+pub fn png_dimensions(data: [u8]) -> (i64, i64) {
+    if data.len() < 24u64 {
+        return (0i64, 0i64)
+    }
+    if data[0] != 137u8 || data[1] != 80u8 || data[2] != 78u8 || data[3] != 71u8 {
+        return (0i64, 0i64)
+    }
+    let w = be32(data, 16u64).to_i64()
+    let h = be32(data, 20u64).to_i64()
+    (w, h)
+}
+
+fn paeth(a: i64, b: i64, c: i64) -> i64 {
+    let p = a + b - c
+    let pa = if p > a { p - a } else { a - p }
+    let pb = if p > b { p - b } else { b - p }
+    let pc = if p > c { p - c } else { c - p }
+    if pa <= pb && pa <= pc { return a }
+    if pb <= pc { return b }
+    c
+}
+
+struct PngRaw {
+    width: i64,
+    height: i64,
+    channels: i64,
+    pixels: Vec<u8>,
+}
+
+fn decode_png(data: [u8]) -> Option<PngRaw> {
+    if data.len() < 33u64 {
+        return Option.None
+    }
+    if data[0] != 137u8 || data[1] != 80u8 || data[2] != 78u8 || data[3] != 71u8 {
+        return Option.None
+    }
+    let w = be32(data, 16u64).to_i64()
+    let h = be32(data, 20u64).to_i64()
+    let bit_depth = data[24].to_i64()
+    let color = data[25].to_i64()
+    let interlace = data[28].to_i64()
+    if w <= 0i64 || h <= 0i64 || bit_depth != 8i64 || interlace != 0i64 {
+        return Option.None
+    }
+    let channels = if color == 0i64 || color == 3i64 { 1i64 } else if color == 2i64 { 3i64 } else if color == 4i64 { 2i64 } else if color == 6i64 { 4i64 } else { return Option.None }
+    if color == 3i64 {
+        return Option.None
+    }
+    let idat: Vec<u8> = Vec.new()
+    let at = 8u64
+    while at + 12u64 <= data.len() {
+        let len = be32(data, at).to_u64()
+        if at + 12u64 + len > data.len() {
+            break
+        }
+        let kind = std.text.from_utf8_slice(copy_range(data, at + 4u64, at + 8u64).view_of()) ?? ""
+        if kind == "IDAT" {
+            let chunk = copy_range(data, at + 8u64, at + 8u64 + len)
+            for i in 0..chunk.len() {
+                idat.push(chunk[i])
+            }
+        }
+        if kind == "IEND" {
+            break
+        }
+        at = at + 12u64 + len
+    }
+    let inflater = std.compress.deflate.Options.default()
+    let raw: Vec<u8> = match try std.compress.deflate.inflate_zlib(idat.view_of(), inflater) {
+        .Ok(v) => v,
+        .Err(_) => return Option.None,
+    }
+    let stride = (w * channels).to_u64()
+    if raw.len() < ((stride + 1u64) * h.to_u64()) {
+        return Option.None
+    }
+    let pixels: Vec<u8> = Vec.filled(stride * h.to_u64(), 0u8)
+    let bpp = channels.to_u64()
+    let y = 0u64
+    while y < h.to_u64() {
+        let row_off = y * (stride + 1u64)
+        let ftype = raw[row_off]
+        let src = row_off + 1u64
+        let x = 0u64
+        while x < stride {
+            let cur = raw[src + x].to_i64()
+            let left = if x >= bpp { pixels[y * stride + x - bpp].to_i64() } else { 0i64 }
+            let up = if y > 0u64 { pixels[(y - 1u64) * stride + x].to_i64() } else { 0i64 }
+            let ul = if y > 0u64 && x >= bpp { pixels[(y - 1u64) * stride + x - bpp].to_i64() } else { 0i64 }
+            let pred = if ftype == 0u8 { 0i64 } else if ftype == 1u8 { left } else if ftype == 2u8 { up } else if ftype == 3u8 { (left + up) / 2i64 } else if ftype == 4u8 { paeth(left, up, ul) } else { 0i64 }
+            let v = (cur + pred) & 255i64
+            pixels[y * stride + x] = v.to_u8()
+            x = x + 1u64
+        }
+        y = y + 1u64
+    }
+    Option.Some(PngRaw { width: w, height: h, channels: channels, pixels: pixels })
+}
+
+pub fn png_resize(data: [u8], tw: i64, th: i64) -> Option<Vec<u8>> {
+    if tw <= 0i64 || th <= 0i64 {
+        return Option.None
+    }
+    let .Some(img) = decode_png(data) else { return Option.None }
+    let ch = img.channels.to_u64()
+    let sw = img.width.to_u64()
+    let sh = img.height.to_u64()
+    let dw = tw.to_u64()
+    let dh = th.to_u64()
+    let raw: Vec<u8> = Vec.new()
+    let y = 0u64
+    while y < dh {
+        raw.push(0u8)
+        let sy = y * sh / dh
+        let x = 0u64
+        while x < dw {
+            let sx = x * sw / dw
+            let c = 0u64
+            while c < ch {
+                raw.push(img.pixels[sy * sw * ch + sx * ch + c])
+                c = c + 1u64
+            }
+            x = x + 1u64
+        }
+        y = y + 1u64
+    }
+    let zdata = std.compress.deflate.deflate_zlib(raw.view_of())
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let sig: Vec<u8> = Vec.new()
+    sig.push(137u8)
+    sig.push(80u8)
+    sig.push(78u8)
+    sig.push(71u8)
+    sig.push(13u8)
+    sig.push(10u8)
+    sig.push(26u8)
+    sig.push(10u8)
+    out.push_bytes(sig.view_of())
+    let ihdr: Vec<u8> = Vec.new()
+    let mut_ihdr = std.bytes.Bytes.new()
+    put_be32(mut mut_ihdr, tw.to_u32())
+    put_be32(mut mut_ihdr, th.to_u32())
+    ihdr.push(8u8)
+    let color: u8 = if ch == 1u64 { 0u8 } else if ch == 2u64 { 4u8 } else if ch == 3u64 { 2u8 } else { 6u8 }
+    ihdr.push(color)
+    ihdr.push(0u8)
+    ihdr.push(0u8)
+    ihdr.push(0u8)
+    let hdr_all: Vec<u8> = Vec.new()
+    for i in 0..mut_ihdr.len() {
+        hdr_all.push(mut_ihdr.view_of()[i])
+    }
+    for i in 0..ihdr.len() {
+        hdr_all.push(ihdr[i])
+    }
+    png_chunk(mut out, "IHDR", hdr_all)
+    png_chunk(mut out, "IDAT", zdata)
+    png_chunk(mut out, "IEND", Vec.new())
+    Option.Some(out.into_vec())
+}
+
+pub fn unique_upload_name(mut db: bsqlite.Database, dir: str, base: str, ext: str) -> str needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let candidate = "${base}.${ext}"
+    let n = 2i64
+    loop {
+        let path = std.path.join(dir, candidate.clone())
+        let rs = db.query_params("SELECT id FROM posts WHERE post_name = ? AND post_type = 'attachment'", [pv_text(candidate.clone())])?
+        if !rs.is_empty() || std.sys.Fs.exists(path)? {
+            candidate = "${base}-${n}.${ext}"
+            n = n + 1i64
+        } else {
+            return candidate
+        }
+    }
+    candidate
+}
+
+pub fn upload_file(
+    mut db: bsqlite.Database,
+    db_path: str,
+    filename: str,
+    data: Vec<u8>,
+    author_id: i64,
+    parent_id: i64,
+    title_override: str,
+) -> UploadResult needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
+    let clean = filename.replace("\\", "/").clone()
+    let base = clean.clone()
+    let last = -1i64
+    for i in 0..clean.len() {
+        if clean.byte(i) == 47u8 {
+            last = i.to_i64()
+        }
+    }
+    if last >= 0i64 {
+        base = clean[last.to_u64() + 1u64..].clone()
+    }
+    if base.len() == 0u64 || base.contains("..") {
+        return UploadResult.BadName
+    }
+    if data.len().to_i64() > MAX_UPLOAD_BYTES {
+        return UploadResult.TooBig
+    }
+    let ext = ext_of(base.clone())
+    let mime = mime_for_ext(ext.clone())
+    if mime.len() == 0u64 {
+        return UploadResult.BadType
+    }
+    if data.len() == 0u64 {
+        return UploadResult.BadType
+    }
+    let stem_raw = if ext.len() > 0u64 { base[0..base.len() - ext.len() - 1u64].clone() } else { base.clone() }
+    let stem = sanitize_slug(stem_raw)
+    let final_stem = if stem.len() == 0u64 { "file" } else { stem }
+    let yearmonth_on = get_option(mut db, "uploads_use_yearmonth_folders", "1")? != "0"
+    let now = now_utc()
+    let year = now[0..4].clone()
+    let month = now[5..7].clone()
+    let base_dir = uploads_base(db_path)
+    let rel_dir = if yearmonth_on { "${year}/${month}" } else { "" }
+    let abs_dir = if rel_dir.len() > 0u64 { std.path.join(base_dir.clone(), rel_dir.clone()) } else { base_dir.clone() }
+    std.sys.Fs.make_dir_all(abs_dir.clone())?
+    let fname = unique_upload_name(mut db, abs_dir.clone(), final_stem, ext.clone())?
+    let rel = if rel_dir.len() > 0u64 { "${rel_dir}/${fname}" } else { fname.clone() }
+    let abs = std.path.join(abs_dir, fname.clone())
+    std.sys.write_text(abs.clone(), "")?
+    std.sys.Fs.write(abs, data)?
+    let mut_w = 0i64
+    let mut_h = 0i64
+    let mut_sizes: Vec<(str, str, i64, i64)> = Vec.new()
+    let mut_meta = ""
+    if mime == "image/png" {
+        let bytes = read_bytes_checked(abs.clone())
+        let (w, h) = png_dimensions(bytes.view_of())
+        mut_w = w
+        mut_h = h
+        if w > 0i64 && h > 0i64 {
+            let size_defs = [("thumbnail", "thumbnail_size_w", "thumbnail_size_h"), ("medium", "medium_size_w", "medium_size_h"), ("large", "large_size_w", "large_size_h")]
+            for i in 0..size_defs.len() {
+                let def = size_defs[i]
+                let mw = parse_uint(get_option(mut db, def.1, "0")?)
+                let mh = parse_uint(get_option(mut db, def.2, "0")?)
+                if mw < 1i64 || mh < 1i64 {
+                    continue
+                }
+                let tw = mw
+                let th = mh
+                if def.0 == "thumbnail" && get_option(mut db, "thumbnail_crop", "1")? == "1" {
+                    let scale_w = (mw * 1000i64) / w
+                    let scale_h = (mh * 1000i64) / h
+                    let scale = if scale_w > scale_h { scale_w } else { scale_h }
+                    if scale >= 1000i64 { continue }
+                    tw = mw
+                    th = mh
+                } else {
+                    if w <= mw && h <= mh { continue }
+                    if (w * mh) > (h * mw) {
+                        th = (h * mw) / w
+                        tw = mw
+                    } else {
+                        tw = (w * mh) / h
+                        th = mh
+                    }
+                }
+                if tw >= w && th >= h { continue }
+                match png_resize(bytes.view_of(), tw, th) {
+                    .Some(resized) => {
+                        let size_name = "${final_stem}-${tw}x${th}.${ext}"
+                        let size_path = std.path.join(abs_dir, size_name.clone())
+                        std.sys.Fs.write(size_path, resized)?
+                        mut_sizes.push((def.0.clone(), size_name.clone(), tw, th))
+                    }
+                    .None => {}
+                }
+            }
+        }
+    }
+    let meta_parts: Vec<str> = Vec.new()
+    if mut_w > 0i64 {
+        meta_parts.push("\"width\":${mut_w}")
+        meta_parts.push("\"height\":${mut_h}")
+    }
+    meta_parts.push("\"file\":\"${rel}\"")
+    meta_parts.push("\"filesize\":${data.len().to_i64()}")
+    let sizeparts: Vec<str> = Vec.new()
+    for i in 0..mut_sizes.len() {
+        let sz = mut_sizes[i]
+        sizeparts.push("\"${sz.0}\":{\"file\":\"${sz.1}\",\"width\":${sz.2},\"height\":${sz.3},\"mime_type\":\"image/png\"}")
+    }
+    meta_parts.push("\"sizes\":{${std.text.join(sizeparts, ",")}}")
+    mut_meta = "{${std.text.join(meta_parts, ",")}}"
+    let title = if title_override.len() > 0u64 { title_override.clone() } else { final_stem.clone() }
+    let id = create_attachment(mut db, title, fname.clone(), mime, rel, mut_w, mut_h, data.len().to_i64(), "", "", parent_id, mut_meta, author_id)?
+    UploadResult.Ok { id: id }
+}
+
+fn read_bytes_checked(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(v) => v,
+        .Err(_) => Vec.new(),
+    }
+}

@@ -1,0 +1,633 @@
+namespace bloodpress
+
+fn p4_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn p4_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn p4_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p4_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 {
+            out.push("&")
+        }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p4_enc(kv.0))
+                out.push("=")
+                out.push(p4_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p4_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn p4_extract_cookie(headers: str, name: str) -> str {
+    let marker = "${name}="
+    let idx = match try headers.find(marker) {
+        .Ok(i) => i
+        .Err(_) => return "",
+    }
+    let at = idx + marker.len()
+    let out: str = ""
+    loop {
+        if at >= headers.len() {
+            break
+        }
+        let b: u8 = headers.byte(at)
+        if b == 59u8 || b == 13u8 || b == 10u8 {
+            break
+        }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+        at = at + 1u64
+    }
+    out
+}
+
+fn p4_token() -> str needs { http.App } {
+    let body = p4_form([("log", "admin"), ("pwd", "admin123")])
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", body)
+    assert r.status == 302
+    p4_extract_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn p4_auth_headers(token: str) -> str {
+    "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n"
+}
+
+fn p4_rest_get(token: str, route: str) -> http.Response needs { http.App } {
+    let hdrs = if token.len() > 0u64 { p4_auth_headers(token.clone()) } else { "" }
+    http.call(.Get, "/index.php?rest_route=${route}", hdrs)
+}
+
+fn p4_rest_json(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
+    let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else { .Delete }
+    let hdrs = if token.len() > 0u64 { "${p4_auth_headers(token.clone())}Content-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
+    http.call(m, "/index.php?rest_route=${route}", hdrs, body)
+}
+
+fn p4_header(headers: Vec<(str, str)>, name: str) -> str {
+    for i in 0..headers.len() {
+        if headers[i].0 == name {
+            return headers[i].1.clone()
+        }
+    }
+    ""
+}
+
+fn p4_hex_bytes(hex: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let i = 0u64
+    while i + 1u64 < hex.len() {
+        let hi = p4_hex_val(hex.byte(i))
+        let lo = p4_hex_val(hex.byte(i + 1u64))
+        out.push((hi.to_u32() * 16u32 + lo.to_u32()).to_u8())
+        i = i + 2u64
+    }
+    out
+}
+
+fn p4_hex_val(b: u8) -> u8 {
+    if b >= 48u8 && b <= 57u8 { return b - 48u8 }
+    if b >= 97u8 && b <= 102u8 { return b - 97u8 + 10u8 }
+    if b >= 65u8 && b <= 70u8 { return b - 65u8 + 10u8 }
+    0u8
+}
+
+const TINY_PNG_HEX: str = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082"
+
+fn p4_multipart(field: str, filename: str, ctype: str, data: Vec<u8>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("--BP4BOUND\r\nContent-Disposition: form-data; name=\"${field}\"; filename=\"${filename}\"\r\nContent-Type: ${ctype}\r\n\r\n")
+    out.push_bytes(data.view_of())
+    out.push_str("\r\n--BP4BOUND--\r\n")
+    out.into_vec()
+}
+
+fn p4_upload(token: str, filename: str, ctype: str, data: Vec<u8>) -> http.TestRes needs { http.App } {
+    let body = p4_multipart("file", filename, ctype, data)
+    let req = http.TestReq.post("/index.php?rest_route=/wp/v2/media")
+        .header("Cookie", "wordpress_logged_in_bloodpress=${token}")
+        .header("X-WP-Nonce", nonce("wp_rest", 1i64))
+        .header("Content-Type", "multipart/form-data; boundary=BP4BOUND")
+        .body_bytes(body.view_of())
+    http.call_req(req, http.Config { max_body: 4194304u64 })
+}
+
+fn p4_res_text(res: http.TestRes) -> str {
+    std.text.from_utf8_slice(res.body.view_of()) ?? ""
+}
+
+test "phase4 REST index, options, errors and public access matrix" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp4")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p4_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p4_token()
+            // Root index
+            let root = http.call(.Get, "/index.php?rest_route=/", "")
+            assert root.status == 200
+            let rb = p4_body(root)
+            assert p4_index(rb, "\"namespaces\":[\"oembed/1.0\",\"wp/v2\",\"wp-site-health/v1\",\"wp-block-editor/v1\",\"wp-abilities/v1\"]") >= 0i64
+            assert p4_index(rb, "\"/wp/v2/posts\"") >= 0i64
+            assert p4_index(rb, "\"/wp/v2/posts/(?P<id>") >= 0i64
+            assert p4_index(rb, "\"/batch/v1\"") >= 0i64
+            assert p4_index(rb, "\"/oembed/1.0/embed\"") >= 0i64
+            // /wp-json/ path is 404
+            let wj = http.call(.Get, "/wp-json/", "")
+            assert wj.status == 404
+            // OPTIONS route docs
+            let opts = http.call(.Options, "/index.php?rest_route=/wp/v2/posts", "")
+            assert opts.status == 200
+            let ob = p4_body(opts)
+            assert p4_index(ob, "\"namespace\":\"wp/v2\"") >= 0i64
+            assert p4_index(ob, "\"methods\":[\"GET\",\"POST\"]") >= 0i64
+            assert p4_index(ob, "\"per_page\"") >= 0i64
+            assert p4_index(ob, "\"enum\":[\"view\",\"embed\",\"edit\"]") >= 0i64
+            let opts_s = http.call(.Options, "/index.php?rest_route=/wp/v2/settings", "")
+            assert opts_s.status == 200
+            assert p4_index(p4_body(opts_s), "\"posts_per_page\"") >= 0i64
+            // Error contract: bad nonce with valid cookie
+            let bad = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: badnonce\r\n")
+            assert bad.status == 403
+            assert p4_index(p4_body(bad), "\"code\":\"rest_cookie_invalid_nonce\"") >= 0i64
+            assert p4_index(p4_body(bad), "Cookie check failed") >= 0i64
+            // 404 bad route
+            let badr = http.call(.Get, "/index.php?rest_route=/wp/v2/nope", "")
+            assert badr.status == 404
+            assert p4_index(p4_body(badr), "\"code\":\"rest_no_route\"") >= 0i64
+            // public resources 200
+            let pubs = ["/wp/v2/posts", "/wp/v2/pages", "/wp/v2/categories", "/wp/v2/tags", "/wp/v2/users", "/wp/v2/media", "/wp/v2/types", "/wp/v2/taxonomies", "/wp/v2/statuses", "/wp/v2/comments"]
+            for i in 0..pubs.len() {
+                let r = p4_rest_get("", pubs[i].clone())
+                assert r.status == 200
+            }
+            // private resources 401
+            let privs = ["/wp/v2/settings", "/wp/v2/themes", "/wp/v2/plugins", "/wp/v2/templates", "/wp/v2/template-parts", "/wp/v2/global-styles", "/wp/v2/patterns", "/wp/v2/menus", "/wp/v2/sidebars", "/wp/v2/widgets", "/wp/v2/font-families", "/wp/v2/abilities"]
+            for i in 0..privs.len() {
+                let r = p4_rest_get("", privs[i].clone())
+                assert r.status == 401
+                assert p4_index(p4_body(r), "\"data\":{\"status\":401}") >= 0i64
+            }
+            let themes = p4_rest_get("", "/wp/v2/themes")
+            assert p4_index(p4_body(themes), "\"code\":\"rest_cannot_view_themes\"") >= 0i64
+            // post create anonymous 401 rest_cannot_create
+            let anon_create = p4_rest_json("", "POST", "/wp/v2/posts", "{\"title\":\"Nope\",\"content\":\"x\"}")
+            assert anon_create.status == 401
+            assert p4_index(p4_body(anon_create), "\"code\":\"rest_cannot_create\"") >= 0i64
+            assert p4_index(p4_body(anon_create), "Sorry, you are not allowed to create posts as this user.") >= 0i64
+            // collection pagination headers/shape
+            let coll = p4_rest_get("", "/wp/v2/posts?per_page=1&page=1")
+            assert coll.status == 200
+            assert coll.header("X-WP-Total") == Option.Some("1")
+            assert coll.header("X-WP-PerPage") == Option.Some("1")
+            assert p4_index(p4_body(coll), "\"slug\":\"hello-world\"") >= 0i64
+            // missing post 404 rest_post_invalid_id
+            let missing = p4_rest_get("", "/wp/v2/posts/99999")
+            assert missing.status == 404
+            assert p4_index(p4_body(missing), "\"code\":\"rest_post_invalid_id\"") >= 0i64
+        }
+    }
+}
+
+test "phase4 REST posts, pages and terms CRUD" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp4")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p4_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p4_token()
+            // Create post 201 with Location
+            let created = p4_rest_json(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"REST Probe\",\"content\":\"REST body\",\"status\":\"publish\",\"tags\":[\"rest-tag\"]}")
+            assert created.status == 201
+            let cb = p4_body(created)
+            assert p4_index(cb, "\"title\":{\"rendered\":\"REST Probe\"}") >= 0i64
+            assert p4_index(cb, "\"status\":\"publish\"") >= 0i64
+            match created.header("Location") {
+                .Some(loc) => assert p4_index(loc, "/wp/v2/posts/") >= 0i64
+                .None => assert false
+            }
+            // read public single
+            let coll = p4_rest_get("", "/wp/v2/posts?search=REST+Probe")
+            assert coll.status == 200
+            assert p4_index(p4_body(coll), "REST Probe") >= 0i64
+            let pid = p4_int_field(cb, "\"id\":")
+            let single = p4_rest_get("", "/wp/v2/posts/${pid}")
+            assert single.status == 200
+            assert p4_index(p4_body(single), "REST body") >= 0i64
+            // update via PATCH
+            let upd = p4_rest_json(token.clone(), "PATCH", "/wp/v2/posts/${pid}", "{\"title\":\"REST Probe Updated\",\"status\":\"draft\"}")
+            assert upd.status == 200
+            assert p4_index(p4_body(upd), "REST Probe Updated") >= 0i64
+            assert p4_index(p4_body(upd), "\"status\":\"draft\"") >= 0i64
+            // draft hidden from anonymous
+            let hidden = p4_rest_get("", "/wp/v2/posts/${pid}")
+            assert hidden.status == 404
+            // invalid status 400
+            let bad_status = p4_rest_json(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"Bad\",\"content\":\"x\",\"status\":\"bogus\"}")
+            assert bad_status.status == 400
+            let bsb = p4_body(bad_status)
+            assert p4_index(bsb, "\"code\":\"rest_invalid_param\"") >= 0i64
+            assert p4_index(bsb, "Invalid parameter(s): status") >= 0i64
+            assert p4_index(bsb, "status is not one of publish, future, draft, pending, and private.") >= 0i64
+            // invalid category 400
+            let bad_cat = p4_rest_json(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"Bad cat\",\"content\":\"x\",\"status\":\"publish\",\"categories\":[9999]}")
+            assert bad_cat.status == 400
+            assert p4_index(p4_body(bad_cat), "Invalid parameter(s): categories") >= 0i64
+            // revisions read requires auth
+            let revs_anon = p4_rest_get("", "/wp/v2/posts/${pid}/revisions")
+            assert revs_anon.status == 401
+            let revs = p4_rest_get(token.clone(), "/wp/v2/posts/${pid}/revisions")
+            assert revs.status == 200
+            assert p4_index(p4_body(revs), "\"parent\":${pid}") >= 0i64
+            // trash then force delete
+            let trashed = p4_rest_json(token.clone(), "DELETE", "/wp/v2/posts/${pid}", "")
+            assert trashed.status == 200
+            assert p4_index(p4_body(trashed), "\"status\":\"trash\"") >= 0i64
+            let deleted = p4_rest_json(token.clone(), "DELETE", "/wp/v2/posts/${pid}?force=true", "")
+            assert deleted.status == 200
+            assert p4_index(p4_body(deleted), "\"deleted\":true") >= 0i64
+            let gone = p4_rest_get(token.clone(), "/wp/v2/posts/${pid}")
+            assert gone.status == 404
+            // Pages create/update/delete
+            let page = p4_rest_json(token.clone(), "POST", "/wp/v2/pages", "{\"title\":\"REST Page\",\"content\":\"Page body\",\"status\":\"publish\",\"menu_order\":2}")
+            assert page.status == 201
+            let pg_id = p4_int_field(p4_body(page), "\"id\":")
+            assert p4_index(p4_body(page), "\"type\":\"page\"") >= 0i64
+            let page_get = p4_rest_get("", "/wp/v2/pages/${pg_id}")
+            assert page_get.status == 200
+            assert p4_index(p4_body(page_get), "REST Page") >= 0i64
+            let page_del = p4_rest_json(token.clone(), "DELETE", "/wp/v2/pages/${pg_id}?force=true", "")
+            assert page_del.status == 200
+            // Categories and tags
+            let cat = p4_rest_json(token.clone(), "POST", "/wp/v2/categories", "{\"name\":\"REST Cat\",\"slug\":\"rest-cat\",\"description\":\"Cat desc\"}")
+            assert cat.status == 201
+            let cat_body = p4_body(cat)
+            assert p4_index(cat_body, "\"name\":\"REST Cat\"") >= 0i64
+            match cat.header("Location") {
+                .Some(loc) => assert p4_index(loc, "/wp/v2/categories/") >= 0i64
+                .None => assert false
+            }
+            let cat_id = p4_int_field(cat_body, "\"id\":")
+            let child = p4_rest_json(token.clone(), "POST", "/wp/v2/categories", "{\"name\":\"REST Child\",\"parent\":${cat_id}}")
+            assert child.status == 201
+            assert p4_index(p4_body(child), "\"parent\":${cat_id}") >= 0i64
+            let tag = p4_rest_json(token.clone(), "POST", "/wp/v2/tags", "{\"name\":\"REST Tag\",\"slug\":\"rest-tag-two\"}")
+            assert tag.status == 201
+            let tag_body = p4_body(tag)
+            let tag_id = p4_int_field(tag_body, "\"id\":")
+            let cat_upd = p4_rest_json(token.clone(), "PATCH", "/wp/v2/categories/${cat_id}", "{\"name\":\"REST Cat Updated\",\"description\":\"New desc\"}")
+            assert cat_upd.status == 200
+            assert p4_index(p4_body(cat_upd), "REST Cat Updated") >= 0i64
+            let cats = p4_rest_get("", "/wp/v2/categories")
+            assert p4_index(p4_body(cats), "REST Cat Updated") >= 0i64
+            let tag_del = p4_rest_json(token.clone(), "DELETE", "/wp/v2/tags/${tag_id}?force=true", "")
+            assert tag_del.status == 200
+            assert p4_index(p4_body(tag_del), "\"deleted\":true") >= 0i64
+            let cat_del = p4_rest_json(token.clone(), "DELETE", "/wp/v2/categories/${cat_id}?force=true", "")
+            assert cat_del.status == 200
+            // anonymous term create 401
+            let anon_cat = p4_rest_json("", "POST", "/wp/v2/categories", "{\"name\":\"No\"}")
+            assert anon_cat.status == 401
+        }
+    }
+}
+
+fn p4_int_field(body: str, marker: str) -> i64 {
+    let at = p4_index(body, marker)
+    if at < 0i64 {
+        return 0i64
+    }
+    let start = at.to_u64() + marker.len()
+    let out: str = ""
+    let i = start
+    while i < body.len() {
+        let b = body.byte(i)
+        if b < 48u8 || b > 57u8 {
+            break
+        }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+        i = i + 1u64
+    }
+    parse_uint(out)
+}
+
+test "phase4 REST users validation and application passwords" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp4")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p4_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p4_token()
+            // Create subscriber 201
+            let sub = p4_rest_json(token.clone(), "POST", "/wp/v2/users", "{\"username\":\"restsub\",\"email\":\"restsub@example.test\",\"password\":\"secret123\",\"roles\":[\"subscriber\"]}")
+            assert sub.status == 201
+            let sb = p4_body(sub)
+            assert p4_index(sb, "\"slug\":\"restsub\"") >= 0i64
+            assert p4_index(sb, "\"roles\":[\"subscriber\"]") >= 0i64
+            match sub.header("Location") {
+                .Some(loc) => assert p4_index(loc, "/wp/v2/users/") >= 0i64
+                .None => assert false
+            }
+            let sub_id = p4_int_field(sb, "\"id\":")
+            // duplicate username 500 existing_user_login
+            let dup = p4_rest_json(token.clone(), "POST", "/wp/v2/users", "{\"username\":\"restsub\",\"email\":\"other@example.test\",\"password\":\"secret123\"}")
+            assert dup.status == 500
+            assert p4_index(p4_body(dup), "\"code\":\"existing_user_login\"") >= 0i64
+            assert p4_index(p4_body(dup), "Sorry, that username already exists!") >= 0i64
+            // invalid email 400 rest_invalid_param
+            let bad_email = p4_rest_json(token.clone(), "POST", "/wp/v2/users", "{\"username\":\"bademail\",\"email\":\"not-an-email\",\"password\":\"secret123\"}")
+            assert bad_email.status == 400
+            let beb = p4_body(bad_email)
+            assert p4_index(beb, "\"code\":\"rest_invalid_param\"") >= 0i64
+            assert p4_index(beb, "Invalid parameter(s): email") >= 0i64
+            assert p4_index(beb, "Invalid email address.") >= 0i64
+            assert p4_index(beb, "rest_invalid_email") >= 0i64
+            // invalid role 400 rest_user_invalid_role
+            let bad_role = p4_rest_json(token.clone(), "POST", "/wp/v2/users", "{\"username\":\"superuser\",\"email\":\"super@example.test\",\"password\":\"secret123\",\"roles\":[\"superhero\"]}")
+            assert bad_role.status == 400
+            assert p4_index(p4_body(bad_role), "\"code\":\"rest_user_invalid_role\"") >= 0i64
+            assert p4_index(p4_body(bad_role), "The role superhero does not exist.") >= 0i64
+            // anonymous create 401
+            let anon = p4_rest_json("", "POST", "/wp/v2/users", "{\"username\":\"anon\",\"email\":\"anon@example.test\",\"password\":\"secret123\"}")
+            assert anon.status == 401
+            // application passwords 501
+            let app = p4_rest_json(token.clone(), "POST", "/wp/v2/users/${sub_id}/application-passwords", "{\"name\":\"test\"}")
+            assert app.status == 501
+            assert p4_index(p4_body(app), "\"code\":\"application_passwords_disabled\"") >= 0i64
+            assert p4_index(p4_body(app), "Application passwords are not available.") >= 0i64
+            // anonymous app password 401
+            let app_anon = p4_rest_json("", "POST", "/wp/v2/users/${sub_id}/application-passwords", "")
+            assert app_anon.status == 401
+            // user list: public hides email, admin sees email
+            let pub_list = p4_rest_get("", "/wp/v2/users")
+            assert pub_list.status == 200
+            assert p4_index(p4_body(pub_list), "restsub") >= 0i64
+            assert p4_index(p4_body(pub_list), "restsub@example.test") < 0i64
+            let admin_list = p4_rest_get(token.clone(), "/wp/v2/users")
+            assert admin_list.status == 200
+            assert p4_index(p4_body(admin_list), "restsub@example.test") >= 0i64
+            // subscriber cannot list private or create users: log in as restsub
+            let sub_login = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", p4_form([("log", "restsub"), ("pwd", "secret123")]))
+            let sub_token = p4_extract_cookie(sub_login.headers, "wordpress_logged_in_bloodpress")
+            assert sub_token.len() > 0u64
+            let sub_create = http.call(.Post, "/index.php?rest_route=/wp/v2/users", "Cookie: wordpress_logged_in_bloodpress=${sub_token}\r\nX-WP-Nonce: ${nonce("wp_rest", sub_id)}\r\nContent-Type: application/json\r\n", "{\"username\":\"x\",\"email\":\"x@example.test\"}")
+            assert sub_create.status == 403
+            // delete user 200
+            let del = p4_rest_json(token.clone(), "DELETE", "/wp/v2/users/${sub_id}", "")
+            assert del.status == 200
+            assert p4_index(p4_body(del), "\"deleted\":true") >= 0i64
+            let gone = p4_rest_get("", "/wp/v2/users/${sub_id}")
+            assert gone.status == 404
+        }
+    }
+}
+
+test "phase4 REST settings read update validation" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp4")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p4_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p4_token()
+            // anon 401, authenticated 200
+            let anon = p4_rest_get("", "/wp/v2/settings")
+            assert anon.status == 401
+            assert p4_index(p4_body(anon), "\"code\":\"rest_forbidden\"") >= 0i64
+            let get = p4_rest_get(token.clone(), "/wp/v2/settings")
+            assert get.status == 200
+            let gb = p4_body(get)
+            assert p4_index(gb, "\"title\":\"Bloodpress Lab\"") >= 0i64
+            assert p4_index(gb, "\"timezone\":\"\"") >= 0i64
+            assert p4_index(gb, "\"date_format\":\"F j, Y\"") >= 0i64
+            assert p4_index(gb, "\"time_format\":\"g:i a\"") >= 0i64
+            assert p4_index(gb, "\"start_of_week\":1") >= 0i64
+            assert p4_index(gb, "\"language\":\"en_US\"") >= 0i64
+            assert p4_index(gb, "\"use_smilies\":true") >= 0i64
+            assert p4_index(gb, "\"default_category\":1") >= 0i64
+            assert p4_index(gb, "\"default_post_format\":\"0\"") >= 0i64
+            assert p4_index(gb, "\"posts_per_page\":10") >= 0i64
+            assert p4_index(gb, "\"show_on_front\":\"posts\"") >= 0i64
+            assert p4_index(gb, "\"page_for_privacy_policy\":3") >= 0i64
+            assert p4_index(gb, "\"site_logo\":null") >= 0i64
+            assert p4_index(gb, "\"site_icon\":0") >= 0i64
+            // invalid email 400 with params/details
+            let bad_email = p4_rest_json(token.clone(), "POST", "/wp/v2/settings", "{\"email\":\"bad-email\"}")
+            assert bad_email.status == 400
+            let eb = p4_body(bad_email)
+            assert p4_index(eb, "\"code\":\"rest_invalid_param\"") >= 0i64
+            assert p4_index(eb, "Invalid parameter(s): email") >= 0i64
+            assert p4_index(eb, "Invalid email address.") >= 0i64
+            assert p4_index(eb, "\"code\":\"rest_invalid_email\"") >= 0i64
+            assert p4_index(eb, "\"details\":{\"email\"") >= 0i64
+            let after_bad = p4_body(p4_rest_get(token.clone(), "/wp/v2/settings"))
+            assert p4_index(after_bad, "\"email\":\"admin@example.test\"") >= 0i64
+            // posts_per_page=0 accepted and clamped to 1
+            let zero = p4_rest_json(token.clone(), "POST", "/wp/v2/settings", "{\"posts_per_page\":0}")
+            assert zero.status == 200
+            assert p4_index(p4_body(zero), "\"posts_per_page\":1") >= 0i64
+            // restore 10
+            let restore = p4_rest_json(token.clone(), "POST", "/wp/v2/settings", "{\"posts_per_page\":10}")
+            assert restore.status == 200
+            assert p4_index(p4_body(restore), "\"posts_per_page\":10") >= 0i64
+            // title update persists
+            let title = p4_rest_json(token.clone(), "POST", "/wp/v2/settings", "{\"title\":\"REST Site\"}")
+            assert title.status == 200
+            assert p4_index(p4_body(title), "\"title\":\"REST Site\"") >= 0i64
+            let get2 = p4_body(p4_rest_get(token.clone(), "/wp/v2/settings"))
+            assert p4_index(get2, "\"title\":\"REST Site\"") >= 0i64
+        }
+    }
+}
+
+fn p4_timestamp() -> str needs { std.sys.Clock } {
+    let now = now_utc()
+    "${now[0..4].clone()}/${now[5..7].clone()}"
+}
+
+test "phase4 media upload metadata validation library and settings" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp4")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p4_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p4_token()
+            // Upload tiny PNG 201 with metadata and Location
+            let png = p4_hex_bytes(TINY_PNG_HEX)
+            let up = p4_upload(token.clone(), "spec-pixel.png", "image/png", png.view_of().to_vec())
+            assert up.status == 201
+            let ub = p4_res_text(up)
+            assert p4_index(ub, "\"slug\":\"spec-pixel.png\"") >= 0i64
+            assert p4_index(ub, "\"type\":\"attachment\"") >= 0i64
+            assert p4_index(ub, "\"status\":\"inherit\"") >= 0i64
+            assert p4_index(ub, "\"mime_type\":\"image/png\"") >= 0i64
+            assert p4_index(ub, "\"media_type\":\"image\"") >= 0i64
+            assert p4_index(ub, "\"width\":1") >= 0i64
+            assert p4_index(ub, "\"height\":1") >= 0i64
+            assert p4_index(ub, "\"media_details\":{\"width\":1,\"height\":1,") >= 0i64
+            assert p4_index(ub, "\"source_url\":") >= 0i64
+            assert p4_index(ub, "wp-content/uploads/") >= 0i64
+            let loc = p4_header(up.headers, "Location")
+            assert p4_index(loc, "/wp/v2/media/") >= 0i64
+            let aid = p4_int_field(ub, "\"id\":")
+            // stored path uses year/month
+            let ym = p4_timestamp()
+            let stored = std.path.join(tmp.path(), "uploads")
+            let full = std.path.join(stored, ym.clone())
+            assert std.sys.Fs.exists(full)?
+            assert p4_index(ub, "wp-content/uploads/${ym}/spec-pixel.png") >= 0i64
+            // file served from source_url path
+            let file_res = http.call(.Get, "/wp-content/uploads/${ym}/spec-pixel.png", "")
+            assert file_res.status == 200
+            match file_res.header("Content-Type") {
+                .Some(ct) => assert ct == "image/png"
+                .None => assert false
+            }
+            // PHP upload returns 500 rest_upload_sideload_error
+            let bad = p4_upload(token.clone(), "spec-bad.php", "application/x-httpd-php", std.bytes.of_str("<?php echo 1; ?>"))
+            assert bad.status == 500
+            assert p4_index(p4_res_text(bad), "\"code\":\"rest_upload_sideload_error\"") >= 0i64
+            assert p4_index(p4_res_text(bad), "Sorry, you are not allowed to upload this file type.") >= 0i64
+            // oversized upload rejected (2 MB limit)
+            let big: Vec<u8> = Vec.filled(2097153u64, 65u8)
+            let too_big = p4_upload(token.clone(), "huge.png", "image/png", big)
+            assert too_big.status == 413
+            assert p4_index(p4_res_text(too_big), "maximum upload size of 2 MB") >= 0i64
+            // GET media collection includes item; pagination
+            let list = p4_rest_get("", "/wp/v2/media")
+            assert list.status == 200
+            assert p4_index(p4_body(list), "\"id\":${aid}") >= 0i64
+            assert p4_index(p4_body(list), "spec-pixel.png") >= 0i64
+            // media edit via REST (alt/caption/title)
+            let patch = p4_rest_json(token.clone(), "POST", "/wp/v2/media/${aid}", "{\"title\":\"Spec Pixel\",\"alt_text\":\"Alt text\",\"caption\":\"Cap\"}")
+            assert patch.status == 200
+            let pb = p4_body(patch)
+            assert p4_index(pb, "\"alt_text\":\"Alt text\"") >= 0i64
+            assert p4_index(pb, "\"caption\":{\"rendered\":\"Cap\"}") >= 0i64
+            // Media Library grid and list views show the item
+            let grid = http.call(.Get, "/wp-admin/upload.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            assert grid.status == 200
+            let gb = p4_body(grid)
+            assert p4_index(gb, "Media Library") >= 0i64
+            assert p4_index(gb, "Spec Pixel") >= 0i64
+            assert p4_index(gb, "Drop files to upload") >= 0i64
+            assert p4_index(gb, "Select Files") >= 0i64
+            assert p4_index(gb, "Maximum upload file size: 2 MB.") >= 0i64
+            assert p4_index(gb, "The grid view for the Media Library requires JavaScript. Switch to the list view.") >= 0i64
+            assert p4_index(gb, "All media items") >= 0i64
+            assert p4_index(gb, "All dates") >= 0i64
+            assert p4_index(gb, "Bulk select") >= 0i64
+            assert p4_index(gb, "Search media") >= 0i64
+            let listv = http.call(.Get, "/wp-admin/upload.php?mode=list", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            assert listv.status == 200
+            let lb = p4_body(listv)
+            assert p4_index(lb, "Spec Pixel") >= 0i64
+            assert p4_index(lb, "Author") >= 0i64
+            assert p4_index(lb, "Uploaded to") >= 0i64
+            assert p4_index(lb, "Date") >= 0i64
+            assert p4_index(lb, "Delete Permanently") >= 0i64
+            assert p4_index(lb, "Copy URL") >= 0i64
+            assert p4_index(lb, "Download file") >= 0i64
+            // Upload screen
+            let newp = http.call(.Get, "/wp-admin/media-new.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            assert newp.status == 200
+            let nb = p4_body(newp)
+            assert p4_index(nb, "Upload Media") >= 0i64
+            assert p4_index(nb, "id=\"file-form\"") >= 0i64
+            assert p4_index(nb, "name=\"async-upload\"") >= 0i64
+            assert p4_index(nb, "name=\"html-upload\"") >= 0i64
+            assert p4_index(nb, "Maximum upload file size: 2 MB.") >= 0i64
+            // Media Settings defaults and save
+            let ms = http.call(.Get, "/wp-admin/options-media.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            assert ms.status == 200
+            let mb = p4_body(ms)
+            assert p4_index(mb, "Media Settings") >= 0i64
+            assert p4_index(mb, "Image sizes") >= 0i64
+            assert p4_index(mb, "Uploading Files") >= 0i64
+            assert p4_index(mb, "name=\"thumbnail_size_w\" id=\"thumbnail_size_w\" value=\"150\"") >= 0i64
+            assert p4_index(mb, "name=\"thumbnail_size_h\" id=\"thumbnail_size_h\" value=\"150\"") >= 0i64
+            assert p4_index(mb, "name=\"thumbnail_crop\" id=\"thumbnail_crop\" value=\"1\" checked") >= 0i64
+            assert p4_index(mb, "name=\"medium_size_w\" id=\"medium_size_w\" value=\"300\"") >= 0i64
+            assert p4_index(mb, "name=\"large_size_w\" id=\"large_size_w\" value=\"1024\"") >= 0i64
+            assert p4_index(mb, "name=\"uploads_use_yearmonth_folders\" value=\"1\" checked") >= 0i64
+            assert p4_index(mb, "Save Changes") >= 0i64
+            let save_body = p4_form([
+                ("option_page", "media"), ("action", "update"), ("_wpnonce", nonce("options-media", 1i64)),
+                ("_wp_http_referer", "/wp-admin/options-media.php"),
+                ("thumbnail_size_w", "120"), ("thumbnail_size_h", "120"),
+                ("medium_size_w", "250"), ("medium_size_h", "250"),
+                ("large_size_w", "800"), ("large_size_h", "800"),
+            ])
+            let save = http.call(.Post, "/wp-admin/options.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", save_body)
+            assert save.status == 302
+            let after = p4_body(http.call(.Get, "/wp-admin/options-media.php?settings-updated=true", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"))
+            assert p4_index(after, "Settings saved.") >= 0i64
+            assert p4_index(after, "name=\"thumbnail_size_w\" id=\"thumbnail_size_w\" value=\"120\"") >= 0i64
+            assert p4_index(after, "name=\"large_size_h\" id=\"large_size_h\" value=\"800\"") >= 0i64
+            assert p4_index(after, "name=\"thumbnail_crop\" value=\"1\" checked") < 0i64
+            assert p4_index(after, "name=\"uploads_use_yearmonth_folders\" value=\"1\" checked") < 0i64
+            // Attachment details edit screen with clear error on empty title
+            let edit = http.call(.Get, "/wp-admin/post.php?post=${aid}&action=edit", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            assert edit.status == 200
+            let eb = p4_body(edit)
+            assert p4_index(eb, "Edit Media") >= 0i64
+            assert p4_index(eb, "name=\"attachment_alt\"") >= 0i64
+            let form_hdrs = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let empty_save = http.call(.Post, "/wp-admin/post.php", form_hdrs.clone(), p4_form([("action", "editattachment"), ("post_ID", "${aid}"), ("_wpnonce", nonce("update_post", 1i64)), ("post_title", ""), ("attachment_alt", "A"), ("post_excerpt", ""), ("post_parent", "0")]))
+            assert empty_save.status == 200
+            assert p4_index(p4_body(empty_save), "Title is required.") >= 0i64
+            let good_save = http.call(.Post, "/wp-admin/post.php", form_hdrs, p4_form([("action", "editattachment"), ("post_ID", "${aid}"), ("_wpnonce", nonce("update_post", 1i64)), ("post_title", "Edited Pixel"), ("attachment_alt", "Edited alt"), ("post_excerpt", "Edited caption"), ("post_parent", "1")]))
+            assert good_save.status == 302
+            let after_edit = p4_body(http.call(.Get, "/wp-admin/post.php?post=${aid}&action=edit&updated=true", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"))
+            assert p4_index(after_edit, "Media details updated.") >= 0i64
+            assert p4_index(after_edit, "value=\"Edited Pixel\"") >= 0i64
+            // delete via REST removes it
+            let del = p4_rest_json(token.clone(), "DELETE", "/wp/v2/media/${aid}?force=true", "")
+            assert del.status == 200
+            assert p4_index(p4_body(del), "\"deleted\":true") >= 0i64
+            let gone = p4_rest_get("", "/wp/v2/media/${aid}")
+            assert gone.status == 404
+        }
+    }
+}

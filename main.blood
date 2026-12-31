@@ -983,6 +983,9 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     if page == "reading" {
         return handle_reading_post(mut db, pairs)?
     }
+    if page == "media" {
+        return handle_media_settings_post(mut db, pairs)?
+    }
     if page != "general" {
         return redirect_response("/wp-admin/options-general.php")
     }
@@ -1039,6 +1042,231 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     set_option(mut db, "start_of_week", week_val)?
     let _ = user
     redirect_response("/wp-admin/options-general.php?settings-updated=true")
+}
+
+fn media_settings_values(mut db: bsqlite.Database) -> MediaSettingsValues needs { std.sys.Fs } fails { bsqlite.Error } {
+    MediaSettingsValues {
+        thumbnail_size_w: get_option(mut db, "thumbnail_size_w", "150")?,
+        thumbnail_size_h: get_option(mut db, "thumbnail_size_h", "150")?,
+        thumbnail_crop: get_option(mut db, "thumbnail_crop", "1")?,
+        medium_size_w: get_option(mut db, "medium_size_w", "300")?,
+        medium_size_h: get_option(mut db, "medium_size_h", "300")?,
+        large_size_w: get_option(mut db, "large_size_w", "1024")?,
+        large_size_h: get_option(mut db, "large_size_h", "1024")?,
+        uploads_use_yearmonth_folders: get_option(mut db, "uploads_use_yearmonth_folders", "1")?,
+    }
+}
+
+fn handle_media_settings_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let vals = media_settings_values(mut db)?
+    let success = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
+    let nv = nonce("options-media", user.id)
+    html_response(200, render_media_settings(site, user, nv, vals, success))
+}
+
+fn handle_media_settings_post(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let tw = parse_uint(form_get(pairs, "thumbnail_size_w"))
+    let th = parse_uint(form_get(pairs, "thumbnail_size_h"))
+    let mw = parse_uint(form_get(pairs, "medium_size_w"))
+    let mh = parse_uint(form_get(pairs, "medium_size_h"))
+    let lw = parse_uint(form_get(pairs, "large_size_w"))
+    let lh = parse_uint(form_get(pairs, "large_size_h"))
+    set_option(mut db, "thumbnail_size_w", "${if tw > 0i64 { tw } else { 150i64 }}")?
+    set_option(mut db, "thumbnail_size_h", "${if th > 0i64 { th } else { 150i64 }}")?
+    let crop = if form_get(pairs, "thumbnail_crop") == "1" { "1" } else { "0" }
+    set_option(mut db, "thumbnail_crop", crop)?
+    set_option(mut db, "medium_size_w", "${if mw > 0i64 { mw } else { 300i64 }}")?
+    set_option(mut db, "medium_size_h", "${if mh > 0i64 { mh } else { 300i64 }}")?
+    set_option(mut db, "large_size_w", "${if lw > 0i64 { lw } else { 1024i64 }}")?
+    set_option(mut db, "large_size_h", "${if lh > 0i64 { lh } else { 1024i64 }}")?
+    let ym = if form_get(pairs, "uploads_use_yearmonth_folders") == "1" { "1" } else { "0" }
+    set_option(mut db, "uploads_use_yearmonth_folders", ym)?
+    redirect_response("/wp-admin/options-media.php?settings-updated=true")
+}
+
+fn serve_upload(path: str, db_path: str) -> http.Response needs { std.sys.Fs } {
+    let rel = path["/wp-content/uploads/".len()..].clone()
+    if rel.contains("..") {
+        return http.Response.text(404, "Not Found")
+    }
+    let abs = std.path.join(uploads_base(db_path), rel.clone())
+    match try std.sys.Fs.read(abs) {
+        .Ok(bytes) => {
+            let mime = mime_for_ext(ext_of(rel))
+            let ct = if mime.len() > 0u64 { mime } else { "application/octet-stream" }
+            http.Response.bytes(200u16, bytes).with_content_type(ct)
+        }
+        .Err(_) => http.Response.text(404, "Not Found"),
+    }
+}
+
+fn handle_media_library(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "upload_files") {
+        return forbidden()
+    }
+    let action = form_get(pairs, "action")
+    if action == "delete" {
+        let nv = form_get(pairs, "_wpnonce")
+        if nv != nonce("delete_media", user.id) {
+            return forbidden()
+        }
+        let id = parse_uint(form_get(pairs, "media"))
+        match get_attachment(mut db, id)? {
+            .Some(a) => {
+                let abs = std.path.join(uploads_base(db_path), a.file.clone())
+                let _ = try std.sys.Fs.write(abs, Vec.new())
+                let _ = delete_attachment(mut db, id)?
+            }
+            .None => {}
+        }
+        return redirect_response("/wp-admin/upload.php?deleted=true")
+    }
+    let mode_in = form_get(pairs, "mode")
+    let mode = if mode_in == "list" { "list" } else { "grid" }
+    let media_type = form_get(pairs, "media_type")
+    let mut_prefix = ""
+    if media_type == "image" { mut_prefix = "image/" }
+    else if media_type == "audio" { mut_prefix = "audio/" }
+    else if media_type == "video" { mut_prefix = "video/" }
+    else if media_type == "document" { mut_prefix = "application/" }
+    else if media_type == "archive" { mut_prefix = "application/zip" }
+    let search = form_get(pairs, "s")
+    let mut_author = 0i64
+    if form_get(pairs, "author") == "me" { mut_author = user.id }
+    let unattached = form_get(pairs, "unattached") == "1"
+    let ym = form_get(pairs, "m")
+    let items = list_attachments(mut db, mut_prefix, search.clone(), mut_author, unattached, ym.clone())?
+    let notice = if form_get(pairs, "uploaded").len() > 0u64 { "Media file uploaded." }
+        else if form_get(pairs, "deleted") == "true" { "Media file deleted." }
+        else if form_get(pairs, "updated") == "true" { "Media details updated." }
+        else { "" }
+    let site = site_title(mut db)?
+    html_response(200, render_media_library(site, user, items, mode, media_type, search, ym, notice))
+}
+
+fn handle_media_new_get(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "upload_files") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let nv = nonce("upload_media", user.id)
+    html_response(200, render_media_new(site, user, nv, "", ""))
+}
+
+fn handle_media_new_post(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "upload_files") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let nv = nonce("upload_media", user.id)
+    let ct = req.header("Content-Type") ?? ""
+    let body_bytes = http.Request.body_bytes(req)
+    let body_vec: Vec<u8> = Vec.new()
+    for i in 0..body_bytes.len() {
+        body_vec.push(body_bytes[i])
+    }
+    let parts = parse_multipart(body_vec.view_of(), ct)
+    let mut_nonce = ""
+    let mut_file: Option<UploadPart> = Option.None
+    for i in 0..parts.len() {
+        let p = parts.get_view(i)
+        match p {
+            .Some(part) => {
+                if part.name == "_wpnonce" {
+                    mut_nonce = std.text.from_utf8_slice(part.data.view_of()) ?? ""
+                }
+                if part.name == "async-upload" && part.filename.len() > 0u64 {
+                    mut_file = Option.Some(UploadPart { name: part.name.clone(), filename: part.filename.clone(), content_type: part.content_type.clone(), data: part.data.clone() })
+                }
+            }
+            .None => {}
+        }
+    }
+    if mut_nonce != nv {
+        return forbidden()
+    }
+    let part = match mut_file {
+        .Some(p) => p,
+        .None => return html_response(200, render_media_new(site, user, nv, "No file was uploaded. Please select a file.", "")),
+    }
+    let res = upload_file(mut db, db_path, part.filename.clone(), part.data.clone(), user.id, 0i64, "")?
+    match res {
+        UploadResult.Ok { id } => redirect_response("/wp-admin/upload.php?uploaded=${id}"),
+        UploadResult.BadType => html_response(200, render_media_new(site, user, nv, "Sorry, you are not allowed to upload this file type.", "")),
+        UploadResult.TooBig => html_response(200, render_media_new(site, user, nv, "The uploaded file exceeds the maximum upload size of 2 MB.", "")),
+        UploadResult.BadName => html_response(200, render_media_new(site, user, nv, "The file name is not valid.", "")),
+        UploadResult.WriteFail { message } => html_response(200, render_media_new(site, user, nv, message, "")),
+    }
+}
+
+fn handle_attachment_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "upload_files") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let id = parse_uint(form_get(pairs, "post"))
+    match get_attachment(mut db, id)? {
+        .None => not_found(req, mut db)?,
+        .Some(a) => {
+            let parents = list_admin_posts(mut db, "post", "publish")?
+            let mut_notice = ""
+            if form_get(pairs, "updated") == "true" { mut_notice = "Media details updated." }
+            let nv = nonce("update_post", user.id)
+            html_response(200, render_attachment_edit(site, user, nv, a, parents, "", mut_notice))
+        }
+    }
+}
+
+fn handle_attachment_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "upload_files") {
+        return forbidden()
+    }
+    if form_get(pairs, "_wpnonce") != nonce("update_post", user.id) {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let id = parse_uint(form_get(pairs, "post_ID"))
+    let existing = match get_attachment(mut db, id)? {
+        .Some(a) => a,
+        .None => return not_found(req, mut db)?,
+    }
+    let title = form_get(pairs, "post_title").trim().clone()
+    let alt = form_get(pairs, "attachment_alt").trim().clone()
+    let caption = form_get(pairs, "post_excerpt").trim().clone()
+    let parent = parse_uint(form_get(pairs, "post_parent"))
+    if title.len() == 0u64 {
+        let parents = list_admin_posts(mut db, "post", "publish")?
+        let nv = nonce("update_post", user.id)
+        return html_response(200, render_attachment_edit(site, user, nv, existing, parents, "Title is required.", ""))
+    }
+    let mut_parent = parent
+    if parent != 0i64 {
+        match get_post(mut db, parent)? {
+            .Some(p) => {
+                if p.post_type != "post" && p.post_type != "page" { mut_parent = 0i64 }
+            }
+            .None => { mut_parent = 0i64 }
+        }
+    }
+    let _ = update_attachment(mut db, id, title, alt, caption, mut_parent)?
+    let _ = req
+    redirect_response("/wp-admin/post.php?post=${id}&action=edit&updated=true")
 }
 
 fn handle_placeholder(req: http.Request, mut db: bsqlite.Database, cap: str, active: str, title: str, text: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -1104,7 +1332,7 @@ fn handle_install_get(req: http.Request, pairs: Vec<(str, str)>) -> http.Respons
     html_response(200, render_install_language())
 }
 
-fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
     let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
     let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
     let pairs = http.Form.parse(query)
@@ -1131,10 +1359,22 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     }
 
     if path == "/" {
+        if form_has(pairs, "rest_route") {
+            return handle_rest(req, pairs, mut db, db_path)?
+        }
         if method is .Get {
             return handle_home(req, pairs, mut db)?
         }
         return not_found(req, mut db)?
+    }
+    if path == "/index.php" {
+        return handle_rest(req, pairs, mut db, db_path)?
+    }
+    if path.starts_with("/wp-content/uploads/") {
+        if method is .Get {
+            return serve_upload(path, db_path)
+        }
+        return http.Response.text(404, "Not Found")
     }
     if path == "/wp-login.php" {
         let action = form_get(pairs, "action")
@@ -1178,11 +1418,19 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         if method is .Post {
             let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
             let bpairs = http.Form.parse(body)
+            if form_get(bpairs, "action") == "editattachment" {
+                return handle_attachment_save(req, bpairs, mut db)?
+            }
             return handle_post_save(req, bpairs, mut db)?
         }
         let action = form_get(pairs, "action")
         if action == "trash" || action == "untrash" || action == "delete" {
             return handle_post_action(req, pairs, mut db)?
+        }
+        let pid = parse_uint(form_get(pairs, "post"))
+        match get_attachment(mut db, pid)? {
+            .Some(_) => return handle_attachment_edit(req, pairs, mut db)?,
+            .None => {}
         }
         return handle_post_edit(req, pairs, mut db)?
     }
@@ -1231,7 +1479,16 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_placeholder(req, mut db, "manage_comments", "comments", "Comments", "The Comments screen is not available in this phase.")?
     }
     if path == "/wp-admin/upload.php" {
-        return handle_placeholder(req, mut db, "upload_files", "upload", "Media Library", "The Media Library screen is not available in this phase.")?
+        return handle_media_library(req, pairs, mut db, db_path)?
+    }
+    if path == "/wp-admin/media-new.php" {
+        if method is .Post {
+            return handle_media_new_post(req, mut db, db_path)?
+        }
+        return handle_media_new_get(req, mut db)?
+    }
+    if path == "/wp-admin/options-media.php" {
+        return handle_media_settings_get(req, pairs, mut db)?
     }
     not_found(req, mut db)?
 }
@@ -1239,13 +1496,14 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
 layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/*rest", 1)?
-        b.add(.Post, "/*rest", 2)?
+        b.add(.Post, "/*rest", 2, http.RoutePolicy { max_body: Option.Some(4194304u64) })?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        match try dispatch(req, db_path) {
-            .Ok(res) => res
-            .Err(_) => http.Response.text(500, "Internal Server Error")
+        let res: Option<http.Response> = try dispatch(req, db_path)
+        match res {
+            .Some(r) => r,
+            .None => http.Response.text(500, "Internal Server Error"),
         }
     }
 }

@@ -376,6 +376,25 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
         let _ = db.exec("ALTER TABLE posts ADD COLUMN page_template TEXT NOT NULL DEFAULT 'default'")?
         let _ = db.exec("ALTER TABLE posts ADD COLUMN post_prev_status TEXT NOT NULL DEFAULT ''")?
     }
+    let has_mime = false
+    for i in 0..pcols.len() {
+        match pcols.get(i) {
+            .Some(row) => {
+                if cell_text(row, 1) == "post_mime_type" { has_mime = true }
+            }
+            .None => {}
+        }
+    }
+    if !has_mime {
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN post_excerpt TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN post_mime_type TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_file TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_width INTEGER NOT NULL DEFAULT 0")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_height INTEGER NOT NULL DEFAULT 0")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_alt TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_filesize INTEGER NOT NULL DEFAULT 0")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_meta TEXT NOT NULL DEFAULT ''")?
+    }
     let _ = db.exec("CREATE TABLE IF NOT EXISTS categories (term_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', parent_id INTEGER NOT NULL DEFAULT 0)")?
     let ccols = db.query_params("PRAGMA table_info(categories)", [])?
     let has_cdesc = false
@@ -434,6 +453,17 @@ fn seed_base_options(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('blog_public', '1')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_category', '1')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_post_format', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('thumbnail_size_w', '150')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('thumbnail_size_h', '150')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('thumbnail_crop', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('medium_size_w', '300')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('medium_size_h', '300')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('large_size_w', '1024')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('large_size_h', '1024')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('uploads_use_yearmonth_folders', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('use_smilies', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_ping_status', 'open')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_comment_status', 'open')")?
     ()
 }
 
@@ -1503,6 +1533,201 @@ pub fn take_flash_notices(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.
         }
     }
     out
+}
+
+pub struct Attachment {
+    pub id: i64,
+    pub title: str,
+    pub caption: str,
+    pub alt: str,
+    pub slug: str,
+    pub mime: str,
+    pub file: str,
+    pub width: i64,
+    pub height: i64,
+    pub filesize: i64,
+    pub author_id: i64,
+    pub author_name: str,
+    pub parent_id: i64,
+    pub parent_title: str,
+    pub date_utc: str,
+    pub modified_utc: str,
+    pub meta: str,
+}
+
+const ATTACHMENT_COLUMNS: str = "SELECT p.id, p.post_title, p.post_excerpt, p.attachment_alt, p.post_name, p.post_mime_type, p.attachment_file, p.attachment_width, p.attachment_height, p.attachment_filesize, p.post_author, COALESCE(u.display_name, ''), p.post_parent, COALESCE(pp.post_title, ''), p.post_date, p.post_modified, p.attachment_meta FROM posts p LEFT JOIN users u ON u.id = p.post_author LEFT JOIN posts pp ON pp.id = p.post_parent"
+
+fn row_to_attachment(row: view bsqlite.OutRow) -> Attachment {
+    Attachment {
+        id: cell_i64(row, 0),
+        title: cell_text(row, 1),
+        caption: cell_text(row, 2),
+        alt: cell_text(row, 3),
+        slug: cell_text(row, 4),
+        mime: cell_text(row, 5),
+        file: cell_text(row, 6),
+        width: cell_i64(row, 7),
+        height: cell_i64(row, 8),
+        filesize: cell_i64(row, 9),
+        author_id: cell_i64(row, 10),
+        author_name: cell_text(row, 11),
+        parent_id: cell_i64(row, 12),
+        parent_title: cell_text(row, 13),
+        date_utc: cell_text(row, 14),
+        modified_utc: cell_text(row, 15),
+        meta: cell_text(row, 16),
+    }
+}
+
+pub fn get_attachment(mut db: bsqlite.Database, id: i64) -> Option<Attachment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("${ATTACHMENT_COLUMNS} WHERE p.id = ? AND p.post_type = 'attachment'", [pv_int(id)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_attachment(row)),
+        .None => Option.None,
+    }
+}
+
+pub fn create_attachment(
+    mut db: bsqlite.Database,
+    title: str,
+    slug: str,
+    mime: str,
+    file: str,
+    width: i64,
+    height: i64,
+    filesize: i64,
+    alt: str,
+    caption: str,
+    parent_id: i64,
+    meta: str,
+    author_id: i64,
+) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let now = now_utc()
+    let _ = db.exec_params(
+        "INSERT INTO posts (post_title, post_content, post_excerpt, post_name, post_status, post_type, post_author, post_category, post_date, post_modified, post_mime_type, attachment_file, attachment_width, attachment_height, attachment_filesize, attachment_alt, attachment_meta, post_parent) VALUES (?, '', ?, ?, 'inherit', 'attachment', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            pv_text(title), pv_text(caption), pv_text(slug), pv_int(author_id), pv_text(now.clone()), pv_text(now),
+            pv_text(mime), pv_text(file), pv_int(width), pv_int(height), pv_int(filesize), pv_text(alt), pv_text(meta), pv_int(parent_id),
+        ],
+    )?
+    db.last_insert_rowid()
+}
+
+pub fn update_attachment(
+    mut db: bsqlite.Database,
+    id: i64,
+    title: str,
+    alt: str,
+    caption: str,
+    parent_id: i64,
+) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_attachment(mut db, id)? {
+        .Some(_) => {
+            let _ = db.exec_params(
+                "UPDATE posts SET post_title = ?, attachment_alt = ?, post_excerpt = ?, post_parent = ?, post_modified = ? WHERE id = ? AND post_type = 'attachment'",
+                [pv_text(title), pv_text(alt), pv_text(caption), pv_int(parent_id), pv_text(now_utc()), pv_int(id)],
+            )?
+            true
+        }
+        .None => false,
+    }
+}
+
+pub fn set_attachment_meta(mut db: bsqlite.Database, id: i64, meta: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE posts SET attachment_meta = ? WHERE id = ?", [pv_text(meta), pv_int(id)])?
+    ()
+}
+
+pub fn delete_attachment(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_attachment(mut db, id)? {
+        .Some(_) => {
+            let _ = db.exec_params("DELETE FROM posts WHERE id = ? AND post_type = 'attachment'", [pv_int(id)])?
+            true
+        }
+        .None => false,
+    }
+}
+
+pub fn list_attachments(
+    mut db: bsqlite.Database,
+    mime_prefix: str,
+    search: str,
+    author_id: i64,
+    unattached: bool,
+    yearmonth: str,
+) -> Vec<Attachment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("${ATTACHMENT_COLUMNS} WHERE p.post_type = 'attachment' ORDER BY p.id DESC", [])?
+    let out: Vec<Attachment> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => {
+                let a = row_to_attachment(row)
+                let mut_ok = true
+                if mime_prefix.len() > 0u64 && !a.mime.starts_with(mime_prefix) { mut_ok = false }
+                if author_id > 0i64 && a.author_id != author_id { mut_ok = false }
+                if unattached && a.parent_id != 0i64 { mut_ok = false }
+                if yearmonth.len() > 0u64 && !a.date_utc.starts_with(yearmonth) { mut_ok = false }
+                if search.len() > 0u64 {
+                    let needle = std.text.ascii_lower_str(search)
+                    let hay = std.text.ascii_lower_str("${a.title} ${a.slug} ${a.file}")
+                    if !hay.contains(needle) { mut_ok = false }
+                }
+                if mut_ok { out.push(a) }
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn attachment_mime_count(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM posts WHERE post_type = 'attachment'", [])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
+pub fn update_role(mut db: bsqlite.Database, id: i64, role: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !is_valid_role(role) {
+        return false
+    }
+    let _ = db.exec_params("UPDATE users SET role = ? WHERE id = ?", [pv_text(role), pv_int(id)])?
+    true
+}
+
+pub fn delete_user(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT id FROM users WHERE id = ?", [pv_int(id)])?
+    if rs.is_empty() {
+        return false
+    }
+    let _ = db.exec_params("DELETE FROM sessions WHERE user_id = ?", [pv_int(id)])?
+    let _ = db.exec_params("DELETE FROM users WHERE id = ?", [pv_int(id)])?
+    true
+}
+
+pub fn delete_category(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT term_id FROM categories WHERE term_id = ?", [pv_int(id)])?
+    if rs.is_empty() {
+        return false
+    }
+    let _ = db.exec_params("UPDATE posts SET post_category = 0 WHERE post_category = ?", [pv_int(id)])?
+    let _ = db.exec_params("DELETE FROM categories WHERE term_id = ?", [pv_int(id)])?
+    true
+}
+
+pub fn delete_tag(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT term_id FROM tags WHERE term_id = ?", [pv_int(id)])?
+    if rs.is_empty() {
+        return false
+    }
+    let _ = db.exec_params("DELETE FROM post_tags WHERE tag_id = ?", [pv_int(id)])?
+    let _ = db.exec_params("DELETE FROM tags WHERE term_id = ?", [pv_int(id)])?
+    true
+}
+
+pub fn list_posts_by_status(mut db: bsqlite.Database, post_type: str, status_filter: str) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    list_admin_posts(mut db, post_type, status_filter)?
 }
 
 pub fn open_db(path: str) -> Option<bsqlite.Database> needs { std.sys.Fs } {

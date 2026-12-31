@@ -577,11 +577,15 @@ pub fn admin_shell(
     let posts_menu = if can_edit {
         "<a class=\"${p_act}\" href=\"/wp-admin/edit.php\">Posts</a><a class=\"${p_act}\" href=\"/wp-admin/post-new.php\">Add New Post</a><a class=\"${pg_act}\" href=\"/wp-admin/edit.php?post_type=page\">Pages</a><a class=\"${pg_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=category\">Categories</a><a class=\"${pg_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=post_tag\">Tags</a>"
     } else { "" }
+    let ml = if active == "media" { "active" } else { "" }
+    let media_menu = if is_admin {
+        "<a class=\"${ml}\" href=\"/wp-admin/upload.php\">Library</a><a class=\"${ml}\" href=\"/wp-admin/media-new.php\">Add Media File</a>"
+    } else { "" }
     let users_menu = if is_admin {
         let ul = if active == "users" { "active" } else { "" }
         let un = if active == "user-new" { "active" } else { "" }
-        let ug = if active == "general" || active == "reading" { "active" } else { "" }
-        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${ug}\" href=\"/wp-admin/options-reading.php\">Reading</a>"
+        let ug = if active == "general" || active == "reading" || active == "media-settings" { "active" } else { "" }
+        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${ug}\" href=\"/wp-admin/options-reading.php\">Reading</a><a class=\"${ug}\" href=\"/wp-admin/options-media.php\">Media</a>"
     } else { "" }
     let up = if active == "profile" { "active" } else { "" }
     let profile_menu = "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
@@ -592,6 +596,7 @@ pub fn admin_shell(
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${doc_title}</title>
+    <meta name="wp-api-nonce" content="${nonce("wp_rest", user.id)}">
     <style>${ADMIN_CSS}</style>
     </head>
     <body class="wp-admin wp-core-ui">
@@ -606,6 +611,7 @@ pub fn admin_shell(
       <nav class="admin-menu" aria-label="Main menu">
         <a class="${dash}" href="/wp-admin/">Dashboard</a>
         ${posts_menu}
+        ${media_menu}
         ${users_menu}
         ${profile_menu}
       </nav>
@@ -1777,4 +1783,232 @@ pub fn render_general_settings(
 pub fn render_placeholder(site: str, user: User, active: str, title: str, text: str) -> str {
     let content = "<h1>${esc(title)}</h1>\n<div class=\"card\"><p>${esc(text)}</p></div>"
     admin_shell(site, title, user, active, content)
+}
+
+pub struct MediaSettingsValues {
+    pub thumbnail_size_w: str,
+    pub thumbnail_size_h: str,
+    pub thumbnail_crop: str,
+    pub medium_size_w: str,
+    pub medium_size_h: str,
+    pub large_size_w: str,
+    pub large_size_h: str,
+    pub uploads_use_yearmonth_folders: str,
+}
+
+pub fn render_media_settings(
+    site: str,
+    user: User,
+    nonce: str,
+    vals: MediaSettingsValues,
+    success: str,
+) -> str {
+    let notice = if success.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(success)}</p></div>"
+    } else { "" }
+    let crop_chk = if vals.thumbnail_crop == "1" { " checked" } else { "" }
+    let ym_chk = if vals.uploads_use_yearmonth_folders == "1" { " checked" } else { "" }
+    let content = """
+    <h1>Media Settings</h1>
+    ${notice}
+    <form method="post" action="/wp-admin/options.php" class="card">
+      <input type="hidden" name="option_page" value="media">
+      <input type="hidden" name="action" value="update">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <input type="hidden" name="_wp_http_referer" value="/wp-admin/options-media.php">
+      <h2>Image sizes</h2>
+      <p>The sizes listed below determine the maximum dimensions in pixels to use when adding an image to the Media Library.</p>
+      <table class="form-table">
+        <tr><th>Thumbnail size</th><td>Width <input type="text" name="thumbnail_size_w" id="thumbnail_size_w" value="${esc(vals.thumbnail_size_w)}" style="width:70px;"> Height <input type="text" name="thumbnail_size_h" id="thumbnail_size_h" value="${esc(vals.thumbnail_size_h)}" style="width:70px;"></td></tr>
+        <tr><th>Thumbnail crop</th><td><label><input type="checkbox" name="thumbnail_crop" id="thumbnail_crop" value="1"${crop_chk}> Crop thumbnail to exact dimensions (normally thumbnails are proportional)</label></td></tr>
+        <tr><th>Medium size</th><td>Max Width <input type="text" name="medium_size_w" id="medium_size_w" value="${esc(vals.medium_size_w)}" style="width:70px;"> Max Height <input type="text" name="medium_size_h" id="medium_size_h" value="${esc(vals.medium_size_h)}" style="width:70px;"></td></tr>
+        <tr><th>Large size</th><td>Max Width <input type="text" name="large_size_w" id="large_size_w" value="${esc(vals.large_size_w)}" style="width:70px;"> Max Height <input type="text" name="large_size_h" id="large_size_h" value="${esc(vals.large_size_h)}" style="width:70px;"></td></tr>
+      </table>
+      <h2>Uploading Files</h2>
+      <table class="form-table">
+        <tr><th>Organize uploads</th><td><label><input type="checkbox" name="uploads_use_yearmonth_folders" value="1"${ym_chk}> Organize my uploads into month- and year-based folders</label></td></tr>
+      </table>
+      <p><button type="submit" name="submit" class="button">Save Changes</button></p>
+    </form>
+    """
+    admin_shell(site, "Media Settings", user, "media-settings", content)
+}
+
+fn media_thumb_html(a: Attachment) -> str {
+    let mtype = media_type_of(a.mime.clone())
+    if mtype == "image" {
+        "<img src=\"/wp-content/uploads/${esc(a.file)}\" alt=\"${esc(a.alt)}\" style=\"max-width:150px;max-height:150px;display:block;\">"
+    } else {
+        "<div style=\"width:150px;height:100px;background:#f0f0f1;display:flex;align-items:center;justify-content:center;font-size:12px;\">${esc(a.mime)}</div>"
+    }
+}
+
+pub fn render_media_library(
+    site: str,
+    user: User,
+    items: Vec<Attachment>,
+    mode: str,
+    filter_type: str,
+    search: str,
+    yearmonth: str,
+    notice: str,
+) -> str {
+    let is_list = mode == "list"
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let base = "/wp-admin/upload.php"
+    let grid_link = if is_list { "<a href=\"${base}?mode=grid\">Grid view</a>" } else { "<a href=\"${base}?mode=list\">List view</a>" }
+    let filters = "<a href=\"${base}${if is_list { "?mode=list" } else { "" }}\" class=\"${if filter_type.len() == 0u64 && yearmonth.len() == 0u64 { "current" } else { "" }}\">All media items</a> <a href=\"${base}?media_type=image${if is_list { "&amp;mode=list" } else { "" }}\">Images</a> <a href=\"${base}?media_type=audio${if is_list { "&amp;mode=list" } else { "" }}\">Audio</a> <a href=\"${base}?media_type=video${if is_list { "&amp;mode=list" } else { "" }}\">Video</a> <a href=\"${base}?media_type=document${if is_list { "&amp;mode=list" } else { "" }}\">Documents</a> <a href=\"${base}?media_type=archive${if is_list { "&amp;mode=list" } else { "" }}\">Archives</a> <a href=\"${base}?unattached=1${if is_list { "&amp;mode=list" } else { "" }}\">Unattached</a> <a href=\"${base}?author=me${if is_list { "&amp;mode=list" } else { "" }}\">Mine</a>"
+    let toolbar = """
+    <div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+      <a class="button" href="/wp-admin/media-new.php">Add Media File</a>
+      <span>${grid_link}</span>
+      <span>All dates</span>
+      <span>Bulk select</span>
+      <form method="get" action="/wp-admin/upload.php" style="display:inline;">
+        ${if is_list { "<input type=\"hidden\" name=\"mode\" value=\"list\">" } else { "" }}
+        <input type="text" name="s" placeholder="Search media" value="${esc(search)}" style="width:180px;display:inline-block;">
+        <button type="submit" class="button secondary">Search media</button>
+      </form>
+      <span>Screen Options</span>
+      <span>Help</span>
+    </div>
+    """
+    let dropzone = if !is_list {
+        """
+        <div class="card" id="drop-zone" style="border:2px dashed #c3c4c7;text-align:center;">
+          <p>Drop files to upload</p>
+          <p><a class="button" href="/wp-admin/media-new.php">Select Files</a></p>
+          <p>Maximum upload file size: 2 MB.</p>
+          <noscript><p>The grid view for the Media Library requires JavaScript. Switch to the list view.</p></noscript>
+        </div>
+        """
+    } else { "" }
+    let body_html = ""
+    if is_list {
+        let table = ""
+        table = "<table class=\"wp-list-table\"><thead><tr><th>File</th><th>Author</th><th>Uploaded to</th><th>Date</th></tr></thead><tbody>\n"
+        if items.is_empty() {
+            table.push("<tr><td colspan=\"4\">No media items found.</td></tr>\n")
+        }
+        for i in 0..items.len() {
+            match items.get_view(i) {
+                .Some(a) => {
+                    let up = if a.parent_id > 0i64 { esc(a.parent_title.clone()) } else { "(Unattached)" }
+                    let url = "/wp-content/uploads/${a.file}"
+                    let actions = "<div class=\"row-actions\"><a href=\"/wp-admin/post.php?post=${a.id}&amp;action=edit\">Edit</a> | <a href=\"/wp-admin/upload.php?action=delete&amp;media=${a.id}&amp;_wpnonce=${nonce("delete_media", user.id)}\">Delete Permanently</a> | <a href=\"${url}\">View</a> | <a href=\"${url}\">Copy URL</a> | <a href=\"${url}\">Download file</a> | <span>Attach</span></div>"
+                    table.push("<tr><td><strong>${esc(a.title)}</strong><div style=\"font-size:12px;color:#646970;\">${esc(a.mime)}</div>${actions}</td><td>${esc(a.author_name)}</td><td>${up}</td><td>${esc(a.date_utc)}</td></tr>\n")
+                }
+                .None => {}
+            }
+        }
+        table.push("</tbody></table>\n")
+        body_html = table
+    } else {
+        let grid = "<div class=\"media-grid\" style=\"display:flex;flex-wrap:wrap;gap:16px;\">\n"
+        if items.is_empty() {
+            grid.push("<p>No media items found.</p>\n")
+        }
+        for i in 0..items.len() {
+            match items.get_view(i) {
+                .Some(a) => {
+                    let mtype = media_type_of(a.mime.clone())
+                    let tile = "<div class=\"media-item attachment\" style=\"width:170px;\"><a href=\"/wp-admin/post.php?post=${a.id}&amp;action=edit\">${media_thumb_html(a.to_owned())}</a><div><strong>${esc(a.title)}</strong></div><div style=\"font-size:12px;color:#646970;\">${esc(a.mime)} · ${esc(mtype)}</div></div>\n"
+                    grid.push(tile)
+                }
+                .None => {}
+            }
+        }
+        grid.push("</div>\n")
+        body_html = grid
+    }
+    let content = """
+    <h1>Media Library</h1>
+    ${notice_html}
+    ${toolbar}
+    <div class="subsubsub" style="display:block;">${filters}</div>
+    ${dropzone}
+    <form method="get" action="/wp-admin/upload.php" id="posts-filter">
+      ${if is_list { "<input type=\"hidden\" name=\"mode\" value=\"list\">" } else { "" }}
+    </form>
+    ${body_html}
+    """
+    let _ = (base, notice_html)
+    admin_shell(site, "Media Library", user, "media", content)
+}
+
+pub fn render_media_new(site: str, user: User, nonce: str, error: str, notice: str) -> str {
+    let error_html = if error.len() > 0u64 {
+        "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>"
+    } else { "" }
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let content = """
+    <h1>Upload Media</h1>
+    ${error_html}
+    ${notice_html}
+    <p>Maximum upload file size: 2 MB.</p>
+    <form id="file-form" method="post" action="/wp-admin/media-new.php" enctype="multipart/form-data" class="card">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <p>Drop files to upload</p>
+      <p><input type="file" name="async-upload" id="async-upload"></p>
+      <p><button type="submit" name="html-upload" id="html-upload" class="button">Upload</button></p>
+    </form>
+    """
+    admin_shell(site, "Upload Media", user, "media", content)
+}
+
+pub fn render_attachment_edit(
+    site: str,
+    user: User,
+    nonce: str,
+    a: Attachment,
+    parents: Vec<Post>,
+    error: str,
+    notice: str,
+) -> str {
+    let error_html = if error.len() > 0u64 {
+        "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>"
+    } else { "" }
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let url = "/wp-content/uploads/${a.file}"
+    let parent_opts = "<option value=\"0\">(Unattached)</option>"
+    for i in 0..parents.len() {
+        match parents.get_view(i) {
+            .Some(p) => {
+                let sel = if p.id == a.parent_id { " selected" } else { "" }
+                parent_opts.push("<option value=\"${p.id}\"${sel}>${esc(p.title)}</option>")
+            }
+            .None => {}
+        }
+    }
+    let preview = if media_type_of(a.mime.clone()) == "image" {
+        "<img src=\"${url}\" alt=\"${esc(a.alt)}\" style=\"max-width:400px;\">"
+    } else {
+        "<p><a href=\"${url}\">View file</a></p>"
+    }
+    let content = """
+    <h1>Edit Media</h1>
+    ${error_html}
+    ${notice_html}
+    <div class="card">${preview}</div>
+    <form method="post" action="/wp-admin/post.php" class="card">
+      <input type="hidden" name="action" value="editattachment">
+      <input type="hidden" name="post_ID" value="${a.id}">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <table class="form-table">
+        <tr><th><label for="post_title">Title</label></th><td><input type="text" name="post_title" id="post_title" value="${esc(a.title)}"></td></tr>
+        <tr><th><label for="attachment_alt">Alternative Text</label></th><td><input type="text" name="attachment_alt" id="attachment_alt" value="${esc(a.alt)}"></td></tr>
+        <tr><th><label for="post_excerpt">Caption</label></th><td><textarea name="post_excerpt" id="post_excerpt" style="min-height:80px;">${esc(a.caption)}</textarea></td></tr>
+        <tr><th><label for="post_parent">Uploaded to</label></th><td><select name="post_parent" id="post_parent">${parent_opts}</select></td></tr>
+      </table>
+      <p><button type="submit" class="button">Save Changes</button></p>
+    </form>
+    <p><a class="button secondary" href="/wp-admin/upload.php?action=delete&amp;media=${a.id}">Delete Permanently</a> <a class="button secondary" href="/wp-admin/upload.php">Back to Media Library</a></p>
+    """
+    admin_shell(site, "Edit Media", user, "media", content)
 }
