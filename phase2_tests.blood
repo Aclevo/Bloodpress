@@ -1,0 +1,590 @@
+namespace bloodpress
+
+fn p2_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+        .SizedEmpty(_) => ""
+    }
+}
+
+fn p2_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64
+    }
+}
+
+fn p2_count(hay: str, needle: str) -> i64 {
+    let n = 0i64
+    let parts = hay.split(needle)
+    if parts.len() > 0u64 {
+        n = parts.len().to_i64() - 1i64
+    }
+    n
+}
+
+fn p2_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p2_body_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 {
+            out.push("&")
+        }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p2_enc(kv.0))
+                out.push("=")
+                out.push(p2_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p2_empty_db(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    create_schema(mut db)?
+}
+
+fn p2_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn p2_post_by_slug(mut db: bsqlite.Database, slug: str) -> (i64, str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let val = bsqlite.OwnedVal.Text(std.bytes.of_str(slug))
+    let rs = db.query_params("SELECT id, post_status FROM posts WHERE post_name = ?", [val])?
+    match rs.get(0) {
+        .Some(row) => {
+            let id = match row.vals.get_view(0) {
+                .Some(.Int(n)) => n
+                _ => 0i64
+            }
+            let st = match row.vals.get_view(1) {
+                .Some(.Text(b)) => (std.text.from_utf8_slice(b.view_of()) ?? "").clone()
+                _ => ""
+            }
+            (id, st)
+        }
+        .None => (0i64, "")
+    }
+}
+
+fn p2_extract_cookie(headers: str, name: str) -> str {
+    let marker = "${name}="
+    let idx = match try headers.find(marker) {
+        .Ok(i) => i
+        .Err(_) => return ""
+    }
+    let at = idx + marker.len()
+    let out: str = ""
+    loop {
+        if at >= headers.len() {
+            break
+        }
+        let b: u8 = headers.byte(at)
+        if b == 59u8 || b == 13u8 || b == 10u8 {
+            break
+        }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+        at = at + 1u64
+    }
+    out
+}
+
+fn p2_login(ident: str, pwd: str, remember: bool) -> (http.Response, str) needs { http.App } {
+    let fields: Vec<(str, str)> = Vec.new()
+    fields.push(("log", ident.clone()))
+    fields.push(("pwd", pwd.clone()))
+    if remember {
+        fields.push(("rememberme", "forever"))
+    }
+    let body = p2_body_form(fields)
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", body)
+    let token = p2_extract_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    (r, token)
+}
+
+fn p2_cookie(token: str) -> str {
+    "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+}
+
+test "phase2 installer three steps on empty database" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp2")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p2_empty_db(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let start = http.call(.Get, "/wp-admin/install.php")
+            assert start.status == 200
+            let start_html = p2_body(start)
+            assert p2_index(start_html, "<title>WordPress › Installation</title>") >= 0i64
+            assert p2_index(start_html, "action=\"?step=1\"") >= 0i64
+            assert p2_index(start_html, "name=\"language\"") >= 0i64
+            assert p2_index(start_html, "English (United States)") >= 0i64
+            assert p2_count(start_html, "<option") >= 140i64
+
+            let step1_body = p2_body_form([("language", "en_US")])
+            let step1 = http.call(.Post, "/wp-admin/install.php?step=1", "Content-Type: application/x-www-form-urlencoded", step1_body)
+            assert step1.status == 200
+            let step1_html = p2_body(step1)
+            assert p2_index(step1_html, "action=\"install.php?step=2\"") >= 0i64
+            assert p2_index(step1_html, "name=\"weblog_title\"") >= 0i64
+            assert p2_index(step1_html, "name=\"user_name\"") >= 0i64
+            assert p2_index(step1_html, "name=\"admin_password\"") >= 0i64
+            assert p2_index(step1_html, "name=\"admin_password2\"") >= 0i64
+            assert p2_index(step1_html, "name=\"pw_weak\"") >= 0i64
+            assert p2_index(step1_html, "name=\"admin_email\"") >= 0i64
+            assert p2_index(step1_html, "name=\"blog_public\" value=\"0\"") >= 0i64
+            assert p2_index(step1_html, "value=\"Install WordPress\"") >= 0i64
+            assert p2_index(step1_html, "name=\"language\" value=\"en_US\"") >= 0i64
+            assert p2_index(step1_html, "Usernames can contain only alphanumeric characters") >= 0i64
+
+            let step2_body = p2_body_form([
+                ("language", "en_US"),
+                ("weblog_title", "Install Site"),
+                ("user_name", "siteadmin"),
+                ("admin_password", "secretpass"),
+                ("admin_password2", "secretpass"),
+                ("admin_email", "siteadmin@example.test"),
+                ("blog_public", "0"),
+                ("submit", "Install WordPress"),
+            ])
+            let step2 = http.call(.Post, "/wp-admin/install.php?step=2", "Content-Type: application/x-www-form-urlencoded", step2_body)
+            assert step2.status == 200
+            let done_html = p2_body(step2)
+            assert p2_index(done_html, "<title>WordPress › Installation</title>") >= 0i64
+            assert p2_index(done_html, "Success!") >= 0i64
+            assert p2_index(done_html, "WordPress has been installed. Thank you, and enjoy!") >= 0i64
+            assert p2_index(done_html, "Username") >= 0i64
+            assert p2_index(done_html, "siteadmin") >= 0i64
+            assert p2_index(done_html, "Your chosen password.") >= 0i64
+            assert p2_index(done_html, "Log In") >= 0i64
+
+            let login = http.call(.Get, "/wp-login.php")
+            assert login.status == 200
+            let home = http.call(.Get, "/")
+            assert home.status == 200
+            assert p2_index(p2_body(home), "Hello world!") >= 0i64
+            let installed_again = http.call(.Get, "/wp-admin/install.php")
+            assert installed_again.status == 302
+        }
+        let .Some(db) = open_db(db_path) else { assert false; return }
+        defer db.close()
+        let acc = find_account(mut db, "siteadmin")?
+        let .Some(a) = acc else { assert false; return }
+        assert a.user.role == "administrator"
+        assert verify_password(a.pass_hash, "secretpass")
+        let title = get_option(mut db, "blogname", "")?
+        assert title == "Install Site"
+        let posts = list_published(mut db)?
+        assert posts.len() == 1u64
+        let (pid, pstatus) = p2_post_by_slug(mut db, "privacy-policy")?
+        assert pid > 0i64
+        assert pstatus == "draft"
+        let opt = get_option(mut db, "page_for_privacy_policy", "")?
+        assert opt == "${pid}"
+        let (sid, sstatus) = p2_post_by_slug(mut db, "sample-page")?
+        assert sid > 0i64
+        assert sstatus == "publish"
+        let comments = db.query_params("SELECT comment_author, comment_approved FROM comments", [])?
+        assert comments.len() == 1u64
+    }
+}
+
+test "phase2 auth matrix, cookies, logout nonce, lost password" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp2")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p2_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            // wrong password
+            let wrong = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", p2_body_form([("log", "admin"), ("pwd", "nope")]))
+            assert wrong.status == 200
+            let wh = p2_body(wrong)
+            assert p2_index(wh, "Error: The password you entered for the username admin is incorrect.") >= 0i64
+            assert p2_index(wh, "Lost your password?") >= 0i64
+            // empty fields
+            let eu = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", p2_body_form([("log", ""), ("pwd", "x")]))
+            assert eu.status == 200
+            assert p2_index(p2_body(eu), "Error: The username field is empty.") >= 0i64
+            let ep = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", p2_body_form([("log", "admin"), ("pwd", "")]))
+            assert ep.status == 200
+            assert p2_index(p2_body(ep), "Error: The password field is empty.") >= 0i64
+
+            // normal login by username
+            let (ok, token) = p2_login("admin", "admin123", false)
+            assert ok.status == 302
+            let hdrs = ok.headers
+            assert p2_index(hdrs, "wordpress_logged_in_bloodpress=${token}") >= 0i64
+            assert p2_index(hdrs, "Path=/") >= 0i64
+            assert p2_index(hdrs, "Path=/wp-admin") >= 0i64
+            assert p2_index(hdrs, "Path=/wp-content/plugins") >= 0i64
+            assert p2_index(hdrs, "wordpress_test_cookie=") >= 0i64
+            assert p2_index(hdrs, "HttpOnly") >= 0i64
+            assert p2_index(hdrs, "Max-Age=172800") >= 0i64
+
+            // email login and remember me
+            let (ok_email, email_token) = p2_login("admin@example.test", "admin123", true)
+            assert ok_email.status == 302
+            assert email_token.len() > 10u64
+            assert p2_index(ok_email.headers, "Max-Age=1209600") >= 0i64
+
+            // lost password
+            let lost_get = http.call(.Get, "/wp-login.php?action=lostpassword")
+            assert lost_get.status == 200
+            let lg = p2_body(lost_get)
+            assert p2_index(lg, "Lost Password") >= 0i64
+            assert p2_index(lg, "name=\"user_login\"") >= 0i64
+            let lost_bad = http.call(.Post, "/wp-login.php?action=lostpassword", "Content-Type: application/x-www-form-urlencoded", p2_body_form([("user_login", "nobody@example.test")]))
+            assert lost_bad.status == 200
+            assert p2_index(p2_body(lost_bad), "Error: There is no account with that username or email address.") >= 0i64
+            let lost_good = http.call(.Post, "/wp-login.php?action=lostpassword", "Content-Type: application/x-www-form-urlencoded", p2_body_form([("user_login", "admin")]))
+            assert lost_good.status == 200
+            assert p2_index(p2_body(lost_good), "Error: The email could not be sent. Your site may not be correctly configured to send emails. Get support for resetting your password.") >= 0i64
+
+            // logout guard
+            let cookie = p2_cookie(token.clone())
+            let no_nonce = http.call(.Get, "/wp-login.php?action=logout", cookie.clone())
+            assert no_nonce.status == 403
+            let nh = p2_body(no_nonce)
+            assert p2_index(nh, "<title>You are attempting to log out of Bloodpress Lab</title>") >= 0i64
+            assert p2_index(nh, "You are attempting to log out of Bloodpress Lab") >= 0i64
+            assert p2_index(nh, "Do you really want to log out?") >= 0i64
+            assert p2_index(nh, "log out") >= 0i64
+            let bad_nonce = http.call(.Get, "/wp-login.php?action=logout&_wpnonce=deadbeefdead", cookie.clone())
+            assert bad_nonce.status == 403
+            let good_nonce = logout_nonce(1i64)
+            let good = http.call(.Get, "/wp-login.php?action=logout&_wpnonce=${good_nonce}", cookie.clone())
+            assert good.status == 302
+            match good.header("Location") {
+                .Some(loc) => assert loc == "/wp-login.php?loggedout=true&wp_lang=en_US"
+                .None => assert false
+            }
+            let after = http.call(.Get, "/wp-admin/", cookie)
+            assert after.status == 302
+        }
+    }
+}
+
+test "phase2 registration toggle and general settings save protocol" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp2")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p2_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            // disabled by default
+            let reg = http.call(.Get, "/wp-login.php?action=register")
+            assert reg.status == 302
+            match reg.header("Location") {
+                .Some(loc) => assert loc == "/wp-login.php?registration=disabled"
+                .None => assert false
+            }
+            let reg_disabled = http.call(.Get, "/wp-login.php?registration=disabled")
+            assert reg_disabled.status == 200
+            assert p2_index(p2_body(reg_disabled), "Error: User registration is currently not allowed.") >= 0i64
+
+            let (ok, token) = p2_login("admin", "admin123", false)
+            assert ok.status == 302
+            let cookie = p2_cookie(token)
+
+            let settings = http.call(.Get, "/wp-admin/options-general.php", cookie.clone())
+            assert settings.status == 200
+            let sh = p2_body(settings)
+            assert p2_index(sh, "<title>General Settings ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(sh, "value=\"option_page\"") < 0i64
+            assert p2_index(sh, "name=\"option_page\" value=\"general\"") >= 0i64
+            assert p2_index(sh, "action=\"/wp-admin/options.php\"") >= 0i64
+            assert p2_index(sh, "name=\"blogname\"") >= 0i64
+            assert p2_index(sh, "value=\"Bloodpress Lab\"") >= 0i64
+            assert p2_index(sh, "name=\"users_can_register\"") >= 0i64
+            assert p2_index(sh, "name=\"default_role\"") >= 0i64
+            assert p2_index(sh, "value=\"F j, Y\"") >= 0i64
+            assert p2_index(sh, "value=\"g:i a\"") >= 0i64
+            assert p2_index(sh, "name=\"start_of_week\"") >= 0i64
+            assert p2_index(sh, "name=\"timezone_string\"") >= 0i64
+            assert p2_index(sh, "name=\"WPLANG\"") >= 0i64
+            assert p2_index(sh, "Save Changes") >= 0i64
+
+            // partial POST: omitted fields reset and notices appear
+            let partial = p2_body_form([
+                ("option_page", "general"),
+                ("action", "update"),
+                ("_wpnonce", "x"),
+                ("_wp_http_referer", "/wp-admin/options-general.php"),
+                ("blogname", "Bloodpress Lab"),
+                ("blogdescription", ""),
+                ("users_can_register", "1"),
+                ("default_role", "subscriber"),
+            ])
+            let pp = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", partial)
+            assert pp.status == 302
+            match pp.header("Location") {
+                .Some(loc) => assert loc == "/wp-admin/options-general.php?settings-updated=true"
+                .None => assert false
+            }
+            let after_partial = http.call(.Get, "/wp-admin/options-general.php?settings-updated=true", cookie.clone())
+            assert after_partial.status == 200
+            let aph = p2_body(after_partial)
+            assert p2_index(aph, "The email address entered did not appear to be a valid email address. Please enter a valid email address.") >= 0i64
+            assert p2_index(aph, "The WordPress address you entered did not appear to be a valid URL. Please enter a valid URL.") >= 0i64
+            assert p2_index(aph, "The Site address you entered did not appear to be a valid URL. Please enter a valid URL.") >= 0i64
+            assert p2_index(aph, "name=\"start_of_week\"") >= 0i64
+            assert p2_index(aph, "<option value=\"0\" selected>Sunday</option>") >= 0i64
+            // registration enabled by the partial post
+            let reg_on = http.call(.Get, "/wp-login.php?action=register")
+            assert reg_on.status == 200
+            let rh = p2_body(reg_on)
+            assert p2_index(rh, "<title>Registration Form ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(rh, "Registration Form") >= 0i64
+            assert p2_index(rh, "name=\"user_login\"") >= 0i64
+            assert p2_index(rh, "name=\"user_email\"") >= 0i64
+            assert p2_index(rh, "name=\"redirect_to\"") >= 0i64
+            assert p2_index(rh, "value=\"Register\"") >= 0i64
+            assert p2_index(rh, "Registration confirmation will be emailed to you.") >= 0i64
+            assert p2_index(rh, "Lost your password?") >= 0i64
+
+            // complete POST restores/saves values and disables registration
+            let complete = p2_body_form([
+                ("option_page", "general"),
+                ("action", "update"),
+                ("_wpnonce", "x"),
+                ("_wp_http_referer", "/wp-admin/options-general.php"),
+                ("blogname", "Saved Site"),
+                ("blogdescription", "Just a tagline"),
+                ("siteurl", "http://127.0.0.1:8080"),
+                ("home", "http://127.0.0.1:8080"),
+                ("new_admin_email", "boss@example.test"),
+                ("default_role", "editor"),
+                ("WPLANG", "en_GB"),
+                ("timezone_string", "UTC+02:00"),
+                ("date_format", "Y-m-d"),
+                ("time_format", "H:i"),
+                ("start_of_week", "3"),
+            ])
+            let cp = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", complete)
+            assert cp.status == 302
+            let after_complete = http.call(.Get, "/wp-admin/options-general.php?settings-updated=true", cookie.clone())
+            let ch = p2_body(after_complete)
+            assert p2_index(ch, "Settings saved.") >= 0i64
+            assert p2_index(ch, "value=\"Saved Site\"") >= 0i64
+            assert p2_index(ch, "value=\"Just a tagline\"") >= 0i64
+            assert p2_index(ch, "value=\"boss@example.test\"") >= 0i64
+            assert p2_index(ch, "<option value=\"editor\" selected>Editor</option>") >= 0i64
+            assert p2_index(ch, "<option value=\"en_GB\" selected>English (UK)</option>") >= 0i64
+            assert p2_index(ch, "<option value=\"UTC+02:00\" selected>UTC+02:00</option>") >= 0i64
+            assert p2_index(ch, "value=\"Y-m-d\" checked") >= 0i64
+            assert p2_index(ch, "value=\"H:i\" checked") >= 0i64
+            assert p2_index(ch, "<option value=\"3\" selected>Wednesday</option>") >= 0i64
+            assert p2_index(ch, "name=\"users_can_register\"") >= 0i64
+            let reg_off = http.call(.Get, "/wp-login.php?action=register")
+            assert reg_off.status == 302
+        }
+    }
+}
+
+test "phase2 users, roles, profile and subscriber access matrix" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp2")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p2_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let (ok, token) = p2_login("admin", "admin123", false)
+            assert ok.status == 302
+            let cookie = p2_cookie(token)
+
+            // users list
+            let users = http.call(.Get, "/wp-admin/users.php", cookie.clone())
+            assert users.status == 200
+            let uh = p2_body(users)
+            assert p2_index(uh, "<title>Users ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(uh, "Username") >= 0i64
+            assert p2_index(uh, "Name") >= 0i64
+            assert p2_index(uh, "Email") >= 0i64
+            assert p2_index(uh, "Role") >= 0i64
+            assert p2_index(uh, "Posts") >= 0i64
+            assert p2_index(uh, "Administrator") >= 0i64
+
+            // add user form
+            let new_form = http.call(.Get, "/wp-admin/user-new.php", cookie.clone())
+            assert new_form.status == 200
+            let nf = p2_body(new_form)
+            assert p2_index(nf, "<title>Add User ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(nf, "id=\"createuser\"") >= 0i64
+            assert p2_index(nf, "name=\"user_login\"") >= 0i64
+            assert p2_index(nf, "name=\"email\"") >= 0i64
+            assert p2_index(nf, "name=\"first_name\"") >= 0i64
+            assert p2_index(nf, "name=\"last_name\"") >= 0i64
+            assert p2_index(nf, "name=\"url\"") >= 0i64
+            assert p2_index(nf, "name=\"pass1\"") >= 0i64
+            assert p2_index(nf, "name=\"pass2\"") >= 0i64
+            assert p2_index(nf, "name=\"pw_weak\"") >= 0i64
+            assert p2_index(nf, "name=\"send_user_notification\"") >= 0i64
+            assert p2_index(nf, "name=\"role\"") >= 0i64
+            assert p2_index(nf, "name=\"createuser\"") >= 0i64
+
+            // create subscriber and editor
+            let sub_body = p2_body_form([
+                ("user_login", "sub1"),
+                ("email", "sub1@example.test"),
+                ("first_name", "Sub"),
+                ("last_name", "One"),
+                ("url", ""),
+                ("pass1", "subpass1"),
+                ("pass2", "subpass1"),
+                ("role", "subscriber"),
+                ("createuser", "Add New User"),
+            ])
+            let sub_r = http.call(.Post, "/wp-admin/user-new.php", "${cookie}Content-Type: application/x-www-form-urlencoded", sub_body)
+            assert sub_r.status == 302
+            let ed_body = p2_body_form([
+                ("user_login", "ed1"),
+                ("email", "ed1@example.test"),
+                ("first_name", "Ed"),
+                ("last_name", "One"),
+                ("url", ""),
+                ("pass1", "edpass1"),
+                ("pass2", "edpass1"),
+                ("role", "editor"),
+                ("createuser", "Add New User"),
+            ])
+            let ed_r = http.call(.Post, "/wp-admin/user-new.php", "${cookie}Content-Type: application/x-www-form-urlencoded", ed_body)
+            assert ed_r.status == 302
+            let users2 = http.call(.Get, "/wp-admin/users.php", cookie.clone())
+            let u2 = p2_body(users2)
+            assert p2_index(u2, "sub1") >= 0i64
+            assert p2_index(u2, "ed1") >= 0i64
+            assert p2_index(u2, "Subscriber") >= 0i64
+            assert p2_index(u2, "Editor") >= 0i64
+            assert p2_index(u2, "Send password reset") >= 0i64
+
+            // subscriber login redirects to profile
+            let (sub_ok, sub_token) = p2_login("sub1", "subpass1", false)
+            assert sub_ok.status == 302
+            match sub_ok.header("Location") {
+                .Some(loc) => assert loc == "/wp-admin/profile.php"
+                .None => assert false
+            }
+            let sub_cookie = p2_cookie(sub_token)
+            let sub_dash = http.call(.Get, "/wp-admin/", sub_cookie.clone())
+            assert sub_dash.status == 200
+            let sub_prof = http.call(.Get, "/wp-admin/profile.php", sub_cookie.clone())
+            assert sub_prof.status == 200
+            let sph = p2_body(sub_prof)
+            assert p2_index(sph, "<title>Profile ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p2_index(sph, "Personal Options") >= 0i64
+            assert p2_index(sph, "Name") >= 0i64
+            assert p2_index(sph, "Contact Info") >= 0i64
+            assert p2_index(sph, "About Yourself") >= 0i64
+            assert p2_index(sph, "Account Management") >= 0i64
+            assert p2_index(sph, "Application Passwords") >= 0i64
+            assert p2_index(sph, "id=\"your-profile\"") >= 0i64
+            assert p2_index(sph, "name=\"syntax_highlighting\"") >= 0i64
+            assert p2_index(sph, "name=\"comment_shortcuts\"") >= 0i64
+            assert p2_index(sph, "name=\"admin_bar_front\"") >= 0i64
+            assert p2_index(sph, "name=\"infinite_scrolling\"") >= 0i64
+            assert p2_index(sph, "name=\"admin_color\"") >= 0i64
+            assert p2_index(sph, "name=\"locale\"") >= 0i64
+            assert p2_index(sph, "name=\"user_login\"") >= 0i64
+            assert p2_index(sph, "name=\"first_name\"") >= 0i64
+            assert p2_index(sph, "name=\"last_name\"") >= 0i64
+            assert p2_index(sph, "name=\"nickname\"") >= 0i64
+            assert p2_index(sph, "name=\"display_name\"") >= 0i64
+            assert p2_index(sph, "name=\"email\"") >= 0i64
+            assert p2_index(sph, "name=\"description\"") >= 0i64
+            assert p2_index(sph, "name=\"pass1\"") >= 0i64
+            assert p2_index(sph, "name=\"pass2\"") >= 0i64
+            assert p2_index(sph, "name=\"pw_weak\"") >= 0i64
+            assert p2_index(sph, "name=\"user_id\"") >= 0i64
+            assert p2_index(sph, "name=\"submit\"") >= 0i64
+            // protected screens return 403 for subscriber
+            assert http.call(.Get, "/wp-admin/options-general.php", sub_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/options.php", sub_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/plugins.php", sub_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/users.php", sub_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/user-new.php", sub_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/edit.php", sub_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/edit-comments.php", sub_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/upload.php", sub_cookie.clone()).status == 403
+            assert http.call(.Post, "/wp-admin/options.php", "${sub_cookie}Content-Type: application/x-www-form-urlencoded", p2_body_form([("option_page", "general")])).status == 403
+
+            // profile edit saves and persists
+            let prof_body = p2_body_form([
+                ("user_id", "2"),
+                ("first_name", "Subbie"),
+                ("last_name", "Updated"),
+                ("nickname", "subnick"),
+                ("display_name", "Sub Display"),
+                ("email", "sub1-new@example.test"),
+                ("url", "https://sub.example.test"),
+                ("description", "Hello profile"),
+                ("pass1", ""),
+                ("pass2", ""),
+                ("submit", "Update Profile"),
+            ])
+            let prof_post = http.call(.Post, "/wp-admin/profile.php", "${sub_cookie}Content-Type: application/x-www-form-urlencoded", prof_body)
+            assert prof_post.status == 302
+            let prof_after = http.call(.Get, "/wp-admin/profile.php?updated=true", sub_cookie.clone())
+            let pah = p2_body(prof_after)
+            assert p2_index(pah, "Profile updated.") >= 0i64
+            assert p2_index(pah, "value=\"Subbie\"") >= 0i64
+            assert p2_index(pah, "value=\"Updated\"") >= 0i64
+            assert p2_index(pah, "value=\"Sub Display\"") >= 0i64
+            assert p2_index(pah, "value=\"sub1-new@example.test\"") >= 0i64
+            assert p2_index(pah, "value=\"https://sub.example.test\"") >= 0i64
+            assert p2_index(pah, "Hello profile") >= 0i64
+
+            // editor access
+            let (ed_ok, ed_token) = p2_login("ed1", "edpass1", false)
+            assert ed_ok.status == 302
+            let ed_cookie = p2_cookie(ed_token)
+            assert http.call(.Get, "/wp-admin/", ed_cookie.clone()).status == 200
+            assert http.call(.Get, "/wp-admin/profile.php", ed_cookie.clone()).status == 200
+            assert http.call(.Get, "/wp-admin/edit.php", ed_cookie.clone()).status == 200
+            assert http.call(.Get, "/wp-admin/options-general.php", ed_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/users.php", ed_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/plugins.php", ed_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/upload.php", ed_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/edit-comments.php", ed_cookie.clone()).status == 403
+        }
+        let .Some(db) = open_db(db_path) else { assert false; return }
+        defer db.close()
+        match find_account(mut db, "sub1")? {
+            .Some(acc) => {
+                assert acc.user.role == "subscriber"
+                assert acc.user.first_name == "Subbie"
+                assert acc.user.display_name == "Sub Display"
+                assert acc.user.email == "sub1-new@example.test"
+                assert acc.user.url == "https://sub.example.test"
+                assert acc.user.description == "Hello profile"
+                assert verify_password(acc.pass_hash, "subpass1")
+            }
+            .None => assert false
+        }
+    }
+}

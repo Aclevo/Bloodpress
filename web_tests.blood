@@ -195,10 +195,12 @@ test "phase1 login, cookie, admin guard and logout" {
             assert index_of(dash_html, "Thank you for creating with WordPress.") >= 0i64
             assert index_of(dash_html, "Version 7.2") >= 0i64
 
-            let logout = http.call(.Get, "/wp-login.php?action=logout", cookie_header(token.clone()))
+            let bad_logout = http.call(.Get, "/wp-login.php?action=logout", cookie_header(token.clone()))
+            assert bad_logout.status == 403
+            let logout = http.call(.Get, "/wp-login.php?action=logout&_wpnonce=${logout_nonce(1i64)}", cookie_header(token.clone()))
             assert logout.status == 302
             match logout.header("Location") {
-                .Some(loc) => assert loc == "/wp-login.php?loggedout=true"
+                .Some(loc) => assert loc == "/wp-login.php?loggedout=true&wp_lang=en_US"
                 .None => assert false
             }
             match logout.header("Set-Cookie") {

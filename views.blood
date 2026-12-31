@@ -85,7 +85,7 @@ fn admin_bar_html(site: str, user: User, edit_post_id: i64) -> str {
       ${edit_link}
       <span class="spacer"></span>
       <span><span class="avatar">${esc(initial)}</span>Howdy, ${name_esc}</span>
-      <a href="/wp-login.php?action=logout">Log Out</a>
+      <a href="/wp-login.php?action=logout&amp;_wpnonce=${logout_nonce(user.id)}">Log Out</a>
     </div></div>
     """
 }
@@ -223,6 +223,17 @@ pub fn render_login(
     notice: str,
     redirect_to: str,
 ) -> str {
+    render_login_ex(site, error, error_has_lost, notice, redirect_to, false)
+}
+
+priv fn render_login_ex(
+    site: str,
+    error: str,
+    error_has_lost: bool,
+    notice: str,
+    redirect_to: str,
+    show_register: bool,
+) -> str {
     let notice_html = if error.len() > 0u64 {
         let lost = if error_has_lost { " <a href=\"/wp-login.php?action=lostpassword\">Lost your password?</a>" } else { "" }
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}${lost}</p></div>"
@@ -234,6 +245,7 @@ pub fn render_login(
     let doc_title = "Log In ‹ ${esc(site)} — WordPress"
     let site_esc = esc(site)
     let redirect_esc = esc(redirect_to)
+    let register_link = if show_register { " | <a href=\"/wp-login.php?action=register\">Register</a>" } else { "" }
     """
     <!DOCTYPE html>
     <html lang="en-US">
@@ -256,7 +268,7 @@ pub fn render_login(
         <input type="hidden" name="redirect_to" value="${redirect_esc}">
         <input type="submit" name="wp-submit" id="wp-submit" class="button" value="Log In">
       </form>
-      <p class="below"><a href="/">← Back to ${site_esc}</a> | <a href="/wp-login.php?action=lostpassword">Lost your password?</a></p>
+      <p class="below"><a href="/">← Back to ${site_esc}</a> | <a href="/wp-login.php?action=lostpassword">Lost your password?</a>${register_link}</p>
     </div>
     </body>
     </html>
@@ -311,8 +323,22 @@ pub fn admin_shell(
     let name_esc = esc(user.display_name)
     let initial = esc(user.display_name[0..1].clone())
     let dash = if active == "dashboard" { "active" } else { "" }
-    let posts = if active == "posts" { "active" } else { "" }
-    let new_post = if active == "new" { "active" } else { "" }
+    let posts = if active == "posts" || active == "new" { "active" } else { "" }
+    let is_admin = user.role == "administrator"
+    let can_edit = is_admin || user.role == "editor"
+    let posts_menu = if can_edit {
+        "<a class=\"${posts}\" href=\"/wp-admin/edit.php\">Posts</a><a class=\"${posts}\" href=\"/wp-admin/post-new.php\">Add New Post</a>"
+    } else { "" }
+    let users_menu = if is_admin {
+        let ul = if active == "users" { "active" } else { "" }
+        let un = if active == "user-new" { "active" } else { "" }
+        let up = if active == "profile" { "active" } else { "" }
+        let ug = if active == "general" { "active" } else { "" }
+        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
+    } else {
+        let up = if active == "profile" { "active" } else { "" }
+        "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
+    }
     """
     <!DOCTYPE html>
     <html lang="en-US">
@@ -328,13 +354,13 @@ pub fn admin_shell(
       <a href="/wp-admin/post-new.php">+ New</a>
       <span class="spacer"></span>
       <span>Howdy, ${name_esc} (${initial})</span>
-      <a href="/wp-login.php?action=logout">Log Out</a>
+      <a href="/wp-login.php?action=logout&amp;_wpnonce=${logout_nonce(user.id)}">Log Out</a>
     </div>
     <div class="admin-layout">
       <nav class="admin-menu" aria-label="Main menu">
         <a class="${dash}" href="/wp-admin/">Dashboard</a>
-        <a class="${posts}" href="/wp-admin/edit.php">Posts</a>
-        <a class="${new_post}" href="/wp-admin/post-new.php">Add New Post</a>
+        ${posts_menu}
+        ${users_menu}
       </nav>
       <main class="admin-main">
       ${content}
@@ -473,4 +499,670 @@ pub fn render_post_form(
     </form>
     """)
     admin_shell(site, if is_new { "Add New Post" } else { "Edit Post" }, user, if is_new { "new" } else { "posts" }, content)
+}
+
+fn option_selected(cur: str, val: str) -> str {
+    if cur == val { " selected" } else { "" }
+}
+
+fn option_checked(cond: bool) -> str {
+    if cond { " checked" } else { "" }
+}
+
+fn notice_boxes(success: str, errors: Vec<str>) -> str {
+    let out: str = ""
+    if success.len() > 0u64 {
+        out.push("<div class=\"notice notice-success\"><p>${esc(success)}</p></div>\n")
+    }
+    for i in 0..errors.len() {
+        match errors.get_view(i) {
+            .Some(e) => out.push("<div class=\"notice notice-error\"><p>${esc(e.to_owned())}</p></div>\n"),
+            .None => {}
+        }
+    }
+    out
+}
+
+const LOCALES: str = """
+en_US|English (United States)
+en_GB|English (UK)
+en_AU|English (Australia)
+en_CA|English (Canada)
+en_NZ|English (New Zealand)
+en_ZA|English (South Africa)
+en_IE|English (Ireland)
+en_IL|English (Israel)
+en_PH|English (Philippines)
+en_SG|English (Singapore)
+af|Afrikaans
+am|Amharic
+ar|Arabic
+ar_SY|Arabic (Syria)
+ary|Arabic (Morocco)
+as|Assamese
+ast|Asturian
+az|Azerbaijani
+azb|Azerbaijani (Azerbaijan)
+be|Belarusian
+bg_BG|Bulgarian
+bn_BD|Bengali (Bangladesh)
+bn_IN|Bengali (India)
+bo|Tibetan
+bs_BA|Bosnian
+ca|Catalan
+ceb|Cebuano
+cs_CZ|Czech
+cy|Welsh
+da_DK|Danish
+dag|Dagbani
+de_DE|German
+de_AT|German (Austria)
+de_CH|German (Switzerland)
+de_DE_formal|German (Formal)
+de_LU|German (Luxembourg)
+dsb|Lower Sorbian
+eo|Esperanto
+es_ES|Spanish (Spain)
+es_AR|Spanish (Argentina)
+es_CL|Spanish (Chile)
+es_CO|Spanish (Colombia)
+es_CR|Spanish (Costa Rica)
+es_DO|Spanish (Dominican Republic)
+es_EC|Spanish (Ecuador)
+es_GT|Spanish (Guatemala)
+es_MX|Spanish (Mexico)
+es_PE|Spanish (Peru)
+es_PR|Spanish (Puerto Rico)
+es_UY|Spanish (Uruguay)
+es_VE|Spanish (Venezuela)
+et|Estonian
+eu|Basque
+fa_AF|Persian (Afghanistan)
+fa_IR|Persian
+fi|Finnish
+fr_FR|French (France)
+fr_BE|French (Belgium)
+fr_CA|French (Canada)
+fr_CH|French (Switzerland)
+fr_LU|French (Luxembourg)
+frp|Arpitan
+fur|Friulian
+fy|Frisian
+ga|Irish
+gd|Scottish Gaelic
+gl_ES|Galician
+gu|Gujarati
+haw_US|Hawaiian
+he_IL|Hebrew
+hi_IN|Hindi
+hr|Croatian
+hsb|Upper Sorbian
+hu_HU|Hungarian
+hy_AM|Armenian
+id_ID|Indonesian
+is_IS|Icelandic
+it_IT|Italian
+ja|Japanese
+jv_ID|Javanese
+ka_GE|Georgian
+kab|Kabyle
+kk|Kazakh
+km|Khmer
+kn|Kannada
+ko_KR|Korean
+kir|Kyrgyz
+lo|Lao
+lt_LT|Lithuanian
+lv|Latvian
+lmo|Lombard
+mai|Maithili
+me_ME|Montenegrin
+mk_MK|Macedonian
+ml_IN|Malayalam
+mn|Mongolian
+mr|Marathi
+ms_MY|Malay
+my_MM|Myanmar (Burmese)
+nb_NO|Norwegian (Bokmål)
+ne_NP|Nepali
+nl_NL|Dutch
+nl_BE|Dutch (Belgium)
+nl_NL_formal|Dutch (Formal)
+nn_NO|Norwegian (Nynorsk)
+nqo|N'Ko
+oci|Occitan
+or|Odia
+pa_IN|Punjabi
+pl_PL|Polish
+ps|Pashto
+pt_BR|Portuguese (Brazil)
+pt_PT|Portuguese (Portugal)
+pt_AO|Portuguese (Angola)
+pt_MZ|Portuguese (Mozambique)
+rhg|Rohingya
+ro_RO|Romanian
+ru_RU|Russian
+sah|Sakha
+si_LK|Sinhala
+sk_SK|Slovak
+sl_SI|Slovenian
+snd|Sindhi
+sq|Albanian
+sr_RS|Serbian
+srd|Sardinian
+sv_SE|Swedish
+sw|Swahili
+szl|Silesian
+ta_IN|Tamil
+ta_LK|Tamil (Sri Lanka)
+te|Telugu
+th|Thai
+tl|Tagalog
+tr_TR|Turkish
+tt_RU|Tatar
+tuk|Turkmen
+tw|Twi
+tzm|Tamazight
+ug_CN|Uyghur
+uk|Ukrainian
+ur|Urdu
+uz_UZ|Uzbek
+vec|Venetian
+vi|Vietnamese
+yor|Yoruba
+zgh|Tamazight (Standard)
+zh_CN|Chinese (China)
+zh_TW|Chinese (Taiwan)
+zh_HK|Chinese (Hong Kong)
+zh_SG|Chinese (Singapore)
+"""
+
+fn locale_options(selected: str) -> str {
+    let out: str = ""
+    let lines = LOCALES.split("\n")
+    for i in 0..lines.len() {
+        match lines.get_view(i) {
+            .Some(line_v) => {
+                let line = line_v.to_owned()
+                let parts = line.split("|")
+                let code = (parts.get_view(0) ?? "").to_owned()
+                let label = (parts.get_view(1) ?? "").to_owned()
+                out.push("<option value=\"${esc(code)}\"${option_selected(selected, code)}>${esc(label)}</option>\n")
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn two_digit(n: i64) -> str {
+    if n < 10i64 { "0${n}" } else { "${n}" }
+}
+
+fn timezone_options(selected: str) -> str {
+    let out: str = ""
+    let sel = if selected.len() == 0u64 { "UTC+0" } else { selected.clone() }
+    out.push("<option value=\"\"${option_selected(sel, "UTC+0")}>UTC+0</option>\n")
+    let hours = [-12i64, -11, -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    for i in 0..hours.len() {
+        let h = hours[i]
+        let sign = if h < 0i64 { "-" } else { "+" }
+        let ah = if h < 0i64 { -h } else { h }
+        let label = "UTC${sign}${two_digit(ah)}:00"
+        out.push("<option value=\"${label}\"${option_selected(sel, label)}>${label}</option>\n")
+    }
+    let halves = ["UTC-09:30", "UTC-03:30", "UTC+03:30", "UTC+04:30", "UTC+05:30", "UTC+05:45", "UTC+06:30", "UTC+08:45", "UTC+09:30", "UTC+10:30", "UTC+12:45"]
+    for i in 0..halves.len() {
+        let label = halves[i]
+        out.push("<option value=\"${label}\"${option_selected(sel, label)}>${label}</option>\n")
+    }
+    out
+}
+
+fn installer_shell(doc_title: str, content: str) -> str {
+    """
+    <!DOCTYPE html>
+    <html lang="en-US">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${esc(doc_title)}</title>
+    <style>
+      body { margin: 0; background: #f0f0f1; color: #1d2327; font-family: system-ui, sans-serif; font-size: 15px; }
+      .wrap { max-width: 640px; margin: 6vh auto; padding: 0 18px; }
+      h1 { font-size: 26px; font-weight: 400; margin-bottom: 18px; }
+      .card { background: #fff; border: 1px solid #dcdcde; border-radius: 6px; padding: 26px 28px; }
+      label { display: block; font-size: 14px; margin-bottom: 5px; }
+      input[type=text], input[type=email], input[type=password], select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #8c8f94; border-radius: 4px; font-size: 15px; margin-bottom: 14px; }
+      .button { padding: 9px 16px; border: 0; border-radius: 4px; background: #2271b1; color: #fff; font-size: 15px; cursor: pointer; }
+      .notice { background: #fff; border-left: 4px solid #d63638; padding: 10px 12px; margin-bottom: 16px; }
+      .help { color: #50575e; font-size: 13px; margin: -8px 0 14px; }
+      table { width: 100%; border-collapse: collapse; }
+      th { text-align: left; width: 180px; vertical-align: top; padding: 10px 10px 10px 0; font-weight: 600; }
+      td { padding: 6px 0 12px; }
+      .check { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 14px; }
+    </style>
+    </head>
+    <body>
+    <div class="wrap">
+    ${content}
+    </div>
+    </body>
+    </html>
+    """
+}
+
+pub fn render_install_language() -> str {
+    let content = """
+    <h1>Welcome</h1>
+    <div class="card">
+      <p>Welcome to Bloodpress. Before getting started, select a language for the installation.</p>
+      <form method="post" action="?step=1">
+        <label for="language">Select a language</label>
+        <select name="language" id="language">
+        ${locale_options("en_US")}
+        </select>
+        <p><button type="submit" class="button">Continue</button></p>
+      </form>
+    </div>
+    """
+    installer_shell("WordPress › Installation", content)
+}
+
+priv fn render_install_details(language: str, title: str, user_name: str, email: str, error: str) -> str {
+    let err_html = if error.len() > 0u64 {
+        "<div class=\"notice\"><p>${esc(error)}</p></div>"
+    } else { "" }
+    let lang = if language.len() > 0u64 { language.clone() } else { "en_US" }
+    let content = """
+    <h1>Information needed</h1>
+    ${err_html}
+    <div class="card">
+      <p>Please provide the following information. Don't worry, you can always change these settings later.</p>
+      <form method="post" action="install.php?step=2">
+        <input type="hidden" name="language" value="${esc(lang)}">
+        <table>
+        <tr><th><label for="weblog_title">Site Title</label></th><td><input type="text" name="weblog_title" id="weblog_title" value="${esc(title)}"></td></tr>
+        <tr><th><label for="user_name">Username</label></th><td><input type="text" name="user_name" id="user_name" value="${esc(user_name)}"><p class="help">Usernames can contain only alphanumeric characters, spaces, underscores, hyphens, periods, and the @ symbol.</p></td></tr>
+        <tr><th><label for="admin_password">Password</label></th><td><input type="password" name="admin_password" id="admin_password" value=""><p class="help">Passwords may be left empty and one will be generated.</p></td></tr>
+        <tr><th><label for="admin_password2">Confirm Password</label></th><td><input type="password" name="admin_password2" id="admin_password2" value=""><label class="check"><input type="checkbox" name="pw_weak" value="1"> Confirm use of weak password</label></td></tr>
+        <tr><th><label for="admin_email">Your Email</label></th><td><input type="email" name="admin_email" id="admin_email" value="${esc(email)}"></td></tr>
+        <tr><th>Search Engine Visibility</th><td><label class="check"><input type="checkbox" name="blog_public" value="0" checked> Discourage search engines from indexing this site</label></td></tr>
+        </table>
+        <p><button type="submit" name="submit" value="Install WordPress" class="button">Install WordPress</button></p>
+      </form>
+    </div>
+    """
+    installer_shell("WordPress › Installation", content)
+}
+
+pub fn render_install_success(site_title: str, username: str, password: str, generated: bool) -> str {
+    let pw_line = if generated {
+        "Your generated password is shown below."
+    } else {
+        "Your chosen password."
+    }
+    let content = """
+    <h1>Success!</h1>
+    <div class="card">
+      <p>WordPress has been installed. Thank you, and enjoy!</p>
+      <table>
+        <tr><th>Username</th><td>${esc(username)}</td></tr>
+        <tr><th>Password</th><td>${esc(password)}<p class="help">${esc(pw_line)}</p></td></tr>
+      </table>
+      <p><a class="button" href="/wp-login.php" style="display:inline-block;text-decoration:none;">Log In</a></p>
+    </div>
+    """
+    installer_shell("WordPress › Installation", content)
+}
+
+fn auth_shell(site: str, doc_title: str, content: str) -> str {
+    """
+    <!DOCTYPE html>
+    <html lang="en-US">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${esc(doc_title)}</title>
+    <style>${LOGIN_CSS}</style>
+    </head>
+    <body class="login wp-core-ui">
+    <div class="login">
+      <h1>${esc(site)}</h1>
+      ${content}
+    </div>
+    </body>
+    </html>
+    """
+}
+
+pub fn render_lost_password(site: str, error: str, notice: str) -> str {
+    let msg = if error.len() > 0u64 {
+        "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+    } else if notice.len() > 0u64 {
+        "<div class=\"notice notice-info\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let doc_title = "Lost Password ‹ ${esc(site)} — WordPress"
+    let content = """
+    ${msg}
+    <h1>Lost Password</h1>
+    <form name="lostpasswordform" id="lostpasswordform" action="/wp-login.php?action=lostpassword" method="post">
+      <p>Please enter your username or email address. You will receive a link to create a new password via email.</p>
+      <label for="user_login">Username or Email Address</label>
+      <input type="text" name="user_login" id="user_login" class="input" value="" size="20" autocapitalize="off">
+      <input type="submit" name="wp-submit" id="wp-submit" class="button" value="Get New Password">
+    </form>
+    <p class="below"><a href="/wp-login.php">← Log in</a> | <a href="/">← Back to ${esc(site)}</a></p>
+    """
+    auth_shell(site, doc_title, content)
+}
+
+pub fn render_register(site: str, error: str) -> str {
+    let msg = if error.len() > 0u64 {
+        "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+    } else { "" }
+    let doc_title = "Registration Form ‹ ${esc(site)} — WordPress"
+    let content = """
+    ${msg}
+    <h1>Registration Form</h1>
+    <form name="registerform" id="registerform" action="/wp-login.php?action=register" method="post">
+      <label for="user_login">Username</label>
+      <input type="text" name="user_login" id="user_login" class="input" value="" size="20" autocapitalize="off">
+      <label for="user_email">Email</label>
+      <input type="email" name="user_email" id="user_email" class="input" value="" size="25" autocapitalize="off">
+      <input type="hidden" name="redirect_to" value="">
+      <p>Registration confirmation will be emailed to you.</p>
+      <input type="submit" name="wp-submit" id="wp-submit" class="button" value="Register">
+    </form>
+    <p class="below"><a href="/wp-login.php">Log in</a> | <a href="/wp-login.php?action=lostpassword">Lost your password?</a></p>
+    <p class="below"><a href="/">← Back to ${esc(site)}</a></p>
+    """
+    auth_shell(site, doc_title, content)
+}
+
+pub fn render_logout_confirm(site: str, nonce: str) -> str {
+    let doc_title = "You are attempting to log out of ${esc(site)}"
+    let link = if nonce.len() > 0u64 {
+        "<a href=\"/wp-login.php?action=logout&amp;_wpnonce=${esc(nonce)}\">log out</a>"
+    } else { "<a href=\"/wp-login.php\">log in</a>" }
+    let content = """
+    <h1>You are attempting to log out of ${esc(site)}</h1>
+    <div class="notice notice-error"><p>Do you really want to log out?</p></div>
+    <p>${link}</p>
+    """
+    auth_shell(site, doc_title, content)
+}
+
+pub fn render_users_list(
+    site: str,
+    user: User,
+    rows: Vec<UserRow>,
+    counts: Vec<(str, i64)>,
+    filter: str,
+) -> str {
+    let total = 0i64
+    for i in 0..counts.len() {
+        match counts.get_view(i) {
+            .Some(kv) => { total = total + kv.1 }
+            .None => {}
+        }
+    }
+    let all_cur = if filter.len() == 0u64 { "current" } else { "" }
+    let filters: str = "<ul class=\"subsubsub\"><li><a class=\"${all_cur}\" href=\"/wp-admin/users.php\">All <span class=\"count\">(${total})</span></a></li>"
+    for i in 0..counts.len() {
+        match counts.get_view(i) {
+            .Some(kv) => {
+                let cur = if filter == kv.0 { "current" } else { "" }
+                filters.push("<li> | <a class=\"${cur}\" href=\"/wp-admin/users.php?role=${esc(kv.0)}\">${esc(role_label(kv.0))} <span class=\"count\">(${kv.1})</span></a></li>")
+            }
+            .None => {}
+        }
+    }
+    filters.push("</ul>")
+    let table: str = "<table class=\"wp-list-table\"><thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Role</th><th>Posts</th></tr></thead><tbody>\n"
+    if rows.is_empty() {
+        table.push("<tr><td colspan=\"5\">No users found.</td></tr>\n")
+    }
+    for i in 0..rows.len() {
+        match rows.get_view(i) {
+            .Some(row) => {
+                let u = row.user
+                let username_link = if u.id == user.id {
+                    "<a class=\"row-title\" href=\"/wp-admin/profile.php\">${esc(u.login)}</a>"
+                } else {
+                    "<strong class=\"row-title\">${esc(u.login)}</strong>"
+                }
+                let actions = if u.role == "administrator" {
+                    "Edit | View"
+                } else {
+                    "<a href=\"/wp-admin/users.php?action=edit&amp;user=${u.id}\">Edit</a> | <a href=\"/wp-admin/users.php?action=delete&amp;user=${u.id}\">Delete</a> | <a href=\"/wp-admin/users.php?action=view&amp;user=${u.id}\">View</a> | <a href=\"/wp-admin/users.php?action=resetpassword&amp;user=${u.id}\">Send password reset</a>"
+                }
+                table.push("<tr><td>${username_link}<br><div class=\"row-actions\">${actions}</div></td><td>${esc(u.display_name)}</td><td>${esc(u.email)}</td><td>${esc(role_label(u.role))}</td><td>${row.posts}</td></tr>\n")
+            }
+            .None => {}
+        }
+    }
+    table.push("</tbody></table>\n")
+    let content = "<h1>Users</h1>\n<p><a class=\"button\" href=\"/wp-admin/user-new.php\">Add New User</a></p>\n${filters}\n${table}"
+    admin_shell(site, "Users", user, "users", content)
+}
+
+pub struct UserNewData {
+    pub login: str,
+    pub email: str,
+    pub first_name: str,
+    pub last_name: str,
+    pub url: str,
+    pub role: str,
+}
+
+pub fn render_user_new(site: str, user: User, nonce: str, data: UserNewData, error: str) -> str {
+    let notices = notice_boxes("", if error.len() > 0u64 { single_error(error) } else { empty_errors() })
+    let role_opts = role_select_options(data.role)
+    let content = """
+    <h1>Add User</h1>
+    ${notices}
+    <form name="createuser" id="createuser" action="/wp-admin/user-new.php" method="post" class="card">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <table class="form-table">
+        <tr><th><label for="user_login">Username</label></th><td><input type="text" name="user_login" id="user_login" value="${esc(data.login)}"></td></tr>
+        <tr><th><label for="email">Email</label></th><td><input type="email" name="email" id="email" value="${esc(data.email)}"></td></tr>
+        <tr><th><label for="first_name">First Name</label></th><td><input type="text" name="first_name" id="first_name" value="${esc(data.first_name)}"></td></tr>
+        <tr><th><label for="last_name">Last Name</label></th><td><input type="text" name="last_name" id="last_name" value="${esc(data.last_name)}"></td></tr>
+        <tr><th><label for="url">Website</label></th><td><input type="text" name="url" id="url" value="${esc(data.url)}"></td></tr>
+        <tr><th><label for="pass1">Password</label></th><td><input type="password" name="pass1" id="pass1" value=""></td></tr>
+        <tr><th><label for="pass2">Repeat Password</label></th><td><input type="password" name="pass2" id="pass2" value=""><label><input type="checkbox" name="pw_weak" value="1"> Confirm use of weak password</label></td></tr>
+        <tr><th>Role</th><td><select name="role" id="role">${role_opts}</select></td></tr>
+        <tr><th>Notifications</th><td><label><input type="checkbox" name="send_user_notification" value="1" checked> Send the new user an email about their account</label></td></tr>
+      </table>
+      <p><button type="submit" name="createuser" class="button">Add New User</button></p>
+    </form>
+    """
+    admin_shell(site, "Add User", user, "user-new", content)
+}
+
+fn single_error(e: str) -> Vec<str> {
+    let v: Vec<str> = Vec.new()
+    v.push(e.clone())
+    v
+}
+
+fn empty_errors() -> Vec<str> {
+    Vec.new()
+}
+
+fn role_select_options(selected: str) -> str {
+    let roles = ["administrator", "editor", "author", "contributor", "subscriber"]
+    let out: str = ""
+    for i in 0..roles.len() {
+        let r = roles[i]
+        out.push("<option value=\"${r}\"${option_selected(selected, r)}>${esc(role_label(r))}</option>")
+    }
+    out
+}
+
+pub fn render_profile(
+    site: str,
+    user: User,
+    nonce: str,
+    success: str,
+    errors: Vec<str>,
+) -> str {
+    let notices = notice_boxes(success, errors)
+    let colors = ["fresh", "light", "modern", "blue", "coffee", "ectoplasm", "midnight", "ocean", "sunrise"]
+    let color_radios: str = ""
+    for i in 0..colors.len() {
+        let c = colors[i]
+        let chk = if c == "fresh" { " checked" } else { "" }
+        color_radios.push("<label style=\"display:inline;margin-right:10px;\"><input type=\"radio\" name=\"admin_color\" value=\"${c}\"${chk}> ${c}</label>")
+    }
+    let content = """
+    <h1>Profile</h1>
+    ${notices}
+    <form name="your-profile" id="your-profile" action="/wp-admin/profile.php" method="post" class="card">
+      <input type="hidden" name="user_id" value="${user.id}">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <h2>Personal Options</h2>
+      <table class="form-table">
+        <tr><th>Visual Editor</th><td><label><input type="checkbox" name="syntax_highlighting" value="1" checked> Disable syntax highlighting when typing</label></td></tr>
+        <tr><th>Syntax Highlighting</th><td><label><input type="checkbox" name="comment_shortcuts" value="1"> Enable keyboard shortcuts for comment moderation</label></td></tr>
+        <tr><th>Toolbar</th><td><label><input type="checkbox" name="admin_bar_front" value="1" checked> Show Toolbar when viewing site</label></td></tr>
+        <tr><th>Infinite Scrolling</th><td><label><input type="checkbox" name="infinite_scrolling" value="1" checked> Enable infinite scrolling</label></td></tr>
+        <tr><th>Color Scheme</th><td>${color_radios}</td></tr>
+        <tr><th>Language</th><td><select name="locale" id="locale"><option value=\"\">English (United States)</option>${locale_options("")}</select></td></tr>
+      </table>
+      <h2>Name</h2>
+      <table class="form-table">
+        <tr><th><label for="user_login">Username</label></th><td><input type="text" name="user_login" id="user_login" value="${esc(user.login)}" disabled></td></tr>
+        <tr><th><label for="first_name">First Name</label></th><td><input type="text" name="first_name" id="first_name" value="${esc(user.first_name)}"></td></tr>
+        <tr><th><label for="last_name">Last Name</label></th><td><input type="text" name="last_name" id="last_name" value="${esc(user.last_name)}"></td></tr>
+        <tr><th><label for="nickname">Nickname</label></th><td><input type="text" name="nickname" id="nickname" value="${esc(user.nickname)}"></td></tr>
+        <tr><th><label for="display_name">Display Name</label></th><td><input type="text" name="display_name" id="display_name" value="${esc(user.display_name)}"></td></tr>
+      </table>
+      <h2>Contact Info</h2>
+      <table class="form-table">
+        <tr><th><label for="email">Email</label></th><td><input type="email" name="email" id="email" value="${esc(user.email)}"></td></tr>
+        <tr><th><label for="url">Website</label></th><td><input type="text" name="url" id="url" value="${esc(user.url)}"></td></tr>
+      </table>
+      <h2>About Yourself</h2>
+      <table class="form-table">
+        <tr><th><label for="description">Biographical Info</label></th><td><textarea name="description" id="description">${esc(user.description)}</textarea></td></tr>
+      </table>
+      <h2>Account Management</h2>
+      <table class="form-table">
+        <tr><th><label for="pass1">New Password</label></th><td><input type="password" name="pass1" id="pass1" value=""></td></tr>
+        <tr><th><label for="pass2">Repeat New Password</label></th><td><input type="password" name="pass2" id="pass2" value=""><label><input type="checkbox" name="pw_weak" value="1"> Confirm use of weak password</label></td></tr>
+      </table>
+      <h2>Application Passwords</h2>
+      <p>Application passwords are not available in this phase.</p>
+      <p><button type="submit" name="submit" class="button">Update Profile</button></p>
+    </form>
+    """
+    admin_shell(site, "Profile", user, "profile", content)
+}
+
+pub struct GeneralSettings {
+    pub blogname: str,
+    pub blogdescription: str,
+    pub siteurl: str,
+    pub home: str,
+    pub new_admin_email: str,
+    pub users_can_register: str,
+    pub default_role: str,
+    pub wplang: str,
+    pub timezone_string: str,
+    pub date_format: str,
+    pub time_format: str,
+    pub start_of_week: str,
+}
+
+fn date_format_radios(cur: str) -> str {
+    let formats = ["F j, Y", "Y-m-d", "m/d/Y", "d/m/Y", "d.m.Y"]
+    let out: str = ""
+    for i in 0..formats.len() {
+        let f = formats[i]
+        let chk = if cur == f { " checked" } else { "" }
+        out.push("<label style=\"display:block;\"><input type=\"radio\" name=\"date_format\" value=\"${esc(f)}\"${chk}> ${esc(f)}</label>")
+    }
+    let custom_chk = if cur.len() > 0u64 && !is_builtin_date_format(cur) { " checked" } else { "" }
+    let custom_val = if cur.len() > 0u64 && !is_builtin_date_format(cur) { cur.clone() } else { "F j, Y" }
+    out.push("<label style=\"display:block;\"><input type=\"radio\" name=\"date_format\" value=\"custom\"${custom_chk}> Custom: <input type=\"text\" name=\"date_format_custom\" value=\"${esc(custom_val)}\" style=\"width:180px;\"></label>")
+    out
+}
+
+fn is_builtin_date_format(cur: str) -> bool {
+    cur == "F j, Y" || cur == "Y-m-d" || cur == "m/d/Y" || cur == "d/m/Y" || cur == "d.m.Y"
+}
+
+fn time_format_radios(cur: str) -> str {
+    let formats = ["g:i a", "g:i A", "H:i"]
+    let out: str = ""
+    for i in 0..formats.len() {
+        let f = formats[i]
+        let chk = if cur == f { " checked" } else { "" }
+        out.push("<label style=\"display:block;\"><input type=\"radio\" name=\"time_format\" value=\"${esc(f)}\"${chk}> ${esc(f)}</label>")
+    }
+    let custom_chk = if cur.len() > 0u64 && !is_builtin_time_format(cur) { " checked" } else { "" }
+    let custom_val = if cur.len() > 0u64 && !is_builtin_time_format(cur) { cur.clone() } else { "g:i a" }
+    out.push("<label style=\"display:block;\"><input type=\"radio\" name=\"time_format\" value=\"custom\"${custom_chk}> Custom: <input type=\"text\" name=\"time_format_custom\" value=\"${esc(custom_val)}\" style=\"width:180px;\"></label>")
+    out
+}
+
+fn is_builtin_time_format(cur: str) -> bool {
+    cur == "g:i a" || cur == "g:i A" || cur == "H:i"
+}
+
+fn week_options(cur: str) -> str {
+    let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+    let out: str = ""
+    for i in 0..days.len() {
+        let v = "${i}"
+        out.push("<option value=\"${v}\"${option_selected(cur, v)}>${days[i]}</option>")
+    }
+    out
+}
+
+pub fn render_general_settings(
+    site: str,
+    user: User,
+    nonce: str,
+    cfg: GeneralSettings,
+    success: str,
+    errors: Vec<str>,
+) -> str {
+    let notices = notice_boxes(success, errors)
+    let reg_chk = option_checked(cfg.users_can_register == "1")
+    let role_opts = role_select_options(cfg.default_role)
+    let content = """
+    <h1>General Settings</h1>
+    ${notices}
+    <form method="post" action="/wp-admin/options.php" class="card">
+      <input type="hidden" name="option_page" value="general">
+      <input type="hidden" name="action" value="update">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <input type="hidden" name="_wp_http_referer" value="/wp-admin/options-general.php">
+      <table class="form-table">
+        <tr><th><label for="blogname">Site Title</label></th><td><input type="text" name="blogname" id="blogname" value="${esc(cfg.blogname)}"></td></tr>
+        <tr><th><label for="blogdescription">Tagline</label></th><td><input type="text" name="blogdescription" id="blogdescription" value="${esc(cfg.blogdescription)}"></td></tr>
+        <tr><th>Site Icon</th><td><p>Site Icon controls are not available in this phase.</p></td></tr>
+        <tr><th><label for="siteurl">WordPress Address (URL)</label></th><td><input type="text" name="siteurl" id="siteurl" value="${esc(cfg.siteurl)}"></td></tr>
+        <tr><th><label for="home">Site Address (URL)</label></th><td><input type="text" name="home" id="home" value="${esc(cfg.home)}"></td></tr>
+        <tr><th><label for="new_admin_email">Administration Email Address</label></th><td><input type="email" name="new_admin_email" id="new_admin_email" value="${esc(cfg.new_admin_email)}"><p style=\"color:#50575e;font-size:12px;\">Confirmation e-mail is required before this address becomes active.</p></td></tr>
+        <tr><th>Membership</th><td><label><input type="checkbox" name="users_can_register" value="1"${reg_chk}> Anyone can register</label></td></tr>
+        <tr><th><label for="default_role">New User Default Role</label></th><td><select name="default_role" id="default_role">${role_opts}</select></td></tr>
+        <tr><th><label for="WPLANG">Site Language</label></th><td><select name="WPLANG" id="WPLANG">${locale_options(cfg.wplang)}</select></td></tr>
+        <tr><th><label for="timezone_string">Timezone</label></th><td><select name="timezone_string" id="timezone_string">${timezone_options(cfg.timezone_string)}</select></td></tr>
+        <tr><th>Date Format</th><td>${date_format_radios(cfg.date_format)}</td></tr>
+        <tr><th>Time Format</th><td>${time_format_radios(cfg.time_format)}</td></tr>
+        <tr><th><label for="start_of_week">Week Starts On</label></th><td><select name="start_of_week" id="start_of_week">${week_options(cfg.start_of_week)}</select></td></tr>
+      </table>
+      <p><button type="submit" name="submit" class="button">Save Changes</button></p>
+    </form>
+    """
+    admin_shell(site, "General Settings", user, "general", content)
+}
+
+pub fn render_placeholder(site: str, user: User, active: str, title: str, text: str) -> str {
+    let content = "<h1>${esc(title)}</h1>\n<div class=\"card\"><p>${esc(text)}</p></div>"
+    admin_shell(site, title, user, active, content)
 }
