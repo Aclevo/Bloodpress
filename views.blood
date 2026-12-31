@@ -90,7 +90,7 @@ fn admin_bar_html(site: str, user: User, edit_post_id: i64) -> str {
     """
 }
 
-fn front_shell(site: str, doc_title: str, body_class: str, admin_bar: str, content: str) -> str {
+fn front_shell(site: str, doc_title: str, body_class: str, admin_bar: str, nav: str, content: str) -> str {
     let title_esc = esc(doc_title)
     let site_esc = esc(site)
     """
@@ -100,17 +100,85 @@ fn front_shell(site: str, doc_title: str, body_class: str, admin_bar: str, conte
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${title_esc}</title>
-    <style>${FRONT_CSS}</style>
+    <style>${FRONT_CSS}
+    .site-header .wrap { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+    .main-navigation ul { list-style: none; margin: 0; padding: 0; display: flex; gap: 16px; font-family: system-ui, sans-serif; font-size: 14px; }
+    .main-navigation li { position: relative; }
+    .main-navigation a { color: #1d1d1f; text-decoration: none; }
+    .main-navigation a:hover { color: var(--accent); }
+    .main-navigation ul.children { display: none; position: absolute; top: 100%; left: 0; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 160px; flex-direction: column; gap: 6px; z-index: 5; }
+    .main-navigation li:hover > ul.children, .main-navigation li:focus-within > ul.children { display: flex; }
+    .post-tags { margin-top: 18px; font-family: system-ui, sans-serif; font-size: 14px; color: var(--muted); }
+    .password-form { display: flex; gap: 8px; margin-top: 12px; }
+    .password-form input[type=password] { flex: 1; padding: 9px 11px; border: 1px solid #c9c3b8; border-radius: 8px; font-size: 15px; }
+    .password-form button { padding: 9px 18px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-size: 14px; cursor: pointer; }
+    .read-more { font-family: system-ui, sans-serif; font-size: 14px; }
+    </style>
     </head>
     <body class="${body_class}">
     ${admin_bar}
-    <header class="site-header"><div class="wrap"><a class="site-title" href="/">${site_esc}</a></div></header>
+    <header class="site-header"><div class="wrap"><a class="site-title" href="/">${site_esc}</a>
+    <nav class="main-navigation" aria-label="Primary"><ul class="page-menu">${nav}</ul></nav>
+    </div></header>
     <main class="site-main"><div class="wrap">
     ${content}
     </div></main>
     </body>
     </html>
     """
+}
+
+fn post_link(p: Post) -> str {
+    if p.post_type == "page" { "/?page_id=${p.id}" } else { "/?p=${p.id}" }
+}
+
+fn post_card_html(p: Post) -> str {
+    let title_esc = esc(p.title)
+    let prefix = private_prefix(p.status)
+    let date = format_date_display(p.date_utc)
+    let cat = if p.category_name.len() > 0u64 { " · ${esc(p.category_name)}" } else { "" }
+    let link = post_link(p)
+    """
+    <article class="post-card">
+      <h2 class="post-title"><a href="${link}">${prefix}${title_esc}</a></h2>
+      <div class="post-meta">${date}${cat}</div>
+      <div class="post-excerpt">${excerpt(p.content)}</div>
+    </article>
+    """
+}
+
+pub fn render_page_nav(pages: Vec<Post>) -> str {
+    let out: str = ""
+    for i in 0..pages.len() {
+        let p = pages.get_view(i) ?? return out
+        let has_parent = false
+        if p.parent_id > 0i64 {
+            for j in 0..pages.len() {
+                match pages.get_view(j) {
+                    .Some(q) => {
+                        if q.id == p.parent_id { has_parent = true }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        if !has_parent {
+            let kids: str = ""
+            for k in 0..pages.len() {
+                match pages.get_view(k) {
+                    .Some(c) => {
+                        if c.parent_id == p.id {
+                            kids.push("<li><a href=\"/?page_id=${c.id}\">${esc(c.title)}</a></li>")
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            let child_html = if kids.len() > 0u64 { "<ul class=\"children\">${kids}</ul>" } else { "" }
+            out.push("<li><a href=\"/?page_id=${p.id}\">${esc(p.title)}</a>${child_html}</li>")
+        }
+    }
+    out
 }
 
 pub fn render_home(
@@ -120,29 +188,37 @@ pub fn render_home(
     logged_in: bool,
     is_search: bool,
     query: str,
+    nav: str,
 ) -> str {
     let content: str = ""
     if is_search {
         content.push("<h1>Search results for: “${esc(query)}”</h1>\n")
     }
     if posts.is_empty() {
-        content.push("<p class=\"no-results\">No posts found.</p>\n")
+        if is_search {
+            content.push("<p class=\"no-results\">No results found.</p>\n")
+        } else {
+            content.push("<p class=\"no-results\">No posts found.</p>\n")
+        }
     }
     for i in 0..posts.len() {
         match posts.get_view(i) {
             .Some(p) => {
-                let title_esc = esc(p.title)
-                let prefix = private_prefix(p.status)
-                let date = format_date_display(p.date_utc)
-                let cat = esc(p.category_name)
-                let link = "/?p=${p.id}"
-                content.push("""
-                <article class="post-card">
-                  <h2 class="post-title"><a href="${link}">${prefix}${title_esc}</a></h2>
-                  <div class="post-meta">${date} · ${cat}</div>
-                  <div class="post-excerpt">${excerpt(p.content)}</div>
-                </article>
-                """)
+                if is_search {
+                    let title_esc = esc(p.title)
+                    let date = format_date_display(p.date_utc)
+                    let cat = if p.category_name.len() > 0u64 { " · ${esc(p.category_name)}" } else { "" }
+                    let link = post_link(p)
+                    content.push("""
+                    <article class="post-card search-result">
+                      <h2 class="post-title"><a href="${link}">${title_esc}</a></h2>
+                      <div class="post-meta">${date}${cat}</div>
+                      <div class="post-excerpt">${excerpt(p.content)} <a class="read-more" href="${link}">Read more ›</a></div>
+                    </article>
+                    """)
+                } else {
+                    content.push(post_card_html(p.to_owned()))
+                }
             }
             .None => {}
         }
@@ -153,7 +229,7 @@ pub fn render_home(
         if logged_in { "home blog logged-in wp-theme-ipsum" } else { "home blog wp-theme-ipsum" }
     }
     let doc_title = if is_search { "Search Results for “${esc(query)}” – ${esc(site)}" } else { esc(site) }
-    front_shell(site, doc_title, classes, admin_bar, content)
+    front_shell(site, doc_title, classes, admin_bar, nav, content)
 }
 
 pub fn render_single(
@@ -161,29 +237,109 @@ pub fn render_single(
     post: Post,
     admin_bar: str,
     logged_in: bool,
+    nav: str,
+    locked: bool,
+    tags: Vec<Tag>,
 ) -> str {
-    let prefix = private_prefix(post.status)
+    let prefix = if locked { "Protected: " } else { private_prefix(post.status) }
     let title_esc = esc(post.title)
     let date = format_date_display(post.date_utc)
-    let cat = esc(post.category_name)
-    let body = paragraphs(post.content)
+    let cat = if post.category_name.len() > 0u64 { " · ${esc(post.category_name)}" } else { "" }
+    let body: str = ""
+    if locked {
+        body.push("""
+        <p class="password-required">This content is password-protected. To view it, please enter the password below.</p>
+        <form class="password-form" action="/wp-login.php?action=postpass" method="post">
+          <label><span class="screen-reader-text">Password:</span><input type="password" name="post_password" id="pwbox-${post.id}" size="20"></label>
+          <input type="hidden" name="redirect_to" value="/?p=${post.id}">
+          <button type="submit">Enter</button>
+        </form>
+        """)
+    } else {
+        body.push(paragraphs(post.content))
+        if tags.len() > 0u64 {
+            let tag_html: str = "Tags: "
+            for i in 0..tags.len() {
+                match tags.get_view(i) {
+                    .Some(t) => {
+                        if i > 0u64 { tag_html.push(", ") }
+                        tag_html.push("<a href=\"/?tag=${esc(t.slug)}\">${esc(t.name)}</a>")
+                    }
+                    .None => {}
+                }
+            }
+            body.push("<div class=\"post-tags\">${tag_html}</div>\n")
+        }
+    }
     let content = """
     <article class="single-post">
       <h1 class="entry-title">${prefix}${title_esc}</h1>
-      <div class="post-meta">${date} · ${cat}</div>
+      <div class="post-meta">${date}${cat}</div>
       <div class="entry-content">${body}</div>
     </article>
     """
+    let fmt = if post.format.len() > 0u64 { post.format.clone() } else { "standard" }
     let classes = if logged_in {
-        "single single-post postid-${post.id} single-format-standard logged-in wp-theme-ipsum"
+        "single single-post postid-${post.id} single-format-${fmt} logged-in wp-theme-ipsum"
     } else {
-        "single single-post postid-${post.id} single-format-standard wp-theme-ipsum"
+        "single single-post postid-${post.id} single-format-${fmt} wp-theme-ipsum"
     }
     let doc_title = "${prefix}${title_esc} – ${esc(site)}"
-    front_shell(site, doc_title, classes, admin_bar, content)
+    front_shell(site, doc_title, classes, admin_bar, nav, content)
 }
 
-pub fn render_404(site: str, admin_bar: str, logged_in: bool) -> str {
+pub fn render_page(
+    site: str,
+    page: Post,
+    admin_bar: str,
+    logged_in: bool,
+    nav: str,
+) -> str {
+    let title_esc = esc(page.title)
+    let content = """
+    <article class="single-page page">
+      <h1 class="entry-title">${title_esc}</h1>
+      <div class="entry-content">${paragraphs(page.content)}</div>
+    </article>
+    """
+    let classes = if logged_in {
+        "page page-id-${page.id} page-${esc(page.slug)} logged-in wp-theme-ipsum"
+    } else {
+        "page page-id-${page.id} page-${esc(page.slug)} wp-theme-ipsum"
+    }
+    let doc_title = "${title_esc} – ${esc(site)}"
+    front_shell(site, doc_title, classes, admin_bar, nav, content)
+}
+
+pub fn render_archive(
+    site: str,
+    heading: str,
+    doc_title: str,
+    archive_class: str,
+    posts: Vec<Post>,
+    admin_bar: str,
+    logged_in: bool,
+    nav: str,
+) -> str {
+    let content = "<h1>${esc(heading)}</h1>\n"
+    if posts.is_empty() {
+        content.push("<p class=\"no-results\">No posts found.</p>\n")
+    }
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => content.push(post_card_html(p.to_owned())),
+            .None => {}
+        }
+    }
+    let classes = if logged_in {
+        "archive ${archive_class} logged-in wp-theme-ipsum"
+    } else {
+        "archive ${archive_class} wp-theme-ipsum"
+    }
+    front_shell(site, doc_title, classes, admin_bar, nav, content)
+}
+
+pub fn render_404(site: str, admin_bar: str, logged_in: bool, nav: str) -> str {
     let content = """
     <section class="error-404 not-found">
       <h1>Page not found.</h1>
@@ -198,7 +354,98 @@ pub fn render_404(site: str, admin_bar: str, logged_in: bool) -> str {
     """
     let classes = if logged_in { "error404 logged-in wp-theme-ipsum" } else { "error404 wp-theme-ipsum" }
     let doc_title = "Page not found – ${esc(site)}"
-    front_shell(site, doc_title, classes, admin_bar, content)
+    front_shell(site, doc_title, classes, admin_bar, nav, content)
+}
+
+pub fn render_robots(blog_public: str) -> str {
+    if blog_public == "0" {
+        "User-agent: *\nDisallow: /\n"
+    } else {
+        "User-agent: *\nDisallow:\n"
+    }
+}
+
+pub fn render_sitemap_index(site: str, home: str, posts: Vec<Post>, pages: Vec<Post>) -> str {
+    let _ = site
+    let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    out.push("<url><loc>${esc(home)}/</loc></url>\n")
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => out.push("<url><loc>${esc(home)}/?p=${p.id}</loc><lastmod>${esc(p.modified_utc)}</lastmod></url>\n"),
+            .None => {}
+        }
+    }
+    for i in 0..pages.len() {
+        match pages.get_view(i) {
+            .Some(p) => out.push("<url><loc>${esc(home)}/?page_id=${p.id}</loc><lastmod>${esc(p.modified_utc)}</lastmod></url>\n"),
+            .None => {}
+        }
+    }
+    out.push("</urlset>\n")
+    out
+}
+
+fn feed_description(p: Post, use_excerpt: bool) -> str {
+    if use_excerpt {
+        excerpt(p.content)
+    } else {
+        paragraphs(p.content)
+    }
+}
+
+pub fn render_feed_rss(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool) -> str {
+    let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n<channel>\n"
+    out.push("<title>${esc(site)}</title>\n<link>${esc(home)}/</link>\n<description>${esc(description)}</description>\n<language>en-US</language>\n")
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                let link = "${home}/?p=${p.id}"
+                out.push("<item>\n<title>${esc(p.title)}</title>\n<link>${esc(link)}</link>\n<guid isPermaLink=\"false\">${esc(link)}</guid>\n<pubDate>${esc(p.date_utc)}</pubDate>\n<description>${feed_description(p.to_owned(), use_excerpt)}</description>\n</item>\n")
+            }
+            .None => {}
+        }
+    }
+    out.push("</channel>\n</rss>\n")
+    out
+}
+
+pub fn render_feed_atom(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool) -> str needs { std.sys.Clock } {
+    let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n"
+    out.push("<title>${esc(site)}</title>\n<subtitle>${esc(description)}</subtitle>\n<link href=\"${esc(home)}/\" rel=\"alternate\"/>\n<id>${esc(home)}/</id>\n<updated>${esc(now_utc())}</updated>\n")
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                let link = "${home}/?p=${p.id}"
+                out.push("<entry>\n<title>${esc(p.title)}</title>\n<link href=\"${esc(link)}\" rel=\"alternate\"/>\n<id>${esc(link)}</id>\n<updated>${esc(p.modified_utc)}</updated>\n<summary type=\"html\">${feed_description(p.to_owned(), use_excerpt)}</summary>\n</entry>\n")
+            }
+            .None => {}
+        }
+    }
+    out.push("</feed>\n")
+    out
+}
+
+pub fn render_feed_rdf(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool) -> str {
+    let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns=\"http://purl.org/rss/1.0/\">\n"
+    out.push("<channel rdf:about=\"${esc(home)}/\">\n<title>${esc(site)}</title>\n<link>${esc(home)}/</link>\n<description>${esc(description)}</description>\n<items>\n<rdf:Seq>\n")
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => out.push("<rdf:li rdf:resource=\"${esc(home)}/?p=${p.id}\"/>\n"),
+            .None => {}
+        }
+    }
+    out.push("</rdf:Seq>\n</items>\n</channel>\n")
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                let link = "${home}/?p=${p.id}"
+                out.push("<item rdf:about=\"${esc(link)}\">\n<title>${esc(p.title)}</title>\n<link>${esc(link)}</link>\n<description>${feed_description(p.to_owned(), use_excerpt)}</description>\n</item>\n")
+            }
+            .None => {}
+        }
+    }
+    out.push("</rdf:RDF>\n")
+    out
 }
 
 const LOGIN_CSS: str = """
@@ -323,22 +570,21 @@ pub fn admin_shell(
     let name_esc = esc(user.display_name)
     let initial = esc(user.display_name[0..1].clone())
     let dash = if active == "dashboard" { "active" } else { "" }
-    let posts = if active == "posts" || active == "new" { "active" } else { "" }
     let is_admin = user.role == "administrator"
     let can_edit = is_admin || user.role == "editor"
+    let p_act = if active == "posts" || active == "new" { "active" } else { "" }
+    let pg_act = if active == "pages" || active == "page-new" { "active" } else { "" }
     let posts_menu = if can_edit {
-        "<a class=\"${posts}\" href=\"/wp-admin/edit.php\">Posts</a><a class=\"${posts}\" href=\"/wp-admin/post-new.php\">Add New Post</a>"
+        "<a class=\"${p_act}\" href=\"/wp-admin/edit.php\">Posts</a><a class=\"${p_act}\" href=\"/wp-admin/post-new.php\">Add New Post</a><a class=\"${pg_act}\" href=\"/wp-admin/edit.php?post_type=page\">Pages</a><a class=\"${pg_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=category\">Categories</a><a class=\"${pg_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=post_tag\">Tags</a>"
     } else { "" }
     let users_menu = if is_admin {
         let ul = if active == "users" { "active" } else { "" }
         let un = if active == "user-new" { "active" } else { "" }
-        let up = if active == "profile" { "active" } else { "" }
-        let ug = if active == "general" { "active" } else { "" }
-        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
-    } else {
-        let up = if active == "profile" { "active" } else { "" }
-        "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
-    }
+        let ug = if active == "general" || active == "reading" { "active" } else { "" }
+        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${ug}\" href=\"/wp-admin/options-reading.php\">Reading</a>"
+    } else { "" }
+    let up = if active == "profile" { "active" } else { "" }
+    let profile_menu = "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
     """
     <!DOCTYPE html>
     <html lang="en-US">
@@ -361,6 +607,7 @@ pub fn admin_shell(
         <a class="${dash}" href="/wp-admin/">Dashboard</a>
         ${posts_menu}
         ${users_menu}
+        ${profile_menu}
       </nav>
       <main class="admin-main">
       ${content}
@@ -394,30 +641,92 @@ pub fn render_dashboard(
     admin_shell(site, "Dashboard", user, "dashboard", content)
 }
 
+pub struct ListCounts {
+    pub all: i64,
+    pub publish: i64,
+    pub draft: i64,
+    pub pending: i64,
+    pub future: i64,
+    pub private: i64,
+    pub trash: i64,
+}
+
+fn term_parent_options(categories: Vec<Term>, selected: i64, exclude_id: i64) -> str {
+    let out: str = "<option value=\"0\">None</option>"
+    for i in 0..categories.len() {
+        match categories.get_view(i) {
+            .Some(c) => {
+                if c.id != exclude_id {
+                    let sel = if c.id == selected { " selected" } else { "" }
+                    out.push("<option value=\"${c.id}\"${sel}>${esc(c.name)}</option>")
+                }
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
 pub fn render_posts_list(
     site: str,
     user: User,
     posts: Vec<Post>,
     filter: str,
-    total: i64,
-    published: i64,
-    drafts: i64,
+    post_type: str,
+    counts: ListCounts,
+    categories: Vec<Term>,
 ) -> str {
-    let content: str = "<h1>Posts</h1>\n"
-    content.push("<p><a class=\"button\" href=\"/wp-admin/post-new.php\">Add New Post</a></p>\n")
+    let is_page = post_type == "page"
+    let type_hidden = if is_page { "<input type=\"hidden\" name=\"post_type\" value=\"page\">" } else { "" }
+    let pub_sel = if filter == "publish" { " selected" } else { "" }
+    let draft_sel = if filter == "draft" { " selected" } else { "" }
+    let pend_sel = if filter == "pending" { " selected" } else { "" }
+    let fut_sel = if filter == "future" { " selected" } else { "" }
+    let priv_sel = if filter == "private" { " selected" } else { "" }
+    let trash_sel = if filter == "trash" { " selected" } else { "" }
+    let post_nonce = nonce("post_action", user.id)
+    let heading = if is_page { "Pages" } else { "Posts" }
+    let base = if is_page { "/wp-admin/edit.php?post_type=page" } else { "/wp-admin/edit.php" }
+    let new_link = if is_page { "/wp-admin/post-new.php?post_type=page" } else { "/wp-admin/post-new.php" }
+    let new_label = if is_page { "Add New Page" } else { "Add New Post" }
+    let content: str = "<h1>${heading}</h1>\n"
+    content.push("<p><a class=\"button\" href=\"${new_link}\">${new_label}</a></p>\n")
     let all_cur = if filter.len() == 0u64 { "current" } else { "" }
     let pub_cur = if filter == "publish" { "current" } else { "" }
     let draft_cur = if filter == "draft" { "current" } else { "" }
+    let pend_cur = if filter == "pending" { "current" } else { "" }
+    let fut_cur = if filter == "future" { "current" } else { "" }
+    let priv_cur = if filter == "private" { "current" } else { "" }
+    let trash_cur = if filter == "trash" { "current" } else { "" }
     content.push("""
+    <form method="get" action="/wp-admin/edit.php" class="list-filters">
+      ${type_hidden}
+      <label>Filter by status:
+        <select name="post_status">
+          <option value="">All</option>
+          <option value="publish"${pub_sel}>Published</option>
+          <option value="draft"${draft_sel}>Draft</option>
+          <option value="pending"${pend_sel}>Pending</option>
+          <option value="future"${fut_sel}>Scheduled</option>
+          <option value="private"${priv_sel}>Private</option>
+          <option value="trash"${trash_sel}>Trash</option>
+        </select>
+      </label>
+      <button type="submit" class="button secondary">Filter</button>
+    </form>
     <ul class="subsubsub">
-      <li><a class="${all_cur}" href="/wp-admin/edit.php">All <span class="count">(${total})</span></a> |</li>
-      <li><a class="${pub_cur}" href="/wp-admin/edit.php?post_status=publish">Published <span class="count">(${published})</span></a> |</li>
-      <li><a class="${draft_cur}" href="/wp-admin/edit.php?post_status=draft">Drafts <span class="count">(${drafts})</span></a></li>
+      <li><a class="${all_cur}" href="${base}">All <span class="count">(${counts.all})</span></a> |</li>
+      <li><a class="${pub_cur}" href="${base}&amp;post_status=publish">Published <span class="count">(${counts.publish})</span></a> |</li>
+      <li><a class="${draft_cur}" href="${base}&amp;post_status=draft">Drafts <span class="count">(${counts.draft})</span></a> |</li>
+      <li><a class="${pend_cur}" href="${base}&amp;post_status=pending">Pending <span class="count">(${counts.pending})</span></a> |</li>
+      <li><a class="${fut_cur}" href="${base}&amp;post_status=future">Scheduled <span class="count">(${counts.future})</span></a> |</li>
+      <li><a class="${priv_cur}" href="${base}&amp;post_status=private">Private <span class="count">(${counts.private})</span></a> |</li>
+      <li><a class="${trash_cur}" href="${base}&amp;post_status=trash">Trash <span class="count">(${counts.trash})</span></a></li>
     </ul>
     """)
     content.push("<table class=\"wp-list-table\"><thead><tr><th>Title</th><th>Author</th><th>Categories</th><th>Date</th><th>Status</th></tr></thead><tbody>\n")
     if posts.is_empty() {
-        content.push("<tr><td colspan=\"5\">No posts found.</td></tr>\n")
+        content.push("<tr><td colspan=\"5\">No ${if is_page { "pages" } else { "posts" }} found.</td></tr>\n")
     }
     for i in 0..posts.len() {
         match posts.get_view(i) {
@@ -427,21 +736,50 @@ pub fn render_posts_list(
                 let date = format_date_display(p.date_utc)
                 let st = status_label(p.status)
                 let st_class = if p.status == "draft" { "status-draft" } else { "" }
+                let author = if p.author_name.len() > 0u64 { esc(p.author_name) } else { "admin" }
+                let view_href = if is_page { "/?page_id=${p.id}" } else { "/?p=${p.id}" }
+                let actions = if p.status == "trash" {
+                    "<a href=\"/wp-admin/post.php?post=${p.id}&amp;action=untrash&amp;_wpnonce=${post_nonce}&amp;type=${post_type}\">Restore</a> | <a href=\"/wp-admin/post.php?post=${p.id}&amp;action=delete&amp;_wpnonce=${post_nonce}&amp;type=${post_type}\">Delete Permanently</a>"
+                } else {
+                    "<a href=\"/wp-admin/post.php?post=${p.id}&amp;action=edit\">Edit</a> | <a href=\"${view_href}\">View</a> | <a href=\"/wp-admin/post.php?post=${p.id}&amp;action=trash&amp;_wpnonce=${post_nonce}&amp;type=${post_type}\">Trash</a>"
+                }
                 content.push("""
                 <tr>
-                  <td><a class="row-title" href="/wp-admin/post.php?post=${p.id}&amp;action=edit">${title_esc}</a><br><a href="/?p=${p.id}">View</a> · <a href="/wp-admin/post.php?post=${p.id}&amp;action=edit">Edit</a></td>
-                  <td>${esc(user.display_name)}</td>
+                  <td><a class="row-title" href="/wp-admin/post.php?post=${p.id}&amp;action=edit">${title_esc}</a><br><div class="row-actions">${actions}</div></td>
+                  <td>${author}</td>
                   <td>${cat}</td>
                   <td>${date}</td>
                   <td><span class="${st_class}">${st}</span></td>
                 </tr>
                 """)
+                if is_page && p.status != "trash" {
+                    let parent_opts = term_parent_options(categories, p.parent_id, p.id)
+                    content.push("""
+                    <tr class="quick-edit-row"><td colspan="5">
+                      <details><summary>Quick Edit</summary>
+                      <form method="post" action="/wp-admin/post.php">
+                        <input type="hidden" name="action" value="editpost">
+                        <input type="hidden" name="post_id" value="${p.id}">
+                        <input type="hidden" name="post_type" value="page">
+                        <input type="hidden" name="post_content" value="${esc(p.content)}">
+                        <label>Title <input type="text" name="post_title" value="${title_esc}"></label>
+                        <label>Slug <input type="text" name="post_name" value="${esc(p.slug)}"></label>
+                        <label>Parent <select name="post_parent">${parent_opts}</select></label>
+                        <label>Order <input type="text" name="menu_order" value="${p.menu_order}"></label>
+                        <label><input type="checkbox" name="keep_private" value="1"${if p.status == "private" { " checked" } else { "" }}> Keep private</label>
+                        <select name="post_status"><option value="publish"${if p.status == "publish" { " selected" } else { "" }}>Published</option><option value="draft"${if p.status == "draft" { " selected" } else { "" }}>Draft</option><option value="private"${if p.status == "private" { " selected" } else { "" }}>Private</option><option value="pending"${if p.status == "pending" { " selected" } else { "" }}>Pending</option><option value="future"${if p.status == "future" { " selected" } else { "" }}>Scheduled</option></select>
+                        <button type="submit" class="button">Update</button>
+                      </form>
+                      </details>
+                    </td></tr>
+                    """)
+                }
             }
             .None => {}
         }
     }
     content.push("</tbody></table>\n")
-    admin_shell(site, "Posts", user, "posts", content)
+    admin_shell(site, heading, user, if is_page { "pages" } else { "posts" }, content)
 }
 
 pub struct PostFormData {
@@ -451,11 +789,41 @@ pub struct PostFormData {
     pub slug: str,
     pub status: str,
     pub date_input: str,
+    pub post_type: str,
+    pub password: str,
+    pub format: str,
+    pub category_id: i64,
+    pub tags: str,
+    pub parent_id: i64,
+    pub menu_order: i64,
+    pub template: str,
 }
 
 pub struct PostFormNotice {
     pub notice: str,
     pub error: str,
+}
+
+fn status_select_options(cur: str) -> str {
+    let vals = ["draft", "publish", "pending", "future", "private"]
+    let labels = ["Draft", "Published", "Pending", "Scheduled", "Private"]
+    let out: str = ""
+    for i in 0..vals.len() {
+        let v = vals[i]
+        out.push("<option value=\"${v}\"${option_selected(cur, v)}>${labels[i]}</option>")
+    }
+    out
+}
+
+fn format_select_options(cur: str) -> str {
+    let fmts = ["standard", "aside", "gallery", "link", "image", "quote", "video", "audio", "chat"]
+    let labels = ["Standard", "Aside", "Gallery", "Link", "Image", "Quote", "Video", "Audio", "Chat"]
+    let out: str = ""
+    for i in 0..fmts.len() {
+        let f = fmts[i]
+        out.push("<option value=\"${f}\"${option_selected(cur, f)}>${labels[i]}</option>")
+    }
+    out
 }
 
 pub fn render_post_form(
@@ -464,7 +832,12 @@ pub fn render_post_form(
     data: PostFormData,
     notices: PostFormNotice,
     is_new: bool,
+    categories: Vec<Term>,
+    parents: Vec<Post>,
+    revisions: i64,
+    nonce: str,
 ) -> str {
+    let is_page = data.post_type == "page"
     let content: str = ""
     if notices.error.len() > 0u64 {
         content.push("<div class=\"notice notice-error\" role=\"alert\"><p>${esc(notices.error)}</p></div>\n")
@@ -472,33 +845,272 @@ pub fn render_post_form(
         content.push("<div class=\"notice notice-success\"><p>${esc(notices.notice)}</p></div>\n")
     }
     if is_new {
-        content.push("<h1>Add New Post</h1>\n")
+        content.push("<h1>${if is_page { "Add New Page" } else { "Add New Post" }}</h1>\n")
     } else {
-        content.push("<h1>Edit Post</h1>\n")
+        content.push("<h1>${if is_page { "Edit Page" } else { "Edit Post" }}</h1>\n")
     }
     let title_esc = esc(data.title)
     let content_esc = esc(data.content)
     let slug_esc = esc(data.slug)
     let date_esc = esc(data.date_input)
-    let draft_sel = if data.status == "draft" { " selected" } else { "" }
-    let publish_sel = if data.status == "publish" { " selected" } else { "" }
-    let view_link = if data.id > 0i64 { "<a class=\"button secondary\" href=\"/?p=${data.id}\">View Post</a> " } else { "" }
+    let pw_esc = esc(data.password)
+    let tags_esc = esc(data.tags)
+    let status_opts = status_select_options(data.status)
+    let view_href = if is_page { "/?page_id=${data.id}" } else { "/?p=${data.id}" }
+    let view_link = if data.id > 0i64 { "<a class=\"button secondary\" href=\"${view_href}\">View</a> " } else { "" }
+    let list_href = if is_page { "/wp-admin/edit.php?post_type=page" } else { "/wp-admin/edit.php" }
+    let list_label = if is_page { "All Pages" } else { "All Posts" }
+    let fields: str = ""
+    if is_page {
+        let parent_opts = "<option value=\"0\">(no parent)</option>"
+        for i in 0..parents.len() {
+            match parents.get_view(i) {
+                .Some(par) => {
+                    if par.id != data.id {
+                        parent_opts.push("<option value=\"${par.id}\"${if par.id == data.parent_id { " selected" } else { "" }}>${esc(par.title)}</option>")
+                    }
+                }
+                .None => {}
+            }
+        }
+        let tpl = data.template.clone()
+        let tpl_default = if tpl == "default" || tpl.len() == 0u64 { " selected" } else { "" }
+        let tpl_full = if tpl == "full-width" { " selected" } else { "" }
+        fields.push("""
+        <tr><th><label for="post_parent">Parent</label></th><td><select name="post_parent" id="post_parent">${parent_opts}</select></td></tr>
+        <tr><th><label for="menu_order">Order</label></th><td><input type="text" name="menu_order" id="menu_order" value="${data.menu_order}"></td></tr>
+        <tr><th><label for="page_template">Template</label></th><td><select name="page_template" id="page_template"><option value="default"${tpl_default}>Default template</option><option value="full-width"${tpl_full}>Full Width Template</option></select></td></tr>
+        """)
+    } else {
+        let cat_opts = "<option value=\"0\">— No category —</option>"
+        for i in 0..categories.len() {
+            match categories.get_view(i) {
+                .Some(c) => {
+                    let sel = if c.id == data.category_id { " selected" } else { "" }
+                    cat_opts.push("<option value=\"${c.id}\"${sel}>${esc(c.name)}</option>")
+                }
+                .None => {}
+            }
+        }
+        fields.push("""
+        <tr><th><label for="post_category">Category</label></th><td><select name="post_category" id="post_category">${cat_opts}</select></td></tr>
+        <tr><th><label for="tags-input">Tags</label></th><td><input type="text" name="tags" id="tags-input" value="${tags_esc}" placeholder="Comma separated tags"></td></tr>
+        <tr><th><label for="post_format">Format</label></th><td><select name="post_format" id="post_format">${format_select_options(data.format)}</select></td></tr>
+        """)
+    }
+    let rev_html = if data.id > 0i64 {
+        "<p class=\"revision-info\"><a href=\"/wp-admin/revision.php?post=${data.id}\">Revisions ${revisions}</a></p>"
+    } else { "" }
+    let autosave_form = if data.id > 0i64 {
+        "<form method=\"post\" action=\"/wp-admin/post.php\" style=\"display:inline;\"><input type=\"hidden\" name=\"action\" value=\"autosave\"><input type=\"hidden\" name=\"post_id\" value=\"${data.id}\"><input type=\"hidden\" name=\"post_type\" value=\"${data.post_type}\"><button type=\"submit\" class=\"button secondary\">Save Autosave</button></form>"
+    } else { "" }
+    let side_actions = if data.id > 0i64 {
+        if data.status == "trash" {
+            "<p><a class=\"button secondary\" href=\"/wp-admin/post.php?post=${data.id}&amp;action=untrash&amp;_wpnonce=${esc(nonce)}&amp;type=${data.post_type}\">Restore</a> <a class=\"button secondary\" href=\"/wp-admin/post.php?post=${data.id}&amp;action=delete&amp;_wpnonce=${esc(nonce)}&amp;type=${data.post_type}\">Delete Permanently</a></p>"
+        } else {
+            "<p><a class=\"button secondary\" href=\"/wp-admin/post.php?post=${data.id}&amp;action=trash&amp;_wpnonce=${esc(nonce)}&amp;type=${data.post_type}\">Move to trash</a> ${autosave_form}</p>"
+        }
+    } else { "" }
     content.push("""
-    <p>${view_link}<a class="button secondary" href="/wp-admin/edit.php">All Posts</a></p>
+    <p>${view_link}<a class="button secondary" href="${list_href}">${list_label}</a></p>
+    ${rev_html}
     <form name="post" id="post" action="/wp-admin/post.php" method="post" class="card">
       <input type="hidden" name="action" value="editpost">
       <input type="hidden" name="post_id" value="${data.id}">
+      <input type="hidden" name="post_type" value="${data.post_type}">
       <table class="form-table">
-        <tr><th><label for="title">Title</label></th><td><input type="text" name="post_title" id="title" value="${title_esc}" required></td></tr>
+        <tr><th><label for="title">Title</label></th><td><input type="text" name="post_title" id="title" value="${title_esc}"></td></tr>
         <tr><th><label for="content">Body</label></th><td><textarea name="post_content" id="content">${content_esc}</textarea></td></tr>
         <tr><th><label for="post_name">Slug</label></th><td><input type="text" name="post_name" id="post_name" value="${slug_esc}" placeholder="auto-generated from title"></td></tr>
-        <tr><th><label for="post_status">Status</label></th><td><select name="post_status" id="post_status"><option value="draft"${draft_sel}>Draft</option><option value="publish"${publish_sel}>Publish</option></select></td></tr>
+        <tr><th><label for="post_status">Status</label></th><td><select name="post_status" id="post_status">${status_opts}</select></td></tr>
         <tr><th><label for="post_date">Date</label></th><td><input type="datetime-local" name="post_date" id="post_date" value="${date_esc}"></td></tr>
+        <tr><th><label for="post_password">Password</label></th><td><input type="text" name="post_password" id="post_password" value="${pw_esc}"><p style="color:#50575e;font-size:12px;">Leave blank for no password protection.</p></td></tr>
+        ${fields}
       </table>
-      <p><button type="submit" name="save" class="button">Save Post</button></p>
+      <p><button type="submit" name="save" class="button">Save ${if is_page { "Page" } else { "Post" }}</button></p>
     </form>
+    ${side_actions}
     """)
-    admin_shell(site, if is_new { "Add New Post" } else { "Edit Post" }, user, if is_new { "new" } else { "posts" }, content)
+    admin_shell(site, if is_new { if is_page { "Add New Page" } else { "Add New Post" } } else { if is_page { "Edit Page" } else { "Edit Post" } }, user, if is_page { if is_new { "page-new" } else { "pages" } } else { if is_new { "new" } else { "posts" } }, content)
+}
+
+pub struct ReadingValues {
+    pub show_on_front: str,
+    pub page_on_front: str,
+    pub page_for_posts: str,
+    pub posts_per_page: str,
+    pub posts_per_rss: str,
+    pub rss_use_excerpt: str,
+    pub blog_public: str,
+}
+
+pub fn render_reading_settings(
+    site: str,
+    user: User,
+    nonce: str,
+    vals: ReadingValues,
+    pages: Vec<Post>,
+    success: str,
+    errors: Vec<str>,
+) -> str {
+    let notices = notice_boxes(success, errors)
+    let posts_chk = if vals.show_on_front != "page" { " checked" } else { "" }
+    let page_chk = if vals.show_on_front == "page" { " checked" } else { "" }
+    let mut_front = "<option value=\"0\">— Select —</option>"
+    let mut_posts = "<option value=\"0\">— Select —</option>"
+    for i in 0..pages.len() {
+        match pages.get_view(i) {
+            .Some(p) => {
+                let sel = if vals.page_on_front == "${p.id}" { " selected" } else { "" }
+                mut_front.push("<option value=\"${p.id}\"${sel}>${esc(p.title)}</option>")
+                let sel2 = if vals.page_for_posts == "${p.id}" { " selected" } else { "" }
+                mut_posts.push("<option value=\"${p.id}\"${sel2}>${esc(p.title)}</option>")
+            }
+            .None => {}
+        }
+    }
+    let full_chk = if vals.rss_use_excerpt == "1" { "" } else { " checked" }
+    let excerpt_chk = if vals.rss_use_excerpt == "1" { " checked" } else { "" }
+    let disc_chk = if vals.blog_public == "0" { " checked" } else { "" }
+    let content = """
+    <h1>Reading Settings</h1>
+    ${notices}
+    <form method="post" action="/wp-admin/options.php" class="card">
+      <input type="hidden" name="option_page" value="reading">
+      <input type="hidden" name="action" value="update">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <input type="hidden" name="_wp_http_referer" value="/wp-admin/options-reading.php">
+      <table class="form-table">
+        <tr><th>Your homepage displays</th><td>
+          <label style="display:block;"><input type="radio" name="show_on_front" value="posts"${posts_chk}> Your latest posts</label>
+          <label style="display:block;"><input type="radio" name="show_on_front" value="page"${page_chk}> A static page</label>
+        </td></tr>
+        <tr><th><label for="page_on_front">Homepage</label></th><td><select name="page_on_front" id="page_on_front">${mut_front}</select></td></tr>
+        <tr><th><label for="page_for_posts">Posts page</label></th><td><select name="page_for_posts" id="page_for_posts">${mut_posts}</select></td></tr>
+        <tr><th><label for="posts_per_page">Blog pages show at most</label></th><td><input type="text" name="posts_per_page" id="posts_per_page" value="${esc(vals.posts_per_page)}" style="width:80px;"> posts</td></tr>
+        <tr><th><label for="posts_per_rss">Syndication feeds show the most recent</label></th><td><input type="text" name="posts_per_rss" id="posts_per_rss" value="${esc(vals.posts_per_rss)}" style="width:80px;"> items</td></tr>
+        <tr><th>For each post in a feed, include</th><td>
+          <label style="display:block;"><input type="radio" name="rss_use_excerpt" value="0"${full_chk}> Full text</label>
+          <label style="display:block;"><input type="radio" name="rss_use_excerpt" value="1"${excerpt_chk}> Excerpt</label>
+        </td></tr>
+        <tr><th>Search engine visibility</th><td><label><input type="checkbox" name="blog_public" value="0"${disc_chk}> Discourage search engines from indexing this site</label></td></tr>
+      </table>
+      <p><button type="submit" name="submit" class="button">Save Changes</button></p>
+    </form>
+    """
+    admin_shell(site, "Reading Settings", user, "reading", content)
+}
+
+pub fn render_terms_list(
+    site: str,
+    user: User,
+    taxonomy: str,
+    terms: Vec<Term>,
+    categories: Vec<Term>,
+    edit_term: Option<Term>,
+    query: str,
+    notice: str,
+) -> str {
+    let is_cat = taxonomy == "category"
+    let title = if is_cat { "Categories" } else { "Tags" }
+    let base = "/wp-admin/edit-tags.php?taxonomy=${taxonomy}"
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let heading = "Add New Category"
+    let action = base.clone()
+    let submit_label = if is_cat { "Add New Category" } else { "Add New Tag" }
+    let term_id = ""
+    let t_name = ""
+    let t_slug = ""
+    let t_desc = ""
+    let parent_id = 0i64
+    match edit_term {
+        .Some(t) => {
+            heading = if is_cat { "Edit Category" } else { "Edit Tag" }
+            action = "${base}&amp;action=edit&amp;tag_ID=${t.id}"
+            submit_label = "Update"
+            term_id = "${t.id}"
+            t_name = t.name.clone()
+            t_slug = t.slug.clone()
+            t_desc = t.description.clone()
+            parent_id = t.parent_id
+        }
+        .None => {}
+    }
+    let parent_row = if is_cat {
+        "<tr><th><label for=\"parent\">Parent category</label></th><td><select name=\"parent\" id=\"parent\">${term_parent_options(categories, parent_id, -1)}</select></td></tr>"
+    } else { "" }
+    let edit_hidden = if term_id.len() > 0u64 { "<input type=\"hidden\" name=\"tag_ID\" value=\"${term_id}\">" } else { "" }
+    let table: str = "<table class=\"wp-list-table\"><thead><tr><th>Name</th><th>Description</th><th>Slug</th><th>Posts</th></tr></thead><tbody>\n"
+    if terms.is_empty() {
+        table.push("<tr><td colspan=\"4\">No terms found.</td></tr>\n")
+    }
+    for i in 0..terms.len() {
+        match terms.get_view(i) {
+            .Some(t) => {
+                table.push("<tr><td><strong>${esc(t.name)}</strong><br><div class=\"row-actions\"><a href=\"${base}&amp;action=edit&amp;tag_ID=${t.id}\">Edit</a> | <a href=\"/?${if is_cat { "cat" } else { "tag" }}=${if is_cat { "${t.id}" } else { esc(t.slug) }}\">View</a></div></td><td>${esc(t.description)}</td><td>${esc(t.slug)}</td><td>${t.count}</td></tr>\n")
+            }
+            .None => {}
+        }
+    }
+    table.push("</tbody></table>\n")
+    let content = """
+    <h1>${title}</h1>
+    ${notice_html}
+    <div class="card">
+      <h2>${heading}</h2>
+      <form method="post" action="${action}">
+        ${edit_hidden}
+        <table class="form-table">
+          <tr><th><label for="tag-name">Name</label></th><td><input type="text" name="tag-name" id="tag-name" value="${esc(t_name)}"></td></tr>
+          <tr><th><label for="slug">Slug</label></th><td><input type="text" name="slug" id="slug" value="${esc(t_slug)}"></td></tr>
+          ${parent_row}
+          <tr><th><label for="description">Description</label></th><td><textarea name="description" id="description">${esc(t_desc)}</textarea></td></tr>
+        </table>
+        <p><button type="submit" name="submit" class="button">${submit_label}</button></p>
+      </form>
+    </div>
+    <form method="get" action="/wp-admin/edit-tags.php" class="list-filters">
+      <input type="hidden" name="taxonomy" value="${taxonomy}">
+      <label>Search: <input type="search" name="s" value="${esc(query)}"></label>
+      <button type="submit" class="button secondary">Search</button>
+      <select name="bulk_action"><option value="">Bulk actions</option><option value="delete">Delete</option></select>
+      <button type="submit" class="button secondary">Apply</button>
+    </form>
+    ${table}
+    """
+    admin_shell(site, title, user, if is_cat { "categories" } else { "tags" }, content)
+}
+
+pub fn render_revisions(
+    site: str,
+    user: User,
+    post: Post,
+    revisions: Vec<Revision>,
+    nonce: str,
+) -> str {
+    let rows: str = ""
+    for i in 0..revisions.len() {
+        match revisions.get_view(i) {
+            .Some(r) => {
+                let auto = if r.is_autosave { " <em>(Autosave)</em>" } else { "" }
+                rows.push("<tr><td><strong>${esc(r.date_utc)}</strong>${auto}<br>${esc(r.title)}</td><td>${esc(status_label(r.status))}</td><td><a href=\"/wp-admin/revision.php?action=restore&amp;revision=${r.id}&amp;_wpnonce=${esc(nonce)}\">Restore</a></td></tr>")
+            }
+            .None => {}
+        }
+    }
+    if rows.len() == 0u64 {
+        rows.push("<tr><td colspan=\"3\">No revisions found.</td></tr>")
+    }
+    let content = """
+    <h1>Revisions for “${esc(post.title)}”</h1>
+    <p><a class="button secondary" href="/wp-admin/post.php?post=${post.id}&amp;action=edit">Back to editor</a></p>
+    <table class="wp-list-table"><thead><tr><th>Revision</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    ${rows}
+    </tbody></table>
+    """
+    admin_shell(site, "Revisions", user, if post.post_type == "page" { "pages" } else { "posts" }, content)
 }
 
 fn option_selected(cur: str, val: str) -> str {
@@ -937,7 +1549,7 @@ pub fn render_users_list(
                 } else {
                     "<a href=\"/wp-admin/users.php?action=edit&amp;user=${u.id}\">Edit</a> | <a href=\"/wp-admin/users.php?action=delete&amp;user=${u.id}\">Delete</a> | <a href=\"/wp-admin/users.php?action=view&amp;user=${u.id}\">View</a> | <a href=\"/wp-admin/users.php?action=resetpassword&amp;user=${u.id}\">Send password reset</a>"
                 }
-                table.push("<tr><td>${username_link}<br><div class=\"row-actions\">${actions}</div></td><td>${esc(u.display_name)}</td><td>${esc(u.email)}</td><td>${esc(role_label(u.role))}</td><td>${row.posts}</td></tr>\n")
+                table.push("<tr><td>${username_link}<br><div class=\"row-actions\">${actions}</div></td><td>${esc(u.display_name)}</td><td>${esc(u.email)}</td><td>${esc(role_label(u.role))}</td><td><a href=\"/?author=${u.id}\">${row.posts}</a></td></tr>\n")
             }
             .None => {}
         }

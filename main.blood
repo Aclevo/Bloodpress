@@ -20,6 +20,10 @@ fn html_response(status: u16, body: str) -> http.Response {
     http.Response.text(status, body.clone()).with_content_type("text/html; charset=UTF-8")
 }
 
+fn text_response(status: u16, body: str, ctype: str) -> http.Response {
+    http.Response.text(status, body.clone()).with_content_type(ctype)
+}
+
 fn redirect_response(location: str) -> http.Response {
     http.Response.empty(302).with_added_header("Location", location)
 }
@@ -48,52 +52,197 @@ fn is_admin_option(user: Option<User>) -> bool {
     }
 }
 
+fn front_admin_bar(mut db: bsqlite.Database, user: Option<User>, edit_post_id: i64) -> (str, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    match user {
+        .Some(u) => {
+            if u.role == "administrator" {
+                let site = site_title(mut db)?
+                (admin_bar_html(site, u, edit_post_id), true)
+            } else {
+                ("", false)
+            }
+        }
+        .None => ("", false)
+    }
+}
+
+fn front_nav(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let pages = list_published_pages(mut db)?
+    render_page_nav(pages)
+}
+
 fn not_found(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let site = site_title(mut db)?
     let user = request_user(mut db, req)?
-    let admin_bar = match user {
-        .Some(u) => if u.role == "administrator" { admin_bar_html(site, u, 0i64) } else { "" }
-        .None => ""
-    }
-    html_response(404, render_404(site, admin_bar, is_admin_option(user)))
+    let (admin_bar, logged) = front_admin_bar(mut db, user, 0i64)?
+    let nav = front_nav(mut db)?
+    html_response(404, render_404(site, admin_bar, logged, nav))
 }
 
-fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let p_str = form_get(pairs, "p")
-    if p_str.len() > 0u64 {
-        return handle_single(mut db, req, p_str)?
-    }
+fn posts_per_page_opt(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let n = parse_uint(get_option(mut db, "posts_per_page", "10")?)
+    if n < 1i64 { 1i64 } else { n }
+}
+
+fn posts_per_rss_opt(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let n = parse_uint(get_option(mut db, "posts_per_rss", "10")?)
+    if n < 1i64 { 1i64 } else { n }
+}
+
+fn handle_feed(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let kind = form_get(pairs, "feed")
     let site = site_title(mut db)?
-    let user = request_user(mut db, req)?
-    let admin_bar = match user {
-        .Some(u) => if u.role == "administrator" { admin_bar_html(site, u, 0i64) } else { "" }
-        .None => ""
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let desc = get_option(mut db, "blogdescription", "")?
+    let use_excerpt = get_option(mut db, "rss_use_excerpt", "0")? == "1"
+    let posts = list_published_limit(mut db, posts_per_rss_opt(mut db)?)?
+    if kind == "rss2" {
+        return text_response(200, render_feed_rss(site, home, desc, posts, use_excerpt), "application/rss+xml; charset=UTF-8")
     }
-    let logged = is_admin_option(user)
-    let s = form_get(pairs, "s")
-    if s.trim().len() > 0u64 {
-        let posts = search_published(mut db, s.trim())?
-        return html_response(200, render_home(site, posts, admin_bar, false, true, s.trim()))
+    if kind == "atom" {
+        return text_response(200, render_feed_atom(site, home, desc, posts, use_excerpt), "application/atom+xml; charset=UTF-8")
     }
-    let posts = list_front(mut db, logged)?
-    html_response(200, render_home(site, posts, admin_bar, false, false, ""))
+    if kind == "rdf" {
+        return text_response(200, render_feed_rdf(site, home, desc, posts, use_excerpt), "application/rdf+xml; charset=UTF-8")
+    }
+    http.Response.text(404, "Not Found")
 }
 
 fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let id = parse_uint(p_str)
     let found = get_post(mut db, id)?
     let .Some(post) = found else { return not_found(req, mut db)? }
-    let site = site_title(mut db)?
-    let user = request_user(mut db, req)?
-    let is_admin = is_admin_option(user)
-    if post.status != "publish" && !is_admin {
+    if post.post_type != "post" || post.status == "trash" {
         return not_found(req, mut db)?
     }
-    let admin_bar = match user {
-        .Some(u) => if u.role == "administrator" { admin_bar_html(site, u, post.id) } else { "" }
-        .None => ""
+    let user = request_user(mut db, req)?
+    let admin = is_admin_option(user)
+    if post.status != "publish" && !admin {
+        return not_found(req, mut db)?
     }
-    html_response(200, render_single(site, post, admin_bar, is_admin))
+    let site = site_title(mut db)?
+    let (admin_bar, logged) = front_admin_bar(mut db, user, post.id)?
+    let nav = front_nav(mut db)?
+    let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), POSTPASS_COOKIE) ?? ""
+    let locked = post.password.len() > 0u64 && !admin && !post_password_matches(post.password, cookie_val)
+    let tags = list_post_tags(mut db, post.id)?
+    html_response(200, render_single(site, post, admin_bar, logged, nav, locked, tags))
+}
+
+fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let found = get_post(mut db, page_id)?
+    let .Some(page) = found else { return not_found(req, mut db)? }
+    if page.post_type != "page" || page.status == "trash" {
+        return not_found(req, mut db)?
+    }
+    let user = request_user(mut db, req)?
+    let admin = is_admin_option(user)
+    if page.status != "publish" && !admin {
+        return not_found(req, mut db)?
+    }
+    let site = site_title(mut db)?
+    let (admin_bar, logged) = front_admin_bar(mut db, user, 0i64)?
+    let nav = front_nav(mut db)?
+    html_response(200, render_page(site, page, admin_bar, logged, nav))
+}
+
+fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    if form_get(pairs, "feed").len() > 0u64 {
+        return handle_feed(pairs, mut db)?
+    }
+    let sitemap = form_get(pairs, "sitemap")
+    if sitemap.len() > 0u64 {
+        if sitemap == "index" {
+            let site = site_title(mut db)?
+            let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+            let posts = list_published(mut db)?
+            let pages = list_published_pages(mut db)?
+            return text_response(200, render_sitemap_index(site, home, posts, pages), "application/xml; charset=UTF-8")
+        }
+        return not_found(req, mut db)?
+    }
+    if form_get(pairs, "robots") == "1" {
+        let blog_public = get_option(mut db, "blog_public", "1")?
+        return text_response(200, render_robots(blog_public), "text/plain; charset=utf-8")
+    }
+    let page_id = form_get(pairs, "page_id")
+    if page_id.len() > 0u64 {
+        return handle_page(mut db, req, parse_uint(page_id))?
+    }
+    let p_str = form_get(pairs, "p")
+    if p_str.len() > 0u64 {
+        return handle_single(mut db, req, p_str)?
+    }
+    let site = site_title(mut db)?
+    let user = request_user(mut db, req)?
+    let logged = is_admin_option(user)
+    let (admin_bar, logged_bar) = front_admin_bar(mut db, user, 0i64)?
+    let nav = front_nav(mut db)?
+    let s = form_get(pairs, "s")
+    if s.trim().len() > 0u64 {
+        let all = search_published(mut db, s.trim())?
+        let posts = limit_posts(all, posts_per_page_opt(mut db)?)
+        return html_response(200, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav))
+    }
+    let cat_str = form_get(pairs, "cat")
+    if cat_str.len() > 0u64 {
+        let cat_id = parse_uint(cat_str)
+        let cat = get_category(mut db, cat_id)?
+        let .Some(c) = cat else { return not_found(req, mut db)? }
+        let all = list_posts_by_category(mut db, cat_id)?
+        let posts = limit_posts(all, posts_per_page_opt(mut db)?)
+        return html_response(200, render_archive(site, "Category: ${c.name}", "${c.name} Archives – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav))
+    }
+    let tag_slug = form_get(pairs, "tag")
+    if tag_slug.len() > 0u64 {
+        let tag_name = ""
+        let tag_found = false
+        let tags = list_tags(mut db)?
+        for i in 0..tags.len() {
+            match tags.get_view(i) {
+                .Some(t) => {
+                    if t.slug == tag_slug {
+                        tag_name = t.name.clone()
+                        tag_found = true
+                    }
+                }
+                .None => {}
+            }
+        }
+        if !tag_found {
+            return not_found(req, mut db)?
+        }
+        let all = list_posts_by_tag(mut db, tag_slug)?
+        let posts = limit_posts(all, posts_per_page_opt(mut db)?)
+        return html_response(200, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav))
+    }
+    let author_str = form_get(pairs, "author")
+    if author_str.len() > 0u64 {
+        let author_id = parse_uint(author_str)
+        let uopt = find_user(mut db, author_id)?
+        let .Some(author) = uopt else { return not_found(req, mut db)? }
+        let all = list_posts_by_author(mut db, author_id)?
+        let posts = limit_posts(all, posts_per_page_opt(mut db)?)
+        return html_response(200, render_archive(site, "Author: ${author.display_name}", "Author: ${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav))
+    }
+    let show_on_front = get_option(mut db, "show_on_front", "posts")?
+    if show_on_front == "page" {
+        let front_id = parse_uint(get_option(mut db, "page_on_front", "0")?)
+        if front_id > 0i64 {
+            let found = get_post(mut db, front_id)?
+            match found {
+                .Some(front) => {
+                    if front.post_type == "page" && front.status == "publish" {
+                        return html_response(200, render_page(site, front, admin_bar, logged_bar, nav))
+                    }
+                }
+                .None => {}
+            }
+        }
+    }
+    let all = list_front(mut db, logged)?
+    let posts = limit_posts(all, posts_per_page_opt(mut db)?)
+    html_response(200, render_home(site, posts, admin_bar, logged_bar, false, "", nav))
 }
 
 fn safe_redirect(target: str) -> str {
@@ -105,11 +254,21 @@ fn safe_redirect(target: str) -> str {
     }
 }
 
+fn safe_front_redirect(target: str) -> str {
+    let t = target.trim()
+    if t.len() > 0u64 && t.starts_with("/") && !t.starts_with("//") {
+        t.clone()
+    } else {
+        "/"
+    }
+}
+
 fn registration_enabled(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     get_option(mut db, "users_can_register", "0")? == "1"
 }
 
 fn handle_login_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = req
     let site = site_title(mut db)?
     let notice = if form_get(pairs, "loggedout") == "true" {
         "You are now logged out."
@@ -191,8 +350,22 @@ fn handle_logout(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Data
             }
             html_response(403, render_logout_confirm(site, good))
         }
-        .None => html_response(403, render_logout_confirm(site, ""))
+        .None => html_response(403, render_logout_confirm(site, "")),
     }
+}
+
+fn handle_postpass(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let pairs = http.Form.parse(body)
+    let pwd = form_get(pairs, "post_password")
+    let redirect_to = form_get(pairs, "redirect_to")
+    let target = safe_front_redirect(redirect_to)
+    let res = redirect_response(target)
+    let hash = postpass_hash(pwd)
+    let c1 = set_cookie(POSTPASS_COOKIE, hash, "/", true, 86400i64)
+    let c2 = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
+    let _ = site_title(mut db)?
+    res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2)
 }
 
 fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -207,7 +380,7 @@ fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http
             let err = "Error: The email could not be sent. Your site may not be correctly configured to send emails. Get support for resetting your password."
             html_response(200, render_lost_password(site, err, ""))
         }
-        .None => html_response(200, render_lost_password(site, "Error: There is no account with that username or email address.", ""))
+        .None => html_response(200, render_lost_password(site, "Error: There is no account with that username or email address.", "")),
     }
 }
 
@@ -251,21 +424,34 @@ fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.
         return forbidden()
     }
     let site = site_title(mut db)?
+    let pt_in = form_get(pairs, "post_type")
+    let post_type = if pt_in == "page" { "page" } else { "post" }
     let filter = form_get(pairs, "post_status")
-    let posts = list_all_posts(mut db, filter)?
-    let total = count_posts(mut db)?
-    let published = count_posts_status(mut db, "publish")?
-    let drafts = count_posts_status(mut db, "draft")?
-    html_response(200, render_posts_list(site, user, posts, filter, total, published, drafts))
+    let posts = list_admin_posts(mut db, post_type, filter)?
+    let counts = ListCounts {
+        all: count_admin_posts(mut db, post_type, "")?,
+        publish: count_admin_posts(mut db, post_type, "publish")?,
+        draft: count_admin_posts(mut db, post_type, "draft")?,
+        pending: count_admin_posts(mut db, post_type, "pending")?,
+        future: count_admin_posts(mut db, post_type, "future")?,
+        private: count_admin_posts(mut db, post_type, "private")?,
+        trash: count_admin_posts(mut db, post_type, "trash")?,
+    }
+    let categories = list_categories(mut db)?
+    html_response(200, render_posts_list(site, user, posts, filter, post_type, counts, categories))
 }
 
-fn handle_post_new(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "edit_posts") {
         return forbidden()
     }
     let site = site_title(mut db)?
+    let pt_in = form_get(pairs, "post_type")
+    let post_type = if pt_in == "page" { "page" } else { "post" }
+    let is_page = post_type == "page"
+    let default_cat = if is_page { 0i64 } else { parse_uint(get_option(mut db, "default_category", "1")?) }
     let data = PostFormData {
         id: 0i64,
         title: "",
@@ -273,9 +459,19 @@ fn handle_post_new(req: http.Request, mut db: bsqlite.Database) -> http.Response
         slug: "",
         status: "draft",
         date_input: date_input_value(now_utc()),
+        post_type: post_type,
+        password: "",
+        format: "standard",
+        category_id: default_cat,
+        tags: "",
+        parent_id: 0i64,
+        menu_order: 0i64,
+        template: "default",
     }
     let notices = PostFormNotice { notice: "", error: "" }
-    html_response(200, render_post_form(site, user, data, notices, true))
+    let categories = list_categories(mut db)?
+    let parents = list_admin_posts(mut db, "page", "")?
+    html_response(200, render_post_form(site, user, data, notices, true, categories, parents, 0i64, ""))
 }
 
 fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -289,13 +485,22 @@ fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     let .Some(post) = found else { return not_found(req, mut db)? }
     let site = site_title(mut db)?
     let message = form_get(pairs, "message")
+    let is_page = post.post_type == "page"
     let notice = match message {
-        "publish" => "Post published."
+        "publish" => if is_page { "Page published." } else { "Post published." }
         "draft" => "Draft saved."
+        "pending" => "Post pending."
+        "future" => "Post scheduled."
+        "private" => if is_page { "Page published." } else { "Post published." }
+        "trashed" => "Moved to trash."
+        "untrashed" => "Restored from trash."
+        "restored" => "Revision restored."
+        "autosaved" => "Autosave saved."
         "saved" => "Post updated."
         _ => ""
     }
-    let status = if post.status == "publish" { "publish" } else { "draft" }
+    let status = if is_valid_post_status(post.status) { post.status.clone() } else { "draft" }
+    let tags_val = if is_page { "" } else { tags_csv(mut db, post.id)? }
     let data = PostFormData {
         id: post.id,
         title: post.title.clone(),
@@ -303,9 +508,51 @@ fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
         slug: post.slug.clone(),
         status: status,
         date_input: date_input_value(post.date_utc),
+        post_type: post.post_type.clone(),
+        password: post.password.clone(),
+        format: post.format.clone(),
+        category_id: post.category_id,
+        tags: tags_val,
+        parent_id: post.parent_id,
+        menu_order: post.menu_order,
+        template: post.template.clone(),
     }
     let notices = PostFormNotice { notice: notice, error: "" }
-    html_response(200, render_post_form(site, user, data, notices, false))
+    let categories = list_categories(mut db)?
+    let parents = list_admin_posts(mut db, "page", "")?
+    let revisions = count_revisions(mut db, post.id)?
+    let nonce_val = nonce("post_action", user.id)
+    html_response(200, render_post_form(site, user, data, notices, false, categories, parents, revisions, nonce_val))
+}
+
+fn handle_post_action(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "edit_posts") {
+        return forbidden()
+    }
+    let id = parse_uint(form_get(pairs, "post"))
+    let found = get_post(mut db, id)?
+    let .Some(post) = found else { return not_found(req, mut db)? }
+    let action = form_get(pairs, "action")
+    let given = form_get(pairs, "_wpnonce")
+    let list_url = if post.post_type == "page" { "/wp-admin/edit.php?post_type=page" } else { "/wp-admin/edit.php" }
+    if given != nonce("post_action", user.id) {
+        return forbidden()
+    }
+    if action == "trash" {
+        let _ = trash_post(mut db, id)?
+        return redirect_response("/wp-admin/post.php?post=${id}&action=edit&message=trashed")
+    }
+    if action == "untrash" {
+        let _ = restore_post(mut db, id)?
+        return redirect_response("/wp-admin/post.php?post=${id}&action=edit&message=untrashed")
+    }
+    if action == "delete" {
+        let _ = delete_post_permanent(mut db, id)?
+        return redirect_response(list_url)
+    }
+    redirect_response("/wp-admin/post.php?post=${id}&action=edit")
 }
 
 fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -316,101 +563,262 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     }
     let site = site_title(mut db)?
     let post_id = parse_uint(form_get(pairs, "post_id"))
+    let action = form_get(pairs, "action")
+    let existing: Option<Post> = if post_id > 0i64 { get_post(mut db, post_id)? } else { Option.None }
+
+    if action == "autosave" && post_id > 0i64 {
+        match existing {
+            .Some(_) => {
+                let _ = add_revision(mut db, post_id, true, user.id)?
+                return redirect_response("/wp-admin/post.php?post=${post_id}&action=edit&message=autosaved")
+            }
+            .None => return not_found(req, mut db)?,
+        }
+    }
+
     let title = form_get(pairs, "post_title")
     let content = form_get(pairs, "post_content")
     let slug_input = form_get(pairs, "post_name")
-    let status = form_get(pairs, "post_status")
-    if status.len() == 0u64 {
-        status = "draft"
-    }
+    let status_in = form_get(pairs, "post_status")
+    let status = if status_in.len() == 0u64 { "draft" } else { status_in.clone() }
     let date_input = form_get(pairs, "post_date")
     let date_utc = normalize_date(date_input)
-
-    let error = ""
-    if title.trim().len() == 0u64 {
-        error = "Title is required."
-    } else if status != "draft" && status != "publish" {
-        error = "Invalid post status."
-    }
-    if error.len() > 0u64 {
-        let data = PostFormData {
-            id: post_id,
-            title: title.clone(),
-            content: content.clone(),
-            slug: slug_input.clone(),
-            status: if status == "publish" { "publish" } else { "draft" },
-            date_input: if date_input.len() > 0u64 { date_input.clone() } else { date_input_value(date_utc) },
+    let password = form_get(pairs, "post_password").trim().clone()
+    let format_in = form_get(pairs, "post_format")
+    let format = if is_valid_post_format(format_in) { format_in.clone() } else { "standard" }
+    let pt_in = form_get(pairs, "post_type")
+    let post_type = if pt_in == "page" { "page" } else if pt_in == "post" { "post" } else {
+        match existing {
+            .Some(e) => e.post_type.clone(),
+            .None => "post",
         }
-        let notices = PostFormNotice { notice: "", error: error }
-        return html_response(200, render_post_form(site, user, data, notices, post_id == 0i64))
+    }
+    let is_page = post_type == "page"
+
+    if title.trim().len() == 0u64 {
+        let data = PostFormData {
+            id: post_id, title: title.clone(), content: content.clone(), slug: slug_input.clone(),
+            status: if is_valid_post_status(status) { status.clone() } else { "draft" },
+            date_input: if date_input.len() > 0u64 { date_input.clone() } else { date_input_value(date_utc) },
+            post_type: post_type.clone(), password: password.clone(), format: format.clone(),
+            category_id: 0i64, tags: form_get(pairs, "tags"), parent_id: parse_uint(form_get(pairs, "post_parent")),
+            menu_order: parse_uint(form_get(pairs, "menu_order")), template: form_get(pairs, "page_template"),
+        }
+        let notices = PostFormNotice { notice: "", error: "Title is required." }
+        let categories = list_categories(mut db)?
+        let parents = list_admin_posts(mut db, "page", "")?
+        let revisions = if post_id > 0i64 { count_revisions(mut db, post_id)? } else { 0i64 }
+        let nv = nonce("post_action", user.id)
+        return html_response(200, render_post_form(site, user, data, notices, post_id == 0i64, categories, parents, revisions, nv))
+    }
+    if !is_valid_post_status(status) {
+        return html_response(400, "<!DOCTYPE html><html><head><title>Invalid post status</title></head><body><h1>Invalid post status</h1><p>status is not one of publish, future, draft, pending, and private.</p></body></html>")
     }
 
-    let title_clean = title.trim().clone()
-    let slug_clean = slug_input.trim().clone()
+    let category_id = if is_page {
+        0i64
+    } else if form_has(pairs, "post_category") {
+        let cid = parse_uint(form_get(pairs, "post_category"))
+        if category_exists(mut db, cid)? { cid } else { 0i64 }
+    } else {
+        match existing {
+            .Some(e) => e.category_id,
+            .None => {
+                let cid = parse_uint(get_option(mut db, "default_category", "1")?)
+                if category_exists(mut db, cid)? { cid } else { 0i64 }
+            }
+        }
+    }
+    let parent_id = if is_page {
+        let pid = parse_uint(form_get(pairs, "post_parent"))
+        if pid == post_id || pid == 0i64 {
+            0i64
+        } else {
+            match get_post(mut db, pid)? {
+                .Some(par) => if par.post_type == "page" { pid } else { 0i64 }
+                .None => 0i64,
+            }
+        }
+    } else { 0i64 }
+    let menu_order = if is_page { parse_uint(form_get(pairs, "menu_order")) } else { 0i64 }
+    let tpl_in = form_get(pairs, "page_template")
+    let template = if tpl_in == "full-width" { "full-width" } else { "default" }
+
     let saved_id = if post_id > 0i64 {
-        if !update_post(mut db, post_id, title_clean, content, slug_clean, status, date_utc)? {
+        let author_id = match existing {
+            .Some(e) => e.author_id,
+            .None => user.id,
+        }
+        if !update_post_full(mut db, post_id, title.trim(), content, slug_input.trim(), status, date_utc, password, format, parent_id, menu_order, template, category_id, author_id)? {
             return not_found(req, mut db)?
         }
         post_id
     } else {
-        create_post(mut db, title_clean, content, slug_clean, status, date_utc)?
+        let author_id = user.id
+        create_post_full(mut db, title.trim(), content, slug_input.trim(), status, date_utc, post_type, password, format, parent_id, menu_order, template, category_id, author_id)?
     }
-    let msg = if status == "publish" { "publish" } else { "draft" }
+    if !is_page {
+        let tags_val = form_get(pairs, "tags")
+        let _ = set_post_tags(mut db, saved_id, tags_val)?
+    }
+    let msg = if status == "publish" { "publish" } else if status == "pending" { "pending" } else if status == "future" { "future" } else if status == "private" { "private" } else { "draft" }
     redirect_response("/wp-admin/post.php?post=${saved_id}&action=edit&message=${msg}")
 }
 
-fn render_install_step(language: str, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
-    let default_title = site_title(mut db)?
-    html_response(200, render_install_details(language, default_title, "", "", ""))
+fn handle_revision(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "edit_posts") {
+        return forbidden()
+    }
+    let action = form_get(pairs, "action")
+    if action == "restore" {
+        let given = form_get(pairs, "_wpnonce")
+        if given != nonce("restore_revision", user.id) {
+            return forbidden()
+        }
+        let rev_id = parse_uint(form_get(pairs, "revision"))
+        match restore_revision(mut db, rev_id)? {
+            .Some(pid) => return redirect_response("/wp-admin/post.php?post=${pid}&action=edit&message=restored"),
+            .None => return not_found(req, mut db)?,
+        }
+    }
+    let post_id = parse_uint(form_get(pairs, "post"))
+    let found = get_post(mut db, post_id)?
+    let .Some(post) = found else { return not_found(req, mut db)? }
+    let site = site_title(mut db)?
+    let revisions = list_revisions(mut db, post_id)?
+    let nv = nonce("restore_revision", user.id)
+    html_response(200, render_revisions(site, user, post, revisions, nv))
 }
 
-fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let step = form_get(pairs, "step")
-    if step == "1" {
-        let language = form_get(pairs, "language")
-        return render_install_step(language, mut db)?
-    }
-    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
-    let bpairs = http.Form.parse(body)
-    let language = form_get(bpairs, "language")
-    let title = form_get(bpairs, "weblog_title")
-    let user_name = form_get(bpairs, "user_name")
-    let p1 = form_get(bpairs, "admin_password")
-    let p2 = form_get(bpairs, "admin_password2")
-    let email = form_get(bpairs, "admin_email")
-    let discourage = form_has(bpairs, "blog_public")
-    let error = ""
-    if title.trim().len() == 0u64 {
-        error = "Site Title is required."
-    } else if user_name.trim().len() == 0u64 {
-        error = "Username is required."
-    } else if !is_valid_email(email) {
-        error = "Your Email is invalid."
-    } else if p1 != p2 {
-        error = "Passwords do not match."
-    }
-    if error.len() > 0u64 {
-        return html_response(200, render_install_details(language, title, user_name, email, error))
-    }
-    let generated = p1.len() == 0u64
-    let password = if generated { random_password() } else { p1.clone() }
-    let public_val = if discourage { "0" } else { "1" }
-    let installed = install_site(mut db, title.trim(), user_name.trim(), email.trim(), password.clone(), public_val)?
-    if !installed {
-        return redirect_response("/wp-admin/")
+fn handle_terms(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_categories") {
+        return forbidden()
     }
     let site = site_title(mut db)?
-    html_response(200, render_install_success(site, user_name.trim(), password, generated))
+    let tax_in = form_get(pairs, "taxonomy")
+    let taxonomy = if tax_in == "post_tag" { "post_tag" } else { "category" }
+    let is_cat = taxonomy == "category"
+    let method = http.Request.method(req)
+    if method is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        let name = form_get(bpairs, "tag-name").trim().clone()
+        let slug_in = form_get(bpairs, "slug").trim().clone()
+        let desc = form_get(bpairs, "description").trim().clone()
+        let tag_id = parse_uint(form_get(bpairs, "tag_ID"))
+        if name.len() == 0u64 {
+            let terms = if is_cat { list_categories(mut db)? } else { list_tags(mut db)? }
+            let cats = list_categories(mut db)?
+            return html_response(200, render_terms_list(site, user, taxonomy, terms, cats, Option.None, "", "Name is required."))
+        }
+        if tag_id > 0i64 {
+            if is_cat {
+                let parent = parse_uint(form_get(bpairs, "parent"))
+                let _ = update_category(mut db, tag_id, name, slug_in, desc, parent)?
+            } else {
+                let _ = update_tag(mut db, tag_id, name, slug_in, desc)?
+            }
+            return redirect_response("/wp-admin/edit-tags.php?taxonomy=${taxonomy}&updated=true")
+        }
+        if is_cat {
+            let parent = parse_uint(form_get(bpairs, "parent"))
+            let _ = create_category(mut db, name, slug_in, desc, parent)?
+        } else {
+            let _ = create_tag(mut db, name, slug_in, desc)?
+        }
+        return redirect_response("/wp-admin/edit-tags.php?taxonomy=${taxonomy}&created=true")
+    }
+    let terms_all = if is_cat { list_categories(mut db)? } else { list_tags(mut db)? }
+    let search = form_get(pairs, "s")
+    let terms = if search.trim().len() > 0u64 {
+        let q = search.trim().clone()
+        let filtered: Vec<Term> = Vec.new()
+        for i in 0..terms_all.len() {
+            match terms_all.get_view(i) {
+                .Some(t) => {
+                    if t.name.contains(q) || t.slug.contains(q) {
+                        filtered.push(t.to_owned())
+                    }
+                }
+                .None => {}
+            }
+        }
+        filtered
+    } else { terms_all.clone() }
+    let cats = list_categories(mut db)?
+    let mut_edit: Option<Term> = Option.None
+    if form_get(pairs, "action") == "edit" {
+        let tid = parse_uint(form_get(pairs, "tag_ID"))
+        if is_cat {
+            mut_edit = get_category(mut db, tid)?
+        } else {
+            mut_edit = get_tag(mut db, tid)?
+        }
+    }
+    let notice = if form_get(pairs, "created") == "true" { "Term created." } else if form_get(pairs, "updated") == "true" { "Term updated." } else { "" }
+    html_response(200, render_terms_list(site, user, taxonomy, terms, cats, mut_edit, search.trim(), notice))
 }
 
-fn handle_install_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = req
-    let step = form_get(pairs, "step")
-    if step == "1" || step == "2" {
-        let language = if step == "2" { "en_US" } else { "en_US" }
-        return render_install_step(language, mut db)?
+fn reading_values(mut db: bsqlite.Database) -> ReadingValues needs { std.sys.Fs } fails { bsqlite.Error } {
+    ReadingValues {
+        show_on_front: get_option(mut db, "show_on_front", "posts")?,
+        page_on_front: get_option(mut db, "page_on_front", "0")?,
+        page_for_posts: get_option(mut db, "page_for_posts", "0")?,
+        posts_per_page: get_option(mut db, "posts_per_page", "10")?,
+        posts_per_rss: get_option(mut db, "posts_per_rss", "10")?,
+        rss_use_excerpt: get_option(mut db, "rss_use_excerpt", "0")?,
+        blog_public: get_option(mut db, "blog_public", "1")?,
     }
-    html_response(200, render_install_language())
+}
+
+fn handle_reading_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let vals = reading_values(mut db)?
+    let pages = list_admin_posts(mut db, "page", "")?
+    let success = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
+    let errors: Vec<str> = Vec.new()
+    let nv = nonce("options-reading", user.id)
+    html_response(200, render_reading_settings(site, user, nv, vals, pages, success, errors))
+}
+
+fn handle_reading_post(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let show_in = form_get(pairs, "show_on_front")
+    let show = if show_in == "page" { "page" } else { "posts" }
+    set_option(mut db, "show_on_front", show)?
+    let pf = parse_uint(form_get(pairs, "page_on_front"))
+    let pf_ok = match get_post(mut db, pf)? {
+        .Some(p) => p.post_type == "page",
+        .None => false,
+    }
+    let pf_val = if pf_ok { pf } else { 0i64 }
+    set_option(mut db, "page_on_front", "${pf_val}")?
+    let pp = parse_uint(form_get(pairs, "page_for_posts"))
+    let pp_ok = match get_post(mut db, pp)? {
+        .Some(p) => p.post_type == "page",
+        .None => false,
+    }
+    let pp_val = if pp_ok { pp } else { 0i64 }
+    set_option(mut db, "page_for_posts", "${pp_val}")?
+    let ppp = parse_uint(form_get(pairs, "posts_per_page"))
+    let ppp_val = if ppp < 1i64 { 1i64 } else { ppp }
+    set_option(mut db, "posts_per_page", "${ppp_val}")?
+    let ppr = parse_uint(form_get(pairs, "posts_per_rss"))
+    let ppr_val = if ppr < 1i64 { 1i64 } else { ppr }
+    set_option(mut db, "posts_per_rss", "${ppr_val}")?
+    let exc = if form_get(pairs, "rss_use_excerpt") == "1" { "1" } else { "0" }
+    set_option(mut db, "rss_use_excerpt", exc)?
+    let bp = if form_get(pairs, "blog_public") == "0" { "0" } else { "1" }
+    set_option(mut db, "blog_public", bp)?
+    redirect_response("/wp-admin/options-reading.php?settings-updated=true")
 }
 
 fn handle_users_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -435,8 +843,8 @@ fn handle_user_new_get(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     let site = site_title(mut db)?
     let default_role = get_option(mut db, "default_role", "subscriber")?
     let data = UserNewData { login: "", email: "", first_name: "", last_name: "", url: "", role: default_role }
-    let nonce = nonce("create_user", user.id)
-    html_response(200, render_user_new(site, user, nonce, data, ""))
+    let nv = nonce("create_user", user.id)
+    html_response(200, render_user_new(site, user, nv, data, ""))
 }
 
 fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -472,9 +880,9 @@ fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Res
         error = "Passwords do not match."
     }
     if error.len() > 0u64 {
-        let nonce_val = nonce("create_user", user.id)
+        let nv = nonce("create_user", user.id)
         let data = UserNewData { login: login.clone(), email: email.clone(), first_name: first_name.clone(), last_name: last_name.clone(), url: website.clone(), role: norm.clone() }
-        return html_response(200, render_user_new(site, user, nonce_val, data, error))
+        return html_response(200, render_user_new(site, user, nv, data, error))
     }
     let display = "${first_name} ${last_name}".trim().clone()
     let final_display = if display.len() > 0u64 { display } else { login.clone() }
@@ -490,9 +898,9 @@ fn handle_profile_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
     }
     let site = site_title(mut db)?
     let success = if form_get(pairs, "updated") == "true" { "Profile updated." } else { "" }
-    let nonce_val = nonce("update_user", user.id)
+    let nv = nonce("update_user", user.id)
     let errors: Vec<str> = Vec.new()
-    html_response(200, render_profile(site, user, nonce_val, success, errors))
+    html_response(200, render_profile(site, user, nv, success, errors))
 }
 
 fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -522,8 +930,8 @@ fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
         errors.push("Error: The two passwords you entered do not match.")
     }
     if errors.len() > 0u64 {
-        let nonce_val = nonce("update_user", user.id)
-        return html_response(200, render_profile(site, user, nonce_val, "", errors))
+        let nv = nonce("update_user", user.id)
+        return html_response(200, render_profile(site, user, nv, "", errors))
     }
     let _ = update_profile(mut db, user.id, first_name, last_name, nickname, display_name, email, website, description)?
     if pass1.len() > 0u64 {
@@ -559,8 +967,8 @@ fn handle_general_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
     let cfg = general_cfg(mut db)?
     let success = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
     let errors = take_flash_notices(mut db)?
-    let nonce_val = nonce("options-general", user.id)
-    html_response(200, render_general_settings(site, user, nonce_val, cfg, success, errors))
+    let nv = nonce("options-general", user.id)
+    html_response(200, render_general_settings(site, user, nv, cfg, success, errors))
 }
 
 fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -572,6 +980,9 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let pairs = http.Form.parse(body)
     let page = form_get(pairs, "option_page")
+    if page == "reading" {
+        return handle_reading_post(mut db, pairs)?
+    }
     if page != "general" {
         return redirect_response("/wp-admin/options-general.php")
     }
@@ -640,6 +1051,59 @@ fn handle_placeholder(req: http.Request, mut db: bsqlite.Database, cap: str, act
     html_response(200, render_placeholder(site, user, active, title, text))
 }
 
+fn render_install_step(language: str, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let default_title = site_title(mut db)?
+    html_response(200, render_install_details(language, default_title, "", "", ""))
+}
+
+fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let step = form_get(pairs, "step")
+    if step == "1" {
+        let language = form_get(pairs, "language")
+        return render_install_step(language, mut db)?
+    }
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let bpairs = http.Form.parse(body)
+    let language = form_get(bpairs, "language")
+    let title = form_get(bpairs, "weblog_title")
+    let user_name = form_get(bpairs, "user_name")
+    let p1 = form_get(bpairs, "admin_password")
+    let p2 = form_get(bpairs, "admin_password2")
+    let email = form_get(bpairs, "admin_email")
+    let discourage = form_has(bpairs, "blog_public")
+    let error = ""
+    if title.trim().len() == 0u64 {
+        error = "Site Title is required."
+    } else if user_name.trim().len() == 0u64 {
+        error = "Username is required."
+    } else if !is_valid_email(email) {
+        error = "Your Email is invalid."
+    } else if p1 != p2 {
+        error = "Passwords do not match."
+    }
+    if error.len() > 0u64 {
+        return html_response(200, render_install_details(language, title, user_name, email, error))
+    }
+    let generated = p1.len() == 0u64
+    let password = if generated { random_password() } else { p1.clone() }
+    let public_val = if discourage { "0" } else { "1" }
+    let installed = install_site(mut db, title.trim(), user_name.trim(), email.trim(), password.clone(), public_val)?
+    if !installed {
+        return redirect_response("/wp-admin/")
+    }
+    let site = site_title(mut db)?
+    html_response(200, render_install_success(site, user_name.trim(), password, generated))
+}
+
+fn handle_install_get(req: http.Request, pairs: Vec<(str, str)>) -> http.Response {
+    let _ = req
+    let step = form_get(pairs, "step")
+    if step == "1" || step == "2" {
+        return html_response(200, render_install_details("en_US", "", "", "", ""))
+    }
+    html_response(200, render_install_language())
+}
+
 fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
     let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
@@ -663,7 +1127,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         if method is .Post {
             return handle_install_post(req, pairs, mut db)?
         }
-        return handle_install_get(req, pairs, mut db)?
+        return handle_install_get(req, pairs)
     }
 
     if path == "/" {
@@ -676,6 +1140,12 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         let action = form_get(pairs, "action")
         if action == "logout" {
             return handle_logout(req, pairs, mut db)?
+        }
+        if action == "postpass" {
+            if method is .Post {
+                return handle_postpass(req, mut db)?
+            }
+            return redirect_response("/")
         }
         if action == "lostpassword" {
             if method is .Post {
@@ -702,7 +1172,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_posts_list(req, pairs, mut db)?
     }
     if path == "/wp-admin/post-new.php" {
-        return handle_post_new(req, mut db)?
+        return handle_post_new(req, pairs, mut db)?
     }
     if path == "/wp-admin/post.php" {
         if method is .Post {
@@ -710,7 +1180,17 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
             let bpairs = http.Form.parse(body)
             return handle_post_save(req, bpairs, mut db)?
         }
+        let action = form_get(pairs, "action")
+        if action == "trash" || action == "untrash" || action == "delete" {
+            return handle_post_action(req, pairs, mut db)?
+        }
         return handle_post_edit(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/revision.php" {
+        return handle_revision(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/edit-tags.php" {
+        return handle_terms(req, pairs, mut db)?
     }
     if path == "/wp-admin/users.php" {
         return handle_users_list(req, pairs, mut db)?
@@ -729,6 +1209,9 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     }
     if path == "/wp-admin/options-general.php" {
         return handle_general_get(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/options-reading.php" {
+        return handle_reading_get(req, pairs, mut db)?
     }
     if path == "/wp-admin/options.php" {
         if method is .Post {

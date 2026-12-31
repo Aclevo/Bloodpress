@@ -11,6 +11,7 @@ pub const REMEMBER_LIFETIME: i64 = 1209600
 pub const AUTH_COOKIE: str = "wordpress_bloodpress"
 pub const AUTH_COOKIE_PLUGINS_PATH: str = "/wp-content/plugins"
 pub const DEFAULT_SITEURL: str = "http://127.0.0.1:8080"
+pub const POSTPASS_COOKIE: str = "wp-postpass_bloodpress"
 
 pub struct User {
     pub id: i64,
@@ -42,10 +43,46 @@ pub struct Post {
     pub slug: str,
     pub status: str,
     pub author_id: i64,
+    pub author_name: str,
     pub category_id: i64,
     pub date_utc: str,
     pub modified_utc: str,
     pub category_name: str,
+    pub post_type: str,
+    pub password: str,
+    pub format: str,
+    pub parent_id: i64,
+    pub menu_order: i64,
+    pub template: str,
+}
+
+pub struct Revision {
+    pub id: i64,
+    pub post_id: i64,
+    pub title: str,
+    pub content: str,
+    pub slug: str,
+    pub status: str,
+    pub date_utc: str,
+    pub author_id: i64,
+    pub created_at: str,
+    pub is_autosave: bool,
+}
+
+pub struct Term {
+    pub id: i64,
+    pub name: str,
+    pub slug: str,
+    pub description: str,
+    pub parent_id: i64,
+    pub count: i64,
+}
+
+pub struct Tag {
+    pub id: i64,
+    pub name: str,
+    pub slug: str,
+    pub description: str,
 }
 
 fn pv_text(s: str) -> bsqlite.OwnedVal { .Text(std.bytes.of_str(s)) }
@@ -264,10 +301,32 @@ fn row_to_post(row: view bsqlite.OutRow) -> Post {
         date_utc: cell_text(row, 7),
         modified_utc: cell_text(row, 8),
         category_name: cell_text(row, 9),
+        author_name: cell_text(row, 10),
+        post_type: cell_text(row, 11),
+        password: cell_text(row, 12),
+        format: cell_text(row, 13),
+        parent_id: cell_i64(row, 14),
+        menu_order: cell_i64(row, 15),
+        template: cell_text(row, 16),
     }
 }
 
-const POST_COLUMNS: str = "SELECT p.id, p.post_title, p.post_content, p.post_name, p.post_status, p.post_author, p.post_category, p.post_date, p.post_modified, COALESCE(c.name, '') FROM posts p LEFT JOIN categories c ON c.term_id = p.post_category"
+fn row_to_revision(row: view bsqlite.OutRow) -> Revision {
+    Revision {
+        id: cell_i64(row, 0),
+        post_id: cell_i64(row, 1),
+        title: cell_text(row, 2),
+        content: cell_text(row, 3),
+        slug: cell_text(row, 4),
+        status: cell_text(row, 5),
+        date_utc: cell_text(row, 6),
+        author_id: cell_i64(row, 7),
+        created_at: cell_text(row, 8),
+        is_autosave: cell_i64(row, 9) != 0i64,
+    }
+}
+
+const POST_COLUMNS: str = "SELECT p.id, p.post_title, p.post_content, p.post_name, p.post_status, p.post_author, p.post_category, p.post_date, p.post_modified, COALESCE(c.name, ''), COALESCE(u.display_name, ''), p.post_type, p.post_password, p.post_format, p.post_parent, p.menu_order, p.page_template FROM posts p LEFT JOIN categories c ON c.term_id = p.post_category LEFT JOIN users u ON u.id = p.post_author"
 
 pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, user_login TEXT NOT NULL UNIQUE, user_email TEXT NOT NULL UNIQUE, user_pass TEXT NOT NULL, display_name TEXT NOT NULL, role TEXT NOT NULL, first_name TEXT NOT NULL DEFAULT '', last_name TEXT NOT NULL DEFAULT '', nickname TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '')")?
@@ -298,14 +357,52 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
         let _ = db.exec("ALTER TABLE users ADD COLUMN description TEXT NOT NULL DEFAULT ''")?
     }
     let _ = db.exec("CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, comment_post_ID INTEGER NOT NULL, comment_author TEXT NOT NULL, comment_author_email TEXT NOT NULL DEFAULT '', comment_content TEXT NOT NULL, comment_approved TEXT NOT NULL DEFAULT '1', comment_date TEXT NOT NULL, comment_type TEXT NOT NULL DEFAULT 'comment')")?
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, post_title TEXT NOT NULL, post_content TEXT NOT NULL, post_name TEXT NOT NULL UNIQUE, post_status TEXT NOT NULL, post_type TEXT NOT NULL DEFAULT 'post', post_author INTEGER NOT NULL DEFAULT 1, post_category INTEGER NOT NULL DEFAULT 1, post_date TEXT NOT NULL, post_modified TEXT NOT NULL)")?
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS categories (term_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, post_title TEXT NOT NULL, post_content TEXT NOT NULL, post_name TEXT NOT NULL UNIQUE, post_status TEXT NOT NULL, post_type TEXT NOT NULL DEFAULT 'post', post_author INTEGER NOT NULL DEFAULT 1, post_category INTEGER NOT NULL DEFAULT 1, post_date TEXT NOT NULL, post_modified TEXT NOT NULL, post_password TEXT NOT NULL DEFAULT '', post_format TEXT NOT NULL DEFAULT 'standard', post_parent INTEGER NOT NULL DEFAULT 0, menu_order INTEGER NOT NULL DEFAULT 0, page_template TEXT NOT NULL DEFAULT 'default', post_prev_status TEXT NOT NULL DEFAULT '')")?
+    let pcols = db.query_params("PRAGMA table_info(posts)", [])?
+    let has_pw = false
+    for i in 0..pcols.len() {
+        match pcols.get(i) {
+            .Some(row) => {
+                if cell_text(row, 1) == "post_password" { has_pw = true }
+            }
+            .None => {}
+        }
+    }
+    if !has_pw {
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN post_password TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN post_format TEXT NOT NULL DEFAULT 'standard'")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN post_parent INTEGER NOT NULL DEFAULT 0")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN menu_order INTEGER NOT NULL DEFAULT 0")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN page_template TEXT NOT NULL DEFAULT 'default'")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN post_prev_status TEXT NOT NULL DEFAULT ''")?
+    }
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS categories (term_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', parent_id INTEGER NOT NULL DEFAULT 0)")?
+    let ccols = db.query_params("PRAGMA table_info(categories)", [])?
+    let has_cdesc = false
+    for i in 0..ccols.len() {
+        match ccols.get(i) {
+            .Some(row) => {
+                if cell_text(row, 1) == "description" { has_cdesc = true }
+            }
+            .None => {}
+        }
+    }
+    if !has_cdesc {
+        let _ = db.exec("ALTER TABLE categories ADD COLUMN description TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE categories ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0")?
+    }
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS tags (term_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS post_tags (post_id INTEGER NOT NULL, tag_id INTEGER NOT NULL)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL, post_title TEXT NOT NULL, post_content TEXT NOT NULL, post_name TEXT NOT NULL, post_status TEXT NOT NULL, post_date TEXT NOT NULL, revision_author INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT '', is_autosave INTEGER NOT NULL DEFAULT 0)")?
     let _ = db.exec("CREATE TABLE IF NOT EXISTS options (name TEXT PRIMARY KEY, value TEXT NOT NULL)")?
     let _ = db.exec("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL)")?
     ()
 }
 
 pub fn drop_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("DROP TABLE IF EXISTS post_tags")?
+    let _ = db.exec("DROP TABLE IF EXISTS revisions")?
+    let _ = db.exec("DROP TABLE IF EXISTS tags")?
     let _ = db.exec("DROP TABLE IF EXISTS comments")?
     let _ = db.exec("DROP TABLE IF EXISTS sessions")?
     let _ = db.exec("DROP TABLE IF EXISTS options")?
@@ -328,6 +425,15 @@ fn seed_base_options(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('time_format', 'g:i a')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('start_of_week', '1')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('page_for_privacy_policy', '3')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('show_on_front', 'posts')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('page_on_front', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('page_for_posts', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('posts_per_page', '10')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('posts_per_rss', '10')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('rss_use_excerpt', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('blog_public', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_category', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_post_format', '0')")?
     ()
 }
 
@@ -552,8 +658,41 @@ fn query_posts(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) -
     out
 }
 
+pub fn is_valid_post_status(status: str) -> bool {
+    status == "publish" || status == "future" || status == "draft" || status == "pending" || status == "private" || status == "trash"
+}
+
+pub fn is_valid_post_type(t: str) -> bool {
+    t == "post" || t == "page"
+}
+
+pub fn is_valid_post_format(f: str) -> bool {
+    f == "standard" || f == "aside" || f == "gallery" || f == "link" || f == "image" || f == "quote" || f == "video" || f == "audio" || f == "chat"
+}
+
+fn truncate_posts(posts: Vec<Post>, limit: i64) -> Vec<Post> {
+    let out: Vec<Post> = Vec.new()
+    let n = if limit <= 0i64 || posts.len().to_i64() <= limit { posts.len() } else { limit.to_u64() }
+    for i in 0..n {
+        match posts.get_view(i) {
+            .Some(p) => out.push(p.to_owned()),
+            .None => {}
+        }
+    }
+    out
+}
+
 pub fn list_published(mut db: bsqlite.Database) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
     query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = 'publish' ORDER BY p.post_date DESC, p.id DESC", [])?
+}
+
+pub fn limit_posts(posts: Vec<Post>, limit: i64) -> Vec<Post> {
+    truncate_posts(posts, limit)
+}
+
+pub fn list_published_limit(mut db: bsqlite.Database, limit: i64) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let all = list_published(mut db)?
+    truncate_posts(all, limit)
 }
 
 pub fn list_front(mut db: bsqlite.Database, include_private: bool) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -563,28 +702,45 @@ pub fn list_front(mut db: bsqlite.Database, include_private: bool) -> Vec<Post> 
     list_published(mut db)?
 }
 
+pub fn list_front_limit(mut db: bsqlite.Database, include_private: bool, limit: i64) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let all = list_front(mut db, include_private)?
+    truncate_posts(all, limit)
+}
+
 pub fn search_published(mut db: bsqlite.Database, q: str) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
     let like = "%${q}%"
     query_posts(
         mut db,
-        "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = 'publish' AND (p.post_title LIKE ? OR p.post_content LIKE ?) ORDER BY p.post_date DESC, p.id DESC",
+        "${POST_COLUMNS} WHERE p.post_type IN ('post', 'page') AND p.post_status = 'publish' AND (p.post_title LIKE ? OR p.post_content LIKE ?) ORDER BY p.post_date DESC, p.id DESC",
         [pv_text(like.clone()), pv_text(like)],
     )?
 }
 
 pub fn list_all_posts(mut db: bsqlite.Database, status_filter: str) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    list_admin_posts(mut db, "post", status_filter)?
+}
+
+pub fn list_admin_posts(mut db: bsqlite.Database, post_type: str, status_filter: str) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
     if status_filter.len() > 0u64 {
         return query_posts(
             mut db,
-            "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = ? ORDER BY p.post_date DESC, p.id DESC",
-            [pv_text(status_filter)],
+            "${POST_COLUMNS} WHERE p.post_type = ? AND p.post_status = ? ORDER BY p.post_date DESC, p.id DESC",
+            [pv_text(post_type), pv_text(status_filter)],
         )?
     }
-    query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type = 'post' ORDER BY p.post_date DESC, p.id DESC", [])?
+    query_posts(
+        mut db,
+        "${POST_COLUMNS} WHERE p.post_type = ? AND p.post_status != 'trash' ORDER BY p.post_date DESC, p.id DESC",
+        [pv_text(post_type)],
+    )?
+}
+
+pub fn list_published_pages(mut db: bsqlite.Database) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type = 'page' AND p.post_status = 'publish' ORDER BY p.menu_order ASC, p.post_title ASC", [])?
 }
 
 pub fn count_posts(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rs = db.query_params("SELECT COUNT(*) FROM posts WHERE post_type = 'post'", [])?
+    let rs = db.query_params("SELECT COUNT(*) FROM posts WHERE post_type = 'post' AND post_status != 'trash'", [])?
     match rs.get(0) {
         .Some(row) => cell_i64(row, 0),
         .None => 0i64,
@@ -599,6 +755,18 @@ pub fn count_posts_status(mut db: bsqlite.Database, status: str) -> i64 needs { 
     }
 }
 
+pub fn count_admin_posts(mut db: bsqlite.Database, post_type: str, status: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = if status.len() > 0u64 {
+        db.query_params("SELECT COUNT(*) FROM posts WHERE post_type = ? AND post_status = ?", [pv_text(post_type), pv_text(status)])?
+    } else {
+        db.query_params("SELECT COUNT(*) FROM posts WHERE post_type = ? AND post_status != 'trash'", [pv_text(post_type)])?
+    }
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
 pub fn create_post(
     mut db: bsqlite.Database,
     title: str,
@@ -606,13 +774,39 @@ pub fn create_post(
     slug_input: str,
     status: str,
     date_utc: str,
-) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    create_post_full(mut db, title, content, slug_input, status, date_utc, "post", "", "standard", 0i64, 0i64, "default", 1i64, 1i64)?
+}
+
+pub fn create_post_full(
+    mut db: bsqlite.Database,
+    title: str,
+    content: str,
+    slug_input: str,
+    status: str,
+    date_utc: str,
+    post_type: str,
+    password: str,
+    format: str,
+    parent_id: i64,
+    menu_order: i64,
+    template: str,
+    category_id: i64,
+    author_id: i64,
+) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let slug = generate_slug(mut db, title, slug_input, 0i64)?
+    let fmt = if is_valid_post_format(format) { format } else { "standard" }
     let _ = db.exec_params(
-        "INSERT INTO posts (post_title, post_content, post_name, post_status, post_type, post_author, post_category, post_date, post_modified) VALUES (?, ?, ?, ?, 'post', 1, 1, ?, ?)",
-        [pv_text(title), pv_text(content), pv_text(slug), pv_text(status), pv_text(date_utc), pv_text(date_utc)],
+        "INSERT INTO posts (post_title, post_content, post_name, post_status, post_type, post_author, post_category, post_date, post_modified, post_password, post_format, post_parent, menu_order, page_template) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            pv_text(title), pv_text(content), pv_text(slug), pv_text(status), pv_text(post_type),
+            pv_int(author_id), pv_int(category_id), pv_text(date_utc), pv_text(date_utc),
+            pv_text(password), pv_text(fmt), pv_int(parent_id), pv_int(menu_order), pv_text(template),
+        ],
     )?
-    db.last_insert_rowid()
+    let new_id = db.last_insert_rowid()
+    let _ = add_revision(mut db, new_id, false, author_id)?
+    new_id
 }
 
 pub fn update_post(
@@ -625,18 +819,449 @@ pub fn update_post(
     date_utc: str,
 ) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     match get_post(mut db, id)? {
-        .None => return false
-        .Some(existing) => {
+        .None => false
+        .Some(existing) => update_post_full(
+            mut db, id, title, content, slug_input, status, date_utc,
+            existing.password, existing.format, existing.parent_id, existing.menu_order,
+            existing.template, existing.category_id, existing.author_id,
+        )?
+    }
+}
+
+pub fn update_post_full(
+    mut db: bsqlite.Database,
+    id: i64,
+    title: str,
+    content: str,
+    slug_input: str,
+    status: str,
+    date_utc: str,
+    password: str,
+    format: str,
+    parent_id: i64,
+    menu_order: i64,
+    template: str,
+    category_id: i64,
+    author_id: i64,
+) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_post(mut db, id)? {
+        .None => false
+        .Some(_) => {
             let slug = generate_slug(mut db, title, slug_input, id)?
             let now = now_utc()
+            let fmt = if is_valid_post_format(format) { format } else { "standard" }
             let _ = db.exec_params(
-                "UPDATE posts SET post_title = ?, post_content = ?, post_name = ?, post_status = ?, post_date = ?, post_modified = ? WHERE id = ?",
-                [pv_text(title), pv_text(content), pv_text(slug), pv_text(status), pv_text(date_utc), pv_text(now), pv_int(id)],
+                "UPDATE posts SET post_title = ?, post_content = ?, post_name = ?, post_status = ?, post_date = ?, post_modified = ?, post_password = ?, post_format = ?, post_parent = ?, menu_order = ?, page_template = ?, post_category = ?, post_author = ? WHERE id = ?",
+                [
+                    pv_text(title), pv_text(content), pv_text(slug), pv_text(status), pv_text(date_utc), pv_text(now),
+                    pv_text(password), pv_text(fmt), pv_int(parent_id), pv_int(menu_order), pv_text(template),
+                    pv_int(category_id), pv_int(author_id), pv_int(id),
+                ],
             )?
-            let _ = existing
+            let _ = add_revision(mut db, id, false, author_id)?
             true
         }
     }
+}
+
+pub fn set_post_status(mut db: bsqlite.Database, id: i64, status: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !is_valid_post_status(status) {
+        return false
+    }
+    let _ = db.exec_params("UPDATE posts SET post_status = ? WHERE id = ?", [pv_text(status), pv_int(id)])?
+    true
+}
+
+pub fn trash_post(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_post(mut db, id)? {
+        .None => false
+        .Some(p) => {
+            let prev = if p.status == "trash" { p.status.clone() } else { p.status.clone() }
+            let _ = db.exec_params("UPDATE posts SET post_prev_status = ?, post_status = 'trash' WHERE id = ?", [pv_text(prev), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn restore_post(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_post(mut db, id)? {
+        .None => false
+        .Some(_) => {
+            let rs = db.query_params("SELECT post_prev_status FROM posts WHERE id = ?", [pv_int(id)])?
+            let prev = match rs.get(0) {
+                .Some(row) => cell_text(row, 0),
+                .None => ""
+            }
+            let target = if prev.len() > 0u64 && prev != "trash" && is_valid_post_status(prev) { prev } else { "draft" }
+            let _ = db.exec_params("UPDATE posts SET post_status = ?, post_prev_status = '' WHERE id = ?", [pv_text(target), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn delete_post_permanent(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let found = get_post(mut db, id)?
+    match found {
+        .None => false
+        .Some(_) => {
+            let _ = db.exec_params("DELETE FROM revisions WHERE post_id = ?", [pv_int(id)])?
+            let _ = db.exec_params("DELETE FROM post_tags WHERE post_id = ?", [pv_int(id)])?
+            let _ = db.exec_params("DELETE FROM comments WHERE comment_post_ID = ?", [pv_int(id)])?
+            let _ = db.exec_params("DELETE FROM posts WHERE id = ?", [pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn list_posts_by_category(mut db: bsqlite.Database, cat_id: i64) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let ids: Vec<i64> = Vec.new()
+    ids.push(cat_id)
+    let idx = 0u64
+    loop {
+        if idx >= ids.len() { break }
+        let cur = ids.get_view(idx) ?? 0i64
+        let rs = db.query_params("SELECT term_id FROM categories WHERE parent_id = ?", [pv_int(cur)])?
+        for i in 0..rs.len() {
+            match rs.get(i) {
+                .Some(row) => ids.push(cell_i64(row, 0)),
+                .None => {}
+            }
+        }
+        idx = idx + 1u64
+    }
+    let all = list_published(mut db)?
+    let out: Vec<Post> = Vec.new()
+    for i in 0..all.len() {
+        match all.get_view(i) {
+            .Some(p) => {
+                for j in 0..ids.len() {
+                    match ids.get_view(j) {
+                        .Some(id) => {
+                            if p.category_id == id {
+                                out.push(p.to_owned())
+                                break
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn list_posts_by_tag(mut db: bsqlite.Database, tag_slug: str) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = 'publish' AND p.id IN (SELECT pt.post_id FROM post_tags pt JOIN tags t ON t.term_id = pt.tag_id WHERE t.slug = ?) ORDER BY p.post_date DESC, p.id DESC",
+        [pv_text(tag_slug)],
+    )?
+    let out: Vec<Post> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(row_to_post(row)),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn list_posts_by_author(mut db: bsqlite.Database, author_id: i64) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    query_posts(
+        mut db,
+        "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = 'publish' AND p.post_author = ? ORDER BY p.post_date DESC, p.id DESC",
+        [pv_int(author_id)],
+    )?
+}
+
+pub fn list_post_tags(mut db: bsqlite.Database, post_id: i64) -> Vec<Tag> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT t.term_id, t.name, t.slug, t.description FROM tags t JOIN post_tags pt ON pt.tag_id = t.term_id WHERE pt.post_id = ? ORDER BY t.name ASC",
+        [pv_int(post_id)],
+    )?
+    let out: Vec<Tag> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(Tag {
+                id: cell_i64(row, 0),
+                name: cell_text(row, 1),
+                slug: cell_text(row, 2),
+                description: cell_text(row, 3),
+            }),
+            .None => {}
+        }
+    }
+    out
+}
+
+fn find_or_create_tag(mut db: bsqlite.Database, name: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let direct = sanitize_slug(name)
+    let lookup = if direct.len() > 0u64 { direct.clone() } else { "tag" }
+    let rs = db.query_params("SELECT term_id FROM tags WHERE slug = ?", [pv_text(lookup)])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => {
+            let slug = generate_term_slug(mut db, "tags", "", name, 0i64)?
+            let _ = db.exec_params("INSERT INTO tags (name, slug, description) VALUES (?, ?, '')", [pv_text(name), pv_text(slug)])?
+            db.last_insert_rowid()
+        }
+    }
+}
+
+pub fn set_post_tags(mut db: bsqlite.Database, post_id: i64, csv: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("DELETE FROM post_tags WHERE post_id = ?", [pv_int(post_id)])?
+    for part in csv.split(",") {
+        let name = part.trim().clone()
+        if name.len() > 0u64 {
+            let tid = find_or_create_tag(mut db, name.clone())?
+            let _ = db.exec_params("INSERT INTO post_tags (post_id, tag_id) VALUES (?, ?)", [pv_int(post_id), pv_int(tid)])?
+        }
+    }
+    ()
+}
+
+pub fn tags_csv(mut db: bsqlite.Database, post_id: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let tags = list_post_tags(mut db, post_id)?
+    let out: str = ""
+    for i in 0..tags.len() {
+        match tags.get_view(i) {
+            .Some(t) => {
+                if out.len() > 0u64 { out.push(", ") }
+                out.push(t.name.clone())
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn generate_term_slug(mut db: bsqlite.Database, table: str, slug_input: str, name: str, exclude_id: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let base = sanitize_slug(slug_input)
+    let from_name = sanitize_slug(name)
+    let chosen = if base.len() > 0u64 { base } else if from_name.len() > 0u64 { from_name } else { "term" }
+    let candidate = chosen.clone()
+    let n = 2i64
+    loop {
+        let sql = if table == "tags" {
+            "SELECT term_id FROM tags WHERE slug = ? AND term_id != ?"
+        } else {
+            "SELECT term_id FROM categories WHERE slug = ? AND term_id != ?"
+        }
+        let rs = db.query_params(sql, [pv_text(candidate.clone()), pv_int(exclude_id)])?
+        if rs.is_empty() {
+            return candidate
+        }
+        candidate = "${chosen}-${n}"
+        n = n + 1i64
+    }
+    "term"
+}
+
+pub fn list_categories(mut db: bsqlite.Database) -> Vec<Term> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT c.term_id, c.name, c.slug, c.description, c.parent_id, (SELECT COUNT(*) FROM posts p WHERE p.post_type = 'post' AND p.post_status != 'trash' AND p.post_category = c.term_id) FROM categories c ORDER BY c.name ASC",
+        [],
+    )?
+    let out: Vec<Term> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(Term {
+                id: cell_i64(row, 0),
+                name: cell_text(row, 1),
+                slug: cell_text(row, 2),
+                description: cell_text(row, 3),
+                parent_id: cell_i64(row, 4),
+                count: cell_i64(row, 5),
+            }),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn get_category(mut db: bsqlite.Database, id: i64) -> Option<Term> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT c.term_id, c.name, c.slug, c.description, c.parent_id, 0 FROM categories c WHERE c.term_id = ?",
+        [pv_int(id)],
+    )?
+    match rs.get(0) {
+        .Some(row) => Option.Some(Term {
+            id: cell_i64(row, 0),
+            name: cell_text(row, 1),
+            slug: cell_text(row, 2),
+            description: cell_text(row, 3),
+            parent_id: cell_i64(row, 4),
+            count: cell_i64(row, 5),
+        }),
+        .None => Option.None,
+    }
+}
+
+pub fn category_exists(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if id <= 0i64 { return false }
+    match get_category(mut db, id)? {
+        .Some(_) => true
+        .None => false
+    }
+}
+
+pub fn create_category(mut db: bsqlite.Database, name: str, slug_input: str, description: str, parent_id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let slug = generate_term_slug(mut db, "categories", slug_input, name, 0i64)?
+    let pid = if category_exists(mut db, parent_id)? && parent_id != 0i64 { parent_id } else { 0i64 }
+    let _ = db.exec_params(
+        "INSERT INTO categories (name, slug, description, parent_id) VALUES (?, ?, ?, ?)",
+        [pv_text(name), pv_text(slug), pv_text(description), pv_int(pid)],
+    )?
+    db.last_insert_rowid()
+}
+
+pub fn update_category(mut db: bsqlite.Database, id: i64, name: str, slug_input: str, description: str, parent_id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let slug = generate_term_slug(mut db, "categories", slug_input, name, id)?
+    let pid = if parent_id != id && category_exists(mut db, parent_id)? { parent_id } else { 0i64 }
+    let _ = db.exec_params(
+        "UPDATE categories SET name = ?, slug = ?, description = ?, parent_id = ? WHERE term_id = ?",
+        [pv_text(name), pv_text(slug), pv_text(description), pv_int(pid), pv_int(id)],
+    )?
+    true
+}
+
+pub fn list_tags(mut db: bsqlite.Database) -> Vec<Term> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT t.term_id, t.name, t.slug, t.description, 0, (SELECT COUNT(*) FROM post_tags pt JOIN posts p ON p.id = pt.post_id WHERE pt.tag_id = t.term_id AND p.post_status != 'trash') FROM tags t ORDER BY t.name ASC",
+        [],
+    )?
+    let out: Vec<Term> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(Term {
+                id: cell_i64(row, 0),
+                name: cell_text(row, 1),
+                slug: cell_text(row, 2),
+                description: cell_text(row, 3),
+                parent_id: cell_i64(row, 4),
+                count: cell_i64(row, 5),
+            }),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn get_tag(mut db: bsqlite.Database, id: i64) -> Option<Term> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT term_id, name, slug, description, 0, 0 FROM tags WHERE term_id = ?", [pv_int(id)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some(Term {
+            id: cell_i64(row, 0),
+            name: cell_text(row, 1),
+            slug: cell_text(row, 2),
+            description: cell_text(row, 3),
+            parent_id: cell_i64(row, 4),
+            count: cell_i64(row, 5),
+        }),
+        .None => Option.None,
+    }
+}
+
+pub fn create_tag(mut db: bsqlite.Database, name: str, slug_input: str, description: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let slug = generate_term_slug(mut db, "tags", slug_input, name, 0i64)?
+    let _ = db.exec_params("INSERT INTO tags (name, slug, description) VALUES (?, ?, ?)", [pv_text(name), pv_text(slug), pv_text(description)])?
+    db.last_insert_rowid()
+}
+
+pub fn update_tag(mut db: bsqlite.Database, id: i64, name: str, slug_input: str, description: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let slug = generate_term_slug(mut db, "tags", slug_input, name, id)?
+    let _ = db.exec_params("UPDATE tags SET name = ?, slug = ?, description = ? WHERE term_id = ?", [pv_text(name), pv_text(slug), pv_text(description), pv_int(id)])?
+    true
+}
+
+pub fn add_revision(mut db: bsqlite.Database, post_id: i64, is_autosave: bool, author_id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_post(mut db, post_id)? {
+        .None => false
+        .Some(p) => {
+            let auto = if is_autosave { 1i64 } else { 0i64 }
+            let _ = db.exec_params(
+                "INSERT INTO revisions (post_id, post_title, post_content, post_name, post_status, post_date, revision_author, created_at, is_autosave) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [pv_int(post_id), pv_text(p.title), pv_text(p.content), pv_text(p.slug), pv_text(p.status), pv_text(p.date_utc), pv_int(author_id), pv_text(now_utc()), pv_int(auto)],
+            )?
+            true
+        }
+    }
+}
+
+pub fn list_revisions(mut db: bsqlite.Database, post_id: i64) -> Vec<Revision> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT id, post_id, post_title, post_content, post_name, post_status, post_date, revision_author, created_at, is_autosave FROM revisions WHERE post_id = ? ORDER BY id DESC",
+        [pv_int(post_id)],
+    )?
+    let out: Vec<Revision> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(row_to_revision(row)),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn count_revisions(mut db: bsqlite.Database, post_id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM revisions WHERE post_id = ?", [pv_int(post_id)])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
+pub fn get_revision(mut db: bsqlite.Database, id: i64) -> Option<Revision> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT id, post_id, post_title, post_content, post_name, post_status, post_date, revision_author, created_at, is_autosave FROM revisions WHERE id = ?",
+        [pv_int(id)],
+    )?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_revision(row)),
+        .None => Option.None,
+    }
+}
+
+pub fn restore_revision(mut db: bsqlite.Database, rev_id: i64) -> Option<i64> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_revision(mut db, rev_id)? {
+        .None => Option.None,
+        .Some(rev) => {
+            let found = get_post(mut db, rev.post_id)?
+            match found {
+                .None => Option.None,
+                .Some(p) => {
+                    let target_status = if p.status == "trash" {
+                        if rev.status == "trash" { "draft" } else { rev.status.clone() }
+                    } else {
+                        p.status.clone()
+                    }
+                    let _ = db.exec_params(
+                        "UPDATE posts SET post_title = ?, post_content = ?, post_name = ?, post_status = ?, post_date = ?, post_modified = ? WHERE id = ?",
+                        [pv_text(rev.title), pv_text(rev.content), pv_text(rev.slug), pv_text(target_status), pv_text(rev.date_utc), pv_text(now_utc()), pv_int(rev.post_id)],
+                    )?
+                    let _ = add_revision(mut db, rev.post_id, false, p.author_id)?
+                    Option.Some(rev.post_id)
+                }
+            }
+        }
+    }
+}
+
+pub fn postpass_hash(password: str) -> str {
+    let data = "${password}|bloodpress-postpass"
+    let digest = std.crypto.blake2b_512(std.bytes.of_str(data))
+    std.enc.hex_str(digest)
+}
+
+pub fn post_password_matches(post_password: str, cookie_value: str) -> bool {
+    if post_password.len() == 0u64 {
+        return true
+    }
+    if cookie_value.len() == 0u64 {
+        return false
+    }
+    postpass_hash(post_password) == cookie_value
 }
 
 pub fn get_option(mut db: bsqlite.Database, name: str, fallback: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -846,6 +1471,9 @@ pub fn role_can(role: str, cap: str) -> bool {
         return role == "administrator" || role == "editor" || role == "author" || role == "contributor" || role == "subscriber"
     }
     if cap == "edit_posts" {
+        return role == "administrator" || role == "editor"
+    }
+    if cap == "manage_categories" {
         return role == "administrator" || role == "editor"
     }
     if cap == "manage_options" || cap == "list_users" || cap == "manage_plugins" || cap == "manage_comments" || cap == "upload_files" {

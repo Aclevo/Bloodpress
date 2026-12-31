@@ -403,12 +403,12 @@ test "phase1 validation rejects empty title and bad status" {
                 ("post_title", "Some Title"),
                 ("post_content", "body"),
                 ("post_name", ""),
-                ("post_status", "pending"),
+                ("post_status", "bogus"),
                 ("post_date", "2026-12-30T10:00"),
             ])
             let r2 = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", bad_status_body)
-            assert r2.status == 200
-            assert index_of(body_of(r2), "Invalid post status.") >= 0i64
+            assert r2.status == 400
+            assert index_of(body_of(r2), "Invalid post status") >= 0i64
         }
     }
 }

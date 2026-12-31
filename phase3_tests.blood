@@ -1,0 +1,737 @@
+namespace bloodpress
+
+fn p3_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+        .SizedEmpty(_) => ""
+    }
+}
+
+fn p3_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64
+    }
+}
+
+fn p3_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p3_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 {
+            out.push("&")
+        }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p3_enc(kv.0))
+                out.push("=")
+                out.push(p3_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p3_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn p3_extract_cookie(headers: str, name: str) -> str {
+    let marker = "${name}="
+    let idx = match try headers.find(marker) {
+        .Ok(i) => i
+        .Err(_) => return ""
+    }
+    let at = idx + marker.len()
+    let out: str = ""
+    loop {
+        if at >= headers.len() {
+            break
+        }
+        let b: u8 = headers.byte(at)
+        if b == 59u8 || b == 13u8 || b == 10u8 {
+            break
+        }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+        at = at + 1u64
+    }
+    out
+}
+
+fn p3_login_cookie() -> str needs { http.App } {
+    let body = p3_form([("log", "admin"), ("pwd", "admin123")])
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", body)
+    assert r.status == 302
+    p3_extract_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn p3_cookie(token: str) -> str {
+    "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+}
+
+fn p3_id_from_location(r: http.Response) -> i64 {
+    match r.header("Location") {
+        .Some(loc) => {
+            let at = p3_index(loc, "post=")
+            if at < 0i64 { return 0i64 }
+            let rest = loc[at.to_u64() + 5u64..].clone()
+            let amp = p3_index(rest, "&")
+            if amp >= 0i64 {
+                return parse_uint(rest[0..amp.to_u64()].clone())
+            }
+            parse_uint(rest)
+        }
+        .None => 0i64,
+    }
+}
+
+fn p3_form_post(fields: Vec<(str, str)>, cookie: str) -> http.Response needs { http.App } {
+    let body = p3_form(fields)
+    http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", body)
+}
+
+test "phase3 post lifecycle and visibility rules" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp3")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p3_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p3_login_cookie()
+            let cookie = p3_cookie(token)
+
+            let draft = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "State Draft"), ("post_content", "Draft body"),
+                ("post_name", ""), ("post_status", "draft"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert draft.status == 302
+            let draft_id = p3_id_from_location(draft)
+            assert draft_id > 0i64
+
+            let pending = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "State Pending"), ("post_content", "Pending body"),
+                ("post_name", ""), ("post_status", "pending"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert pending.status == 302
+            let pending_id = p3_id_from_location(pending)
+
+            let future = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "State Future"), ("post_content", "Future body"),
+                ("post_name", ""), ("post_status", "future"), ("post_date", "2030-01-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert future.status == 302
+            let future_id = p3_id_from_location(future)
+
+            let private_r = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "State Private"), ("post_content", "Private body"),
+                ("post_name", ""), ("post_status", "private"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert private_r.status == 302
+            let private_id = p3_id_from_location(private_r)
+
+            let protected = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "State Protected"), ("post_content", "Secret marker body"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", "open-sesame"),
+            ], cookie.clone())
+            assert protected.status == 302
+            let protected_id = p3_id_from_location(protected)
+
+            let invalid = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "Bad Status"), ("post_content", "Body"),
+                ("post_name", ""), ("post_status", "bogus"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"),
+            ], cookie.clone())
+            assert invalid.status == 400
+            assert p3_index(p3_body(invalid), "Invalid post status") >= 0i64
+
+            let bad_cat = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "Bad2"), ("post_content", "No category body"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "9999"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert bad_cat.status == 302
+            let bad_cat_id = p3_id_from_location(bad_cat)
+            let bad_front = http.call(.Get, "/?p=${bad_cat_id}")
+            assert bad_front.status == 200
+            let bfh = p3_body(bad_front)
+            assert p3_index(bfh, "Bad2") >= 0i64
+            assert p3_index(bfh, "No category body") >= 0i64
+            assert p3_index(bfh, "Uncategorized") < 0i64
+
+            // anonymous visibility
+            assert http.call(.Get, "/?p=${draft_id}").status == 404
+            assert http.call(.Get, "/?p=${pending_id}").status == 404
+            assert http.call(.Get, "/?p=${future_id}").status == 404
+            assert http.call(.Get, "/?p=${private_id}").status == 404
+            // admin direct view
+            assert http.call(.Get, "/?p=${draft_id}", cookie.clone()).status == 200
+            assert http.call(.Get, "/?p=${pending_id}", cookie.clone()).status == 200
+            assert http.call(.Get, "/?p=${future_id}", cookie.clone()).status == 200
+            let admin_private = http.call(.Get, "/?p=${private_id}", cookie.clone())
+            assert admin_private.status == 200
+            assert p3_index(p3_body(admin_private), "Private: State Private") >= 0i64
+
+            // publish draft
+            let publish = p3_form_post([
+                ("action", "editpost"), ("post_id", "${draft_id}"), ("post_type", "post"),
+                ("post_title", "State Draft"), ("post_content", "Draft body"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert publish.status == 302
+            assert http.call(.Get, "/?p=${draft_id}").status == 200
+
+            // trash, restore, re-trash, permanent delete
+            let trash_nonce = nonce("post_action", 1i64)
+            let trash = http.call(.Get, "/wp-admin/post.php?post=${draft_id}&action=trash&_wpnonce=${trash_nonce}", cookie.clone())
+            assert trash.status == 302
+            assert http.call(.Get, "/?p=${draft_id}").status == 404
+            assert http.call(.Get, "/?p=${draft_id}", cookie.clone()).status == 404
+            let restore = http.call(.Get, "/wp-admin/post.php?post=${draft_id}&action=untrash&_wpnonce=${trash_nonce}", cookie.clone())
+            assert restore.status == 302
+            assert http.call(.Get, "/?p=${draft_id}").status == 200
+            let trash2 = http.call(.Get, "/wp-admin/post.php?post=${draft_id}&action=trash&_wpnonce=${trash_nonce}", cookie.clone())
+            assert trash2.status == 302
+            let bad_nonce_trash = http.call(.Get, "/wp-admin/post.php?post=${draft_id}&action=delete&_wpnonce=bad", cookie.clone())
+            assert bad_nonce_trash.status == 403
+            let del = http.call(.Get, "/wp-admin/post.php?post=${draft_id}&action=delete&_wpnonce=${trash_nonce}", cookie.clone())
+            assert del.status == 302
+            assert http.call(.Get, "/?p=${draft_id}", cookie.clone()).status == 404
+
+            // password-protected post flow
+            let anon = http.call(.Get, "/?p=${protected_id}")
+            assert anon.status == 200
+            let ah = p3_body(anon)
+            assert p3_index(ah, "<title>Protected: State Protected – Bloodpress Lab</title>") >= 0i64
+            assert p3_index(ah, "This content is password-protected. To view it, please enter the password below.") >= 0i64
+            assert p3_index(ah, "action=\"/wp-login.php?action=postpass\"") >= 0i64
+            assert p3_index(ah, "name=\"post_password\"") >= 0i64
+            assert p3_index(ah, "Secret marker body") < 0i64
+
+            let wrong_body = p3_form([("post_password", "wrong"), ("redirect_to", "/?p=${protected_id}")])
+            let wrong = http.call(.Post, "/wp-login.php?action=postpass", "Content-Type: application/x-www-form-urlencoded", wrong_body)
+            assert wrong.status == 302
+            match wrong.header("Location") {
+                .Some(loc) => assert loc == "/?p=${protected_id}"
+                .None => assert false
+            }
+            let wh = wrong.headers
+            assert p3_index(wh, "wordpress_test_cookie=") >= 0i64
+            assert p3_index(wh, "wp-postpass_bloodpress=") >= 0i64
+            assert p3_index(wh, "Path=/") >= 0i64
+            let wrong_cookie = p3_extract_cookie(wh, "wp-postpass_bloodpress")
+            assert wrong_cookie.len() > 10u64
+            let still_locked = http.call(.Get, "/?p=${protected_id}", "Cookie: wp-postpass_bloodpress=${wrong_cookie}\r\n")
+            assert still_locked.status == 200
+            assert p3_index(p3_body(still_locked), "Secret marker body") < 0i64
+            assert p3_index(p3_body(still_locked), "This content is password-protected.") >= 0i64
+
+            let right_body = p3_form([("post_password", "open-sesame"), ("redirect_to", "/?p=${protected_id}")])
+            let right = http.call(.Post, "/wp-login.php?action=postpass", "Content-Type: application/x-www-form-urlencoded", right_body)
+            assert right.status == 302
+            let right_cookie = p3_extract_cookie(right.headers, "wp-postpass_bloodpress")
+            let unlocked = http.call(.Get, "/?p=${protected_id}", "Cookie: wp-postpass_bloodpress=${right_cookie}\r\n")
+            assert unlocked.status == 200
+            let uh = p3_body(unlocked)
+            assert p3_index(uh, "Secret marker body") >= 0i64
+            assert p3_index(uh, "This content is password-protected.") < 0i64
+        }
+    }
+}
+
+test "phase3 pages hierarchy, terms, archives and search" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp3")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p3_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p3_login_cookie()
+            let cookie = p3_cookie(token)
+
+            // pages
+            let parent_r = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "page"),
+                ("post_title", "Spec Probe Page"), ("post_content", "Parent page body"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-01T10:00"),
+                ("post_parent", "0"), ("menu_order", "1"), ("page_template", "default"), ("post_password", ""),
+            ], cookie.clone())
+            assert parent_r.status == 302
+            let parent_id = p3_id_from_location(parent_r)
+            let child_r = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "page"),
+                ("post_title", "Spec Child Page"), ("post_content", "Child page body"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-02T10:00"),
+                ("post_parent", "${parent_id}"), ("menu_order", "2"), ("page_template", "full-width"), ("post_password", ""),
+            ], cookie.clone())
+            assert child_r.status == 302
+            let child_id = p3_id_from_location(child_r)
+
+            let pages_list = http.call(.Get, "/wp-admin/edit.php?post_type=page", cookie.clone())
+            assert pages_list.status == 200
+            let plh = p3_body(pages_list)
+            assert p3_index(plh, "<title>Pages ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(plh, "Spec Probe Page") >= 0i64
+            assert p3_index(plh, "Spec Child Page") >= 0i64
+            assert p3_index(plh, "Add New Page") >= 0i64
+            let edit_parent = http.call(.Get, "/wp-admin/post.php?post=${parent_id}&action=edit", cookie.clone())
+            assert edit_parent.status == 200
+            assert p3_index(p3_body(edit_parent), "name=\"post_parent\"") >= 0i64
+            assert p3_index(p3_body(edit_parent), "name=\"menu_order\"") >= 0i64
+            assert p3_index(p3_body(edit_parent), "name=\"page_template\"") >= 0i64
+            let edit_child = http.call(.Get, "/wp-admin/post.php?post=${child_id}&action=edit", cookie.clone())
+            let ech = p3_body(edit_child)
+            assert p3_index(ech, "<option value=\"${parent_id}\" selected>Spec Probe Page</option>") >= 0i64
+            assert p3_index(ech, "<option value=\"full-width\" selected>Full Width Template</option>") >= 0i64
+            assert p3_index(ech, "name=\"menu_order\" id=\"menu_order\" value=\"2\"") >= 0i64
+
+            // update child page order/parent persists
+            let child_upd = p3_form_post([
+                ("action", "editpost"), ("post_id", "${child_id}"), ("post_type", "page"),
+                ("post_title", "Spec Child Page"), ("post_content", "Child page body"),
+                ("post_name", "spec-child-page"), ("post_status", "publish"), ("post_date", "2026-12-02T10:00"),
+                ("post_parent", "${parent_id}"), ("menu_order", "5"), ("page_template", "full-width"), ("post_password", ""),
+            ], cookie.clone())
+            assert child_upd.status == 302
+            let edit_child2 = p3_body(http.call(.Get, "/wp-admin/post.php?post=${child_id}&action=edit", cookie.clone()))
+            assert p3_index(edit_child2, "name=\"menu_order\" id=\"menu_order\" value=\"5\"") >= 0i64
+
+            // front page & nav
+            let page_front = http.call(.Get, "/?page_id=${child_id}")
+            assert page_front.status == 200
+            let pfh = p3_body(page_front)
+            assert p3_index(pfh, "Spec Child Page") >= 0i64
+            assert p3_index(pfh, "Child page body") >= 0i64
+            assert p3_index(pfh, "page-id-${child_id}") >= 0i64
+            let home_nav = p3_body(http.call(.Get, "/"))
+            assert p3_index(home_nav, "class=\"children\"") >= 0i64
+            assert p3_index(home_nav, "Spec Probe Page") >= 0i64
+            assert p3_index(home_nav, "Spec Child Page") >= 0i64
+
+            // categories and tags screens
+            let cat_form = http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=category", cookie.clone())
+            assert cat_form.status == 200
+            let cfh = p3_body(cat_form)
+            assert p3_index(cfh, "<title>Categories ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(cfh, "name=\"tag-name\"") >= 0i64
+            assert p3_index(cfh, "name=\"slug\"") >= 0i64
+            assert p3_index(cfh, "name=\"parent\"") >= 0i64
+            assert p3_index(cfh, "name=\"description\"") >= 0i64
+            assert p3_index(cfh, "Add New Category") >= 0i64
+            let parent_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Spec Category"), ("slug", ""), ("parent", "0"), ("description", "Parent category description")]))
+            assert parent_cat.status == 302
+            let .Some(db_c) = open_db(db_path.clone()) else { assert false; return }
+            defer db_c.close()
+            let mut_parent_id = 0i64
+            let cats_scan = list_categories(mut db_c)?
+            for i in 0..cats_scan.len() {
+                match cats_scan.get_view(i) {
+                    .Some(c) => {
+                        if c.name == "Spec Category" { mut_parent_id = c.id }
+                    }
+                    .None => {}
+                }
+            }
+            assert mut_parent_id > 0i64
+            let child_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Spec Child"), ("slug", ""), ("parent", "${mut_parent_id}"), ("description", "Child category description")]))
+            assert child_cat.status == 302
+            let mut_child_id = 0i64
+            let cats_scan2 = list_categories(mut db_c)?
+            for i in 0..cats_scan2.len() {
+                match cats_scan2.get_view(i) {
+                    .Some(c) => {
+                        if c.name == "Spec Child" { mut_child_id = c.id }
+                    }
+                    .None => {}
+                }
+            }
+            assert mut_child_id > 0i64
+            let cat_list = p3_body(http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=category", cookie.clone()))
+            assert p3_index(cat_list, "Spec Category") >= 0i64
+            assert p3_index(cat_list, "Spec Child") >= 0i64
+            assert p3_index(cat_list, "Child category description") >= 0i64
+            let edit_cat = p3_body(http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=category&action=edit&tag_ID=${mut_parent_id}", cookie.clone()))
+            assert p3_index(edit_cat, "Edit Category") >= 0i64
+            assert p3_index(edit_cat, "value=\"Spec Category\"") >= 0i64
+            let upd_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag_ID", "${mut_parent_id}"), ("tag-name", "Spec Category"), ("slug", "spec-category"), ("parent", "0"), ("description", "Updated parent description")]))
+            assert upd_cat.status == 302
+
+            let tag_form = http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=post_tag", cookie.clone())
+            assert tag_form.status == 200
+            assert p3_index(p3_body(tag_form), "<title>Tags ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(p3_body(tag_form), "Add New Tag") >= 0i64
+            let tag_post = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=post_tag", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Spec Tag"), ("slug", "spec-tag"), ("description", "Tag description")]))
+            assert tag_post.status == 302
+            let tag_list = p3_body(http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=post_tag", cookie.clone()))
+            assert p3_index(tag_list, "Spec Tag") >= 0i64
+            assert p3_index(tag_list, "spec-tag") >= 0i64
+
+            // post in child category with tag, quote format
+            let probe = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "Spec Probe Post"), ("post_content", "Spec Probe body content"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-03T10:00"),
+                ("post_category", "${mut_child_id}"), ("tags", "Spec Tag"), ("post_format", "quote"), ("post_password", ""),
+            ], cookie.clone())
+            assert probe.status == 302
+            let probe_id = p3_id_from_location(probe)
+            let single = p3_body(http.call(.Get, "/?p=${probe_id}"))
+            assert p3_index(single, "single-format-quote") >= 0i64
+            assert p3_index(single, "Spec Child") >= 0i64
+            assert p3_index(single, "Tags:") >= 0i64
+            assert p3_index(single, "Spec Tag") >= 0i64
+
+            // child and parent category archives
+            let child_arch = http.call(.Get, "/?cat=${mut_child_id}")
+            assert child_arch.status == 200
+            assert p3_index(p3_body(child_arch), "Spec Probe Post") >= 0i64
+            let parent_arch = http.call(.Get, "/?cat=${mut_parent_id}")
+            assert parent_arch.status == 200
+            assert p3_index(p3_body(parent_arch), "Spec Probe Post") >= 0i64
+            assert p3_index(p3_body(parent_arch), "category") >= 0i64
+            // empty category renders 200
+            let empty_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Empty Cat"), ("slug", "empty-cat"), ("parent", "0"), ("description", "")]))
+            assert empty_cat.status == 302
+            let mut_empty_id = 0i64
+            let cats_scan3 = list_categories(mut db_c)?
+            for i in 0..cats_scan3.len() {
+                match cats_scan3.get_view(i) {
+                    .Some(c) => {
+                        if c.name == "Empty Cat" { mut_empty_id = c.id }
+                    }
+                    .None => {}
+                }
+            }
+            let empty_arch = http.call(.Get, "/?cat=${mut_empty_id}")
+            assert empty_arch.status == 200
+            assert p3_index(p3_body(empty_arch), "No posts found.") >= 0i64
+            // tag archive
+            let tag_arch = http.call(.Get, "/?tag=spec-tag")
+            assert tag_arch.status == 200
+            assert p3_index(p3_body(tag_arch), "Spec Probe Post") >= 0i64
+            // author archive
+            let author_arch = http.call(.Get, "/?author=1")
+            assert author_arch.status == 200
+            assert p3_index(p3_body(author_arch), "Spec Probe Post") >= 0i64
+            assert p3_index(p3_body(author_arch), "author-1") >= 0i64
+            // users list post count link
+            let users_html = p3_body(http.call(.Get, "/wp-admin/users.php", cookie.clone()))
+            assert p3_index(users_html, "href=\"/?author=1\"") >= 0i64
+
+            // search includes posts and pages with Read more
+            let search = http.call(.Get, "/?s=Probe")
+            assert search.status == 200
+            let seh = p3_body(search)
+            assert p3_index(seh, "<title>Search Results for “Probe” – Bloodpress Lab</title>") >= 0i64
+            assert p3_index(seh, "Search results for: “Probe”") >= 0i64
+            assert p3_index(seh, "search search-results") >= 0i64
+            assert p3_index(seh, "Spec Probe Post") >= 0i64
+            assert p3_index(seh, "Spec Probe Page") >= 0i64
+            assert p3_index(seh, "Read more ›") >= 0i64
+            // empty search and unknown post states
+            let empty_search = http.call(.Get, "/?s=zzzznotfound")
+            assert empty_search.status == 200
+            assert p3_index(p3_body(empty_search), "Search results for: “zzzznotfound”") >= 0i64
+            assert http.call(.Get, "/?p=99999").status == 404
+            assert http.call(.Get, "/?page_id=99999").status == 404
+            assert http.call(.Get, "/?cat=99999").status == 404
+            assert http.call(.Get, "/?author=99999").status == 404
+            assert http.call(.Get, "/?tag=no-such-tag").status == 404
+        }
+    }
+}
+
+test "phase3 reading settings, feeds, robots, sitemap" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp3")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p3_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p3_login_cookie()
+            let cookie = p3_cookie(token)
+
+            let get = http.call(.Get, "/wp-admin/options-reading.php", cookie.clone())
+            assert get.status == 200
+            let gh = p3_body(get)
+            assert p3_index(gh, "<title>Reading Settings ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p3_index(gh, "name=\"show_on_front\"") >= 0i64
+            assert p3_index(gh, "value=\"posts\" checked") >= 0i64
+            assert p3_index(gh, "name=\"page_on_front\"") >= 0i64
+            assert p3_index(gh, "name=\"page_for_posts\"") >= 0i64
+            assert p3_index(gh, "name=\"posts_per_page\"") >= 0i64
+            assert p3_index(gh, "value=\"10\"") >= 0i64
+            assert p3_index(gh, "name=\"posts_per_rss\"") >= 0i64
+            assert p3_index(gh, "name=\"rss_use_excerpt\"") >= 0i64
+            assert p3_index(gh, "name=\"blog_public\"") >= 0i64
+            assert p3_index(gh, "— Select —") >= 0i64
+            assert p3_index(gh, "Discourage search engines from indexing this site") >= 0i64
+            assert p3_index(gh, "Save Changes") >= 0i64
+            // subscriber gets 403
+            let sub_body = p3_form([
+                ("user_login", "rsub"), ("email", "rsub@example.test"), ("first_name", "R"), ("last_name", "S"), ("url", ""),
+                ("pass1", "rsubpass"), ("pass2", "rsubpass"), ("role", "subscriber"), ("createuser", "Add New User"),
+            ])
+            let _ = http.call(.Post, "/wp-admin/user-new.php", "${cookie}Content-Type: application/x-www-form-urlencoded", sub_body)
+            let sub_login = p3_form([("log", "rsub"), ("pwd", "rsubpass")])
+            let subr = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", sub_login)
+            let sub_token = p3_extract_cookie(subr.headers, "wordpress_logged_in_bloodpress")
+            assert http.call(.Get, "/wp-admin/options-reading.php", p3_cookie(sub_token)).status == 403
+
+            // create extra posts
+            let p1 = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "Read One"), ("post_content", "Read body one"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2031-12-10T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert p1.status == 302
+            let p2 = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "Read Two"), ("post_content", "Read body two"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2031-12-11T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert p2.status == 302
+            let long_body = "Longfeedstart word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word longfeedend"
+            let p3 = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "Read Three"), ("post_content", long_body),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2031-12-12T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert p3.status == 302
+            // page for static front
+            let page_r = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "page"),
+                ("post_title", "Static Front Page"), ("post_content", "Static front body"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-01T10:00"),
+                ("post_parent", "0"), ("menu_order", "1"), ("page_template", "default"), ("post_password", ""),
+            ], cookie.clone())
+            assert page_r.status == 302
+            let front_page_id = p3_id_from_location(page_r)
+
+            // save reading settings: posts_per_page=1, full text
+            let save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
+                ("posts_per_page", "1"), ("posts_per_rss", "2"), ("rss_use_excerpt", "0"),
+            ]))
+            assert save.status == 302
+            match save.header("Location") {
+                .Some(loc) => assert loc == "/wp-admin/options-reading.php?settings-updated=true"
+                .None => assert false
+            }
+            let after = p3_body(http.call(.Get, "/wp-admin/options-reading.php?settings-updated=true", cookie.clone()))
+            assert p3_index(after, "Settings saved.") >= 0i64
+            // home shows only latest post
+            let home = p3_body(http.call(.Get, "/"))
+            assert p3_index(home, "Read Three") >= 0i64
+            assert p3_index(home, "Read Two") < 0i64
+            assert p3_index(home, "Hello world!") < 0i64
+
+            // feeds: types and content
+            let rss = http.call(.Get, "/?feed=rss2")
+            assert rss.status == 200
+            match rss.header("Content-Type") {
+                .Some(ct) => assert ct == "application/rss+xml; charset=UTF-8"
+                .None => assert false
+            }
+            let rssh = p3_body(rss)
+            assert p3_index(rssh, "<rss version=\"2.0\">") >= 0i64
+            assert p3_index(rssh, "Read Three") >= 0i64
+            assert p3_index(rssh, "longfeedend") >= 0i64
+            assert p3_index(rssh, "Read Two") >= 0i64
+            // posts_per_rss=2: three newest posts are Three, Two, One -> Hello excluded
+            assert p3_index(rssh, "Hello world!") < 0i64
+            let atom = http.call(.Get, "/?feed=atom")
+            assert atom.status == 200
+            match atom.header("Content-Type") {
+                .Some(ct) => assert ct == "application/atom+xml; charset=UTF-8"
+                .None => assert false
+            }
+            assert p3_index(p3_body(atom), "<feed xmlns=\"http://www.w3.org/2005/Atom\">") >= 0i64
+            let rdf = http.call(.Get, "/?feed=rdf")
+            assert rdf.status == 200
+            match rdf.header("Content-Type") {
+                .Some(ct) => assert ct == "application/rdf+xml; charset=UTF-8"
+                .None => assert false
+            }
+            assert p3_index(p3_body(rdf), "<rdf:RDF") >= 0i64
+
+            // rss_use_excerpt=1 uses excerpt
+            let exc_save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
+                ("posts_per_page", "10"), ("posts_per_rss", "3"), ("rss_use_excerpt", "1"),
+            ]))
+            assert exc_save.status == 302
+            let rss_exc = p3_body(http.call(.Get, "/?feed=rss2"))
+            assert p3_index(rss_exc, "Longfeedstart") >= 0i64
+            assert p3_index(rss_exc, "longfeedend") < 0i64
+            assert p3_index(rss_exc, "…") >= 0i64
+
+            // static front page
+            let static_save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("show_on_front", "page"), ("page_on_front", "${front_page_id}"), ("page_for_posts", "0"),
+                ("posts_per_page", "10"), ("posts_per_rss", "10"), ("rss_use_excerpt", "0"),
+            ]))
+            assert static_save.status == 302
+            let static_home = p3_body(http.call(.Get, "/"))
+            assert p3_index(static_home, "Static Front Page") >= 0i64
+            assert p3_index(static_home, "Static front body") >= 0i64
+            assert p3_index(static_home, "Read Three") < 0i64
+            let after_static = p3_body(http.call(.Get, "/wp-admin/options-reading.php", cookie.clone()))
+            assert p3_index(after_static, "value=\"page\" checked") >= 0i64
+
+            // robots and sitemap
+            let robots_allow = http.call(.Get, "/?robots=1")
+            assert robots_allow.status == 200
+            match robots_allow.header("Content-Type") {
+                .Some(ct) => assert ct == "text/plain; charset=utf-8"
+                .None => assert false
+            }
+            let rah = p3_body(robots_allow)
+            assert p3_index(rah, "User-agent: *") >= 0i64
+            assert p3_index(rah, "Disallow: /") < 0i64
+            let disc_save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
+                ("posts_per_page", "10"), ("posts_per_rss", "10"), ("rss_use_excerpt", "0"), ("blog_public", "0"),
+            ]))
+            assert disc_save.status == 302
+            let robots_disc = p3_body(http.call(.Get, "/?robots=1"))
+            assert p3_index(robots_disc, "Disallow: /") >= 0i64
+            let sitemap = http.call(.Get, "/?sitemap=index")
+            assert sitemap.status == 200
+            match sitemap.header("Content-Type") {
+                .Some(ct) => assert ct == "application/xml; charset=UTF-8"
+                .None => assert false
+            }
+            let smh = p3_body(sitemap)
+            assert p3_index(smh, "<urlset") >= 0i64
+            assert p3_index(smh, "Read Three") < 0i64
+            assert p3_index(smh, "/?p=") >= 0i64
+            let sm_posts = http.call(.Get, "/?sitemap=posts")
+            assert sm_posts.status == 404
+            assert p3_index(p3_body(sm_posts), "Page not found.") >= 0i64
+
+            // posts_per_page=0 clamps to 1
+            let clamp = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
+                ("posts_per_page", "0"), ("posts_per_rss", "10"), ("rss_use_excerpt", "0"),
+            ]))
+            assert clamp.status == 302
+            let clamp_page = p3_body(http.call(.Get, "/wp-admin/options-reading.php", cookie.clone()))
+            assert p3_index(clamp_page, "name=\"posts_per_page\" id=\"posts_per_page\" value=\"1\"") >= 0i64
+            let home2 = p3_body(http.call(.Get, "/"))
+            assert p3_index(home2, "Read Three") >= 0i64
+            assert p3_index(home2, "Read Two") < 0i64
+        }
+    }
+}
+
+test "phase3 revisions and autosave" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp3")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p3_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p3_login_cookie()
+            let cookie = p3_cookie(token)
+            let created = p3_form_post([
+                ("action", "editpost"), ("post_id", "0"), ("post_type", "post"),
+                ("post_title", "Revisable Post"), ("post_content", "Version one"),
+                ("post_name", ""), ("post_status", "draft"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert created.status == 302
+            let pid = p3_id_from_location(created)
+            let updated = p3_form_post([
+                ("action", "editpost"), ("post_id", "${pid}"), ("post_type", "post"),
+                ("post_title", "Revisable Post"), ("post_content", "Version two"),
+                ("post_name", ""), ("post_status", "publish"), ("post_date", "2026-12-01T10:00"),
+                ("post_category", "1"), ("tags", ""), ("post_format", "standard"), ("post_password", ""),
+            ], cookie.clone())
+            assert updated.status == 302
+            let autosave = p3_form_post([
+                ("action", "autosave"), ("post_id", "${pid}"), ("post_type", "post"),
+                ("post_title", "Revisable Post"), ("post_content", "Version two"),
+                ("post_status", "publish"),
+            ], cookie.clone())
+            assert autosave.status == 302
+            let edit = p3_body(http.call(.Get, "/wp-admin/post.php?post=${pid}&action=edit", cookie.clone()))
+            assert p3_index(edit, "Revisions 3") >= 0i64
+            let rev_page = http.call(.Get, "/wp-admin/revision.php?post=${pid}", cookie.clone())
+            assert rev_page.status == 200
+            let rph = p3_body(rev_page)
+            assert p3_index(rph, "Revisions for “Revisable Post”") >= 0i64
+            assert p3_index(rph, "Autosave") >= 0i64
+            let .Some(db_r) = open_db(db_path.clone()) else { assert false; return }
+            defer db_r.close()
+            let revs = list_revisions(mut db_r, pid)?
+            assert revs.len() == 3u64
+            let mut_first_id = 0i64
+            let mut_first_content = ""
+            for i in 0..revs.len() {
+                match revs.get_view(i) {
+                    .Some(r) => {
+                        if r.content == "Version one" {
+                            mut_first_id = r.id
+                            mut_first_content = r.content.clone()
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            assert mut_first_id > 0i64
+            assert mut_first_content == "Version one"
+            let restore_nonce = nonce("restore_revision", 1i64)
+            let bad_restore = http.call(.Get, "/wp-admin/revision.php?action=restore&revision=${mut_first_id}&_wpnonce=bad", cookie.clone())
+            assert bad_restore.status == 403
+            let restore = http.call(.Get, "/wp-admin/revision.php?action=restore&revision=${mut_first_id}&_wpnonce=${restore_nonce}", cookie.clone())
+            assert restore.status == 302
+            let front = p3_body(http.call(.Get, "/?p=${pid}"))
+            assert p3_index(front, "Version one") >= 0i64
+            assert p3_index(front, "Version two") < 0i64
+            let revisions_after = count_revisions(mut db_r, pid)?
+            assert revisions_after == 4i64
+        }
+    }
+}
