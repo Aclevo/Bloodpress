@@ -315,3 +315,215 @@ test "phase9 protocol surfaces xmlrpc front routes rest extras and headers" {
         }
     }
 }
+
+fn p9_ps(s: str) -> str {
+    "<param><value><string>${s}</string></value></param>"
+}
+
+fn p9_pi(n: i64) -> str {
+    "<param><value><int>${n}</int></value></param>"
+}
+
+fn p9_pstruct(members: Vec<(str, str)>) -> str {
+    let out = "<param><value><struct>"
+    for i in 0..members.len() {
+        match members.get_view(i) {
+            .Some(m) => {
+                out.push("<member><name>${m.0}</name><value>${m.1}</value></member>")
+            }
+            .None => {}
+        }
+    }
+    out.push("</struct></value></param>")
+    out
+}
+
+fn p9_pcall(name: str, params_xml: str) -> str {
+    "<value><struct><member><name>methodName</name><value><string>${name}</string></value></member><member><name>params</name><value><array><data>${params_xml}</data></array></value></member></struct></value>"
+}
+
+test "phase9 xmlrpc argument order reads multicall and writes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp9c")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p9_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let creds = p9_join([p9_ps("admin"), p9_ps("admin123")].to_vec())
+            let badcreds = p9_join([p9_ps("admin"), p9_ps("wrongpass")].to_vec())
+
+            // Standard WordPress argument orders.
+            let wpblogs = p9_body(p9_xmlrpc("wp.getUsersBlogs", creds))
+            assert p9_contains(wpblogs, "Bloodpress Lab") && !p9_contains(wpblogs, "<fault>")
+            let bblogs = p9_body(p9_xmlrpc("blogger.getUsersBlogs", p9_join([p9_ps("appkey"), creds.clone()].to_vec())))
+            assert p9_contains(bblogs, "Bloodpress Lab") && p9_contains(bblogs, "blogid") && !p9_contains(bblogs, "<fault>")
+
+            let posts_filter = p9_pstruct([("post_type", "<string>post</string>"), ("post_status", "<string>publish</string>"), ("number", "<int>10</int>")])
+            let wposts = p9_body(p9_xmlrpc("wp.getPosts", p9_join([p9_pi(1), creds.clone(), posts_filter.clone()].to_vec())))
+            assert p9_contains(wposts, "Spec Probe Post") && p9_contains(wposts, "post_id") && !p9_contains(wposts, "<fault>")
+            let mwp = p9_body(p9_xmlrpc("metaWeblog.getRecentPosts", p9_join([p9_pi(1), creds.clone(), p9_pi(5)].to_vec())))
+            assert p9_contains(mwp, "Spec Probe Post") && p9_contains(mwp, "postid") && !p9_contains(mwp, "<fault>")
+            let wp1 = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(1)].to_vec())))
+            assert p9_contains(wp1, "Hello world!") && p9_contains(wp1, "post_id") && !p9_contains(wp1, "<fault>")
+            let missing = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(99999)].to_vec())))
+            assert p9_contains(missing, "<int>404</int>") && p9_contains(missing, "Invalid post ID.")
+            let badpost = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), badcreds.clone(), p9_pi(1)].to_vec())))
+            assert p9_contains(badpost, "<int>403</int>") && p9_contains(badpost, "Incorrect username or password.")
+
+            // Other reads listed in the captured method list.
+            let pages = p9_body(p9_xmlrpc("wp.getPages", p9_join([p9_pi(1), creds.clone(), p9_pstruct([("post_status", "<string>publish</string>")])].to_vec())))
+            assert p9_contains(pages, "post_id") && !p9_contains(pages, "<fault>")
+            let page2 = p9_body(p9_xmlrpc("wp.getPage", p9_join([p9_pi(1), p9_pi(2), creds.clone()].to_vec())))
+            assert p9_contains(page2, "post_type") && p9_contains(page2, "<string>page</string>") && !p9_contains(page2, "<fault>")
+            let plist = p9_body(p9_xmlrpc("wp.getPageList", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(plist, "page_title") && !p9_contains(plist, "<fault>")
+            let mpost = p9_body(p9_xmlrpc("metaWeblog.getPost", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(mpost, "Hello world!") && p9_contains(mpost, "permaLink") && !p9_contains(mpost, "<fault>")
+            let titles = p9_body(p9_xmlrpc("mt.getRecentPostTitles", p9_join([p9_pi(1), creds.clone(), p9_pi(5)].to_vec())))
+            assert p9_contains(titles, "Spec Probe Post") && !p9_contains(titles, "<fault>")
+            let cats = p9_body(p9_xmlrpc("wp.getCategories", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(cats, "Uncategorized") && !p9_contains(cats, "<fault>")
+            let mcats = p9_body(p9_xmlrpc("metaWeblog.getCategories", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(mcats, "categoryId") && !p9_contains(mcats, "<fault>")
+            let tags = p9_body(p9_xmlrpc("wp.getTags", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(tags, "Spec Tag") && !p9_contains(tags, "<fault>")
+            let ccount = p9_body(p9_xmlrpc("wp.getCommentCount", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(ccount, "approved") && !p9_contains(ccount, "<fault>")
+            let cstatus = p9_body(p9_xmlrpc("wp.getPostStatusList", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(cstatus, "Published") && !p9_contains(cstatus, "<fault>")
+            let opts = p9_body(p9_xmlrpc("wp.getOptions", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(opts, "blog_title") && p9_contains(opts, "Bloodpress Lab") && !p9_contains(opts, "<fault>")
+            let prof = p9_body(p9_xmlrpc("wp.getProfile", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(prof, "admin") && !p9_contains(prof, "<fault>")
+            let authors = p9_body(p9_xmlrpc("wp.getAuthors", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(authors, "admin") && !p9_contains(authors, "<fault>")
+
+            // system.multicall returns results and per-call faults, not a 404 fault.
+            let mcalls = p9_join([p9_pcall("demo.sayHello", ""), p9_pcall("wp.getUsersBlogs", creds.clone()), p9_pcall("wp.getUsersBlogs", badcreds.clone()), p9_pcall("nope.method", "")].to_vec())
+            let mc = p9_body(p9_xmlrpc("system.multicall", "<param><value><array><data>${mcalls}</data></array></value></param>"))
+            assert p9_contains(mc, "<methodResponse><params>") && !p9_contains(mc, "<fault>")
+            assert p9_contains(mc, "<string>Hello!</string>") && p9_contains(mc, "Bloodpress Lab")
+            assert p9_contains(mc, "<name>faultCode</name><value><int>403</int></value>")
+            assert p9_contains(mc, "<name>faultCode</name><value><int>404</int></value>")
+
+            // Writes: wp.newPost, wp.editPost, wp.newComment, wp.newPage.
+            let newp = p9_pstruct([
+                ("post_title", "<string>XML-RPC Post</string>"),
+                ("post_content", "<string>&lt;p&gt;From XML-RPC&lt;/p&gt;</string>"),
+                ("post_status", "<string>publish</string>"),
+                ("post_name", "<string>xmlrpc-post</string>"),
+                ("mt_keywords", "<string>Alpha, Beta</string>"),
+            ])
+            let newres = p9_body(p9_xmlrpc("wp.newPost", p9_join([p9_pi(1), creds.clone(), newp.clone()].to_vec())))
+            assert p9_contains(newres, "<methodResponse><params>") && p9_contains(newres, "<string>")
+            let newid = p9_extract_int(string_after(newres, "<string>"))
+            assert newid > 3i64
+            let got = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid)].to_vec())))
+            assert p9_contains(got, "XML-RPC Post") && p9_contains(got, "From XML-RPC")
+            let taglist = p9_body(p9_xmlrpc("wp.getTags", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(taglist, "Alpha") && p9_contains(taglist, "Beta")
+            let editp = p9_pstruct([("post_title", "<string>XML-RPC Edited</string>")])
+            let editres = p9_body(p9_xmlrpc("wp.editPost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid), editp.clone()].to_vec())))
+            assert p9_contains(editres, "<boolean>1</boolean>") && !p9_contains(editres, "<fault>")
+            let got2 = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid)].to_vec())))
+            assert p9_contains(got2, "XML-RPC Edited") && p9_contains(got2, "From XML-RPC")
+            let badedit = p9_body(p9_xmlrpc("wp.editPost", p9_join([p9_pi(1), creds.clone(), p9_pi(99999), editp.clone()].to_vec())))
+            assert p9_contains(badedit, "<int>404</int>")
+            let badnew = p9_body(p9_xmlrpc("wp.newPost", p9_join([p9_pi(1), badcreds.clone(), newp.clone()].to_vec())))
+            assert p9_contains(badnew, "<int>403</int>")
+
+            let newc = p9_pstruct([
+                ("comment_content", "<string>XML-RPC reply body</string>"),
+                ("comment_approved", "<string>1</string>"),
+            ])
+            let cres = p9_body(p9_xmlrpc("wp.newComment", p9_join([p9_pi(1), creds.clone(), p9_pi(1), newc.clone()].to_vec())))
+            assert p9_contains(cres, "<methodResponse><params>") && !p9_contains(cres, "<fault>")
+            let cid = p9_extract_int(string_after(cres, "<string>"))
+            assert cid > 0i64
+            let cgot = p9_body(p9_xmlrpc("wp.getComment", p9_join([p9_pi(1), p9_pi(cid), creds.clone()].to_vec())))
+            assert p9_contains(cgot, "XML-RPC reply body") && p9_contains(cgot, "admin")
+            let badc = p9_body(p9_xmlrpc("wp.newComment", p9_join([p9_pi(1), creds.clone(), p9_pi(99999), newc.clone()].to_vec())))
+            assert p9_contains(badc, "<int>404</int>")
+
+            let newpage = p9_pstruct([
+                ("post_title", "<string>XML-RPC Page</string>"),
+                ("post_content", "<string>Page body</string>"),
+                ("post_status", "<string>publish</string>"),
+            ])
+            let pres = p9_body(p9_xmlrpc("wp.newPage", p9_join([p9_pi(1), creds.clone(), newpage.clone()].to_vec())))
+            let pageid = p9_extract_int(string_after(pres, "<string>"))
+            assert pageid > 2i64
+            let pgot = p9_body(p9_xmlrpc("wp.getPage", p9_join([p9_pi(1), p9_pi(pageid), creds.clone()].to_vec())))
+            assert p9_contains(pgot, "XML-RPC Page") && !p9_contains(pgot, "<fault>")
+
+            // metaWeblog.newPost and metaWeblog.newMediaObject.
+            let mwnew = p9_pstruct([
+                ("title", "<string>MetaWeblog Post</string>"),
+                ("description", "<string>Meta body</string>"),
+                ("wp_slug", "<string>metawebpost</string>"),
+            ])
+            let mres = p9_body(p9_xmlrpc("metaWeblog.newPost", p9_join([p9_pi(1), creds.clone(), mwnew.clone(), "<param><value><boolean>1</boolean></value></param>"].to_vec())))
+            assert p9_contains(mres, "<methodResponse><params>") && !p9_contains(mres, "<fault>")
+            let mwid = p9_extract_int(string_after(mres, "<string>"))
+            let mgot = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(mwid)].to_vec())))
+            assert p9_contains(mgot, "MetaWeblog Post") && p9_contains(mgot, "<string>publish</string>")
+
+            let media = p9_pstruct([
+                ("name", "<string>xmlrpc-pixel.png</string>"),
+                ("type", "<string>image/png</string>"),
+                ("bits", "<string>iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=</string>"),
+            ])
+            let mres2 = p9_body(p9_xmlrpc("metaWeblog.newMediaObject", p9_join([p9_pi(1), creds.clone(), media.clone()].to_vec())))
+            assert p9_contains(mres2, "<name>url</name>") && p9_contains(mres2, "/wp-content/uploads/") && !p9_contains(mres2, "<fault>")
+            let lib = p9_body(p9_xmlrpc("wp.getMediaLibrary", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(lib, "xmlrpc-pixel") && !p9_contains(lib, "<fault>")
+
+            // deletePost removes the post; a failed delete changes nothing.
+            let delbad = p9_body(p9_xmlrpc("wp.deletePost", p9_join([p9_pi(1), creds.clone(), p9_pi(99999)].to_vec())))
+            assert p9_contains(delbad, "<int>404</int>")
+            let del = p9_body(p9_xmlrpc("wp.deletePost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid)].to_vec())))
+            assert p9_contains(del, "<boolean>1</boolean>") && !p9_contains(del, "<fault>")
+            let gone = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid)].to_vec())))
+            assert p9_contains(gone, "<int>404</int>")
+            let still = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(mwid)].to_vec())))
+            assert p9_contains(still, "MetaWeblog Post")
+
+            // pingback missing source fault and GET behavior stay.
+            let pb = p9_body(p9_xmlrpc("pingback.ping", ""))
+            assert p9_contains(pb, "<int>33</int>")
+            let getr = http.call(.Get, "/xmlrpc.php", "")
+            assert getr.status == 405
+        }
+    }
+}
+
+fn string_after(hay: str, needle: str) -> str {
+    match try hay.find(needle) {
+        .Ok(i) => hay[i + needle.len()..].clone(),
+        .Err(_) => "",
+    }
+}
+
+fn p9_extract_int(s: str) -> i64 {
+    let n = 0i64
+    let started = false
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b >= '0' && b <= '9' {
+            n = n * 10i64 + (b - '0').to_i64()
+            started = true
+        } else if started {
+            break
+        }
+    }
+    n
+}
+
+
+fn p9_join(parts: Vec<str>) -> str {
+    let out = ""
+    for i in 0..parts.len() {
+        out.push(parts[i].clone())
+    }
+    out
+}
