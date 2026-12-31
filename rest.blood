@@ -690,18 +690,14 @@ fn rest_save_post(
         let cats = json_i64_list(body, "categories")
         if cats.len() > 0u64 {
             let first = cats[0]
-            if first != 0i64 && !category_exists(mut db, first)? {
-                return rest_invalid_param("categories", "rest_term_invalid", "Invalid category ID.", 400u16)
-            }
-            cat = first
+            let cat_ok = first == 0i64 || category_exists(mut db, first)?
+            cat = if cat_ok { first } else { 0i64 }
         } else if !is_json {
             let raw = form_get(pairs, "categories")
             if raw.len() > 0u64 {
                 let first = parse_uint(raw)
-                if first != 0i64 && !category_exists(mut db, first)? {
-                    return rest_invalid_param("categories", "rest_term_invalid", "Invalid category ID.", 400u16)
-                }
-                cat = first
+                let cat_ok = first == 0i64 || category_exists(mut db, first)?
+                cat = if cat_ok { first } else { 0i64 }
             }
         }
     }
@@ -978,7 +974,11 @@ fn rest_users(
                 let u = rows[i].user.clone()
                 let mut_ok = true
                 if search.len() > 0u64 {
-                    let hay = std.text.ascii_lower_str("${u.login} ${u.display_name} ${u.email}")
+                    let hay = if is_admin_viewer {
+                        std.text.ascii_lower_str("${u.login} ${u.display_name} ${u.email}")
+                    } else {
+                        std.text.ascii_lower_str("${u.login} ${u.display_name}")
+                    }
                     if !hay.contains(search_c) { mut_ok = false }
                 }
                 if mut_ok { mut_list.push(u) }
@@ -1141,8 +1141,10 @@ fn rest_posts(
         if method is .Get {
             let status = form_get(pairs, "status")
             let mut_status = status.clone()
-            if !editor || status.len() == 0u64 || status == "any" {
+            if !editor || status.len() == 0u64 {
                 mut_status = "publish"
+            } else if status == "any" {
+                mut_status = ""
             }
             let search = std.text.ascii_lower_str(form_get(pairs, "search"))
             let all = list_admin_posts(mut db, post_type, mut_status)?

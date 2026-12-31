@@ -268,10 +268,10 @@ test "phase4 REST posts, pages and terms CRUD" {
             assert p4_index(bsb, "\"code\":\"rest_invalid_param\"") >= 0i64
             assert p4_index(bsb, "Invalid parameter(s): status") >= 0i64
             assert p4_index(bsb, "status is not one of publish, future, draft, pending, and private.") >= 0i64
-            // invalid category 400
+            // unknown category does not reject creation; categories is empty
             let bad_cat = p4_rest_json(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"Bad cat\",\"content\":\"x\",\"status\":\"publish\",\"categories\":[9999]}")
-            assert bad_cat.status == 400
-            assert p4_index(p4_body(bad_cat), "Invalid parameter(s): categories") >= 0i64
+            assert bad_cat.status == 201
+            assert p4_index(p4_body(bad_cat), "\"categories\":[]") >= 0i64
             // revisions read requires auth
             let revs_anon = p4_rest_get("", "/wp/v2/posts/${pid}/revisions")
             assert revs_anon.status == 401
