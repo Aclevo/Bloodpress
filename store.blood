@@ -1046,7 +1046,14 @@ pub fn list_posts_by_category(mut db: bsqlite.Database, cat_id: i64) -> Vec<Post
         let rs = db.query_params("SELECT term_id FROM categories WHERE parent_id = ?", [pv_int(cur)])?
         for i in 0..rs.len() {
             match rs.get(i) {
-                .Some(row) => ids.push(cell_i64(row, 0)),
+                .Some(row) => {
+                    let child = cell_i64(row, 0)
+                    let seen = false
+                    for j in 0..ids.len() {
+                        if ids[j] == child { seen = true }
+                    }
+                    if !seen { ids.push(child) }
+                }
                 .None => {}
             }
         }
@@ -1241,7 +1248,29 @@ pub fn create_category(mut db: bsqlite.Database, name: str, slug_input: str, des
 
 pub fn update_category(mut db: bsqlite.Database, id: i64, name: str, slug_input: str, description: str, parent_id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     let slug = generate_term_slug(mut db, "categories", slug_input, name, id)?
-    let pid = if parent_id != id && category_exists(mut db, parent_id)? { parent_id } else { 0i64 }
+    let mut_pid = 0i64
+    if parent_id != id && category_exists(mut db, parent_id)? {
+        let mut_cur = parent_id
+        let cycle = false
+        let steps = 0i64
+        while mut_cur != 0i64 && steps < 1000i64 {
+            if mut_cur == id {
+                cycle = true
+                break
+            }
+            let rs = db.query_params("SELECT parent_id FROM categories WHERE term_id = ?", [pv_int(mut_cur)])?
+            let mut_next = 0i64
+            match rs.get(0) {
+                .Some(row) => { mut_next = cell_i64(row, 0) }
+                .None => { mut_next = 0i64 }
+            }
+            if mut_next == mut_cur { break }
+            mut_cur = mut_next
+            steps = steps + 1i64
+        }
+        if !cycle { mut_pid = parent_id }
+    }
+    let pid = mut_pid
     let _ = db.exec_params(
         "UPDATE categories SET name = ?, slug = ?, description = ?, parent_id = ? WHERE term_id = ?",
         [pv_text(name), pv_text(slug), pv_text(description), pv_int(pid), pv_int(id)],
