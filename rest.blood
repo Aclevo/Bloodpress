@@ -399,7 +399,7 @@ fn rest_match_row(route: str) -> Option<(str, str, str, str)> {
     let rows = rest_route_rows()
     for i in 0..rows.len() {
         let row = rows[i].clone()
-        if rest_row_matches(row.3.clone(), route.clone()) {
+        if rest_row_matches(row.3, route) {
             return Option.Some(row)
         }
     }
