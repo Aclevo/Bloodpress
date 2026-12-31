@@ -90,12 +90,12 @@ fn p6_cookie(headers: str, name: str) -> str {
 fn p6_login() -> str needs { http.App } {
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p6_form([("log", "admin"), ("pwd", "admin123")]))
     assert r.status == 302
-    p6_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    p6_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn p6_rest(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
     let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else if method == "DELETE" { .Delete } else { .Get }
-    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
+    let hdrs = if token.len() > 0u64 { "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
     http.call(m, "/index.php?rest_route=${route}", hdrs, body)
 }
 
@@ -128,7 +128,7 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
         p6_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p6_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 
             // Editor load: title, body classes, fallback, sidebar labels and REST nonce.
             let edit_seed = http.call(.Get, "/wp-admin/post.php?post=1&action=edit", cookie.clone())
@@ -154,11 +154,12 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
             let new_post = http.call(.Get, "/wp-admin/post-new.php", cookie.clone())
             assert new_post.status == 200
             let nph = p6_body(new_post)
-            assert p6_contains(nph, "<title>Add New Post ‹ Bloodpress Lab — Bloodpress</title>")
+            assert p6_contains(nph, "<title>Add Post ‹ Bloodpress Lab — Bloodpress</title>")
+            assert p6_contains(nph, "<h1>Add New Post</h1>")
             assert p6_contains(nph, "post-new-php")
             let new_page = http.call(.Get, "/wp-admin/post-new.php?post_type=page", cookie.clone())
             assert new_page.status == 200
-            assert p6_contains(p6_body(new_page), "<title>Add New Page ‹ Bloodpress Lab — Bloodpress</title>")
+            assert p6_contains(p6_body(new_page), "<title>Add Page ‹ Bloodpress Lab — Bloodpress</title>")
             assert p6_contains(p6_body(new_page), "post-type-page")
 
             // Editor REST reads: 11 templates, 8 parts, 120 patterns, styles, menus and fonts.
@@ -275,7 +276,7 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
             let se = http.call(.Get, "/wp-admin/site-editor.php", cookie.clone())
             assert se.status == 200
             let seh = p6_body(se)
-            assert p6_contains(seh, "<title>Index ‹ Template ‹ Bloodpress Lab ‹ Editor — Bloodpress</title>")
+            assert p6_contains(seh, "<title>Editor ‹ Bloodpress Lab — Bloodpress</title>")
             assert p6_contains(seh, "site-editor-php")
             assert p6_contains(seh, "block-editor-page")
             assert p6_contains(seh, "wp-theme-ipsum")

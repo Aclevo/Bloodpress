@@ -84,17 +84,17 @@ fn p5_header(headers: str, name: str) -> str {
 fn p5_login() -> str needs { http.App } {
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p5_form([("log", "admin"), ("pwd", "admin123")]))
     assert r.status == 302
-    p5_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    p5_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn p5_rest_get(token: str, route: str) -> http.Response needs { http.App } {
-    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n" } else { "" }
+    let hdrs = if token.len() > 0u64 { "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n" } else { "" }
     http.call(.Get, "/index.php?rest_route=${route}", hdrs)
 }
 
 fn p5_rest_json(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
     let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else { .Delete }
-    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
+    let hdrs = if token.len() > 0u64 { "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
     http.call(m, "/index.php?rest_route=${route}", hdrs, body)
 }
 
@@ -176,11 +176,11 @@ test "phase5 anonymous comment moderation flow and forms" {
             assert p5_index(front_before, "Pending anon text") < 0i64
             // admin list shows pending row, counts and menu bubble
             let token = p5_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
             let list = http.call(.Get, "/wp-admin/edit-comments.php", cookie.clone())
             assert list.status == 200
             let lb = p5_body(list)
-            assert p5_index(lb, "<title>Comments ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
+            assert p5_index(lb, "<title>Comments (2) ‹ Bloodpress Lab — Bloodpress</title>") >= 0i64
             assert p5_index(lb, "All <span class=\"count\">(2)</span>") >= 0i64
             assert p5_index(lb, "Mine <span class=\"count\">(0)</span>") >= 0i64
             assert p5_index(lb, "Pending <span class=\"count\">(1)</span>") >= 0i64
@@ -379,8 +379,8 @@ test "phase5 admin comments moderation actions and quick edit" {
         p5_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p5_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
-            let form_hdrs = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let form_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
             let nv = nonce("moderate-comment", 1i64)
             let hold = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Moderate me text\",\"status\":\"hold\"}")
             assert hold.status == 201
@@ -464,8 +464,8 @@ test "phase5 discussion settings defaults save and effects" {
         p5_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p5_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
-            let form_hdrs = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let form_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
             // defaults
             let r = http.call(.Get, "/wp-admin/options-discussion.php", cookie.clone())
             assert r.status == 200

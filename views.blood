@@ -563,6 +563,8 @@ priv fn render_login_ex(
     let notice_html = if error.len() > 0u64 {
         let lost = if error_has_lost { " <a href=\"/wp-login.php?action=lostpassword\">Lost your password?</a>" } else { "" }
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}${lost}</p></div>"
+    } else if notice == "Registration complete. Please check your email." {
+        "<div class=\"notice notice-info message\" id=\"login-message\"><p>Registration complete. Please check your email, then visit the <a href=\"/wp-login.php\">login page</a>.</p></div>"
     } else if notice.len() > 0u64 {
         "<div class=\"notice notice-info\"><p>${esc(notice)}</p></div>"
     } else {
@@ -1368,7 +1370,7 @@ pub fn render_post_form(
     } else {
         if is_page { "Edit Page “${data.title}”" } else { "Edit Post “${data.title}”" }
     }
-    let out = admin_shell(site, if is_new { if is_page { "Add New Page" } else { "Add New Post" } } else { edit_title_label }, user, if is_page { if is_new { "page-new" } else { "pages" } } else { if is_new { "new" } else { "posts" } }, editor_html, 0i64)
+    let out = admin_shell(site, if is_new { if is_page { "Add Page" } else { "Add Post" } } else { edit_title_label }, user, if is_page { if is_new { "page-new" } else { "pages" } } else { if is_new { "new" } else { "posts" } }, editor_html, 0i64)
     let body_cls = if is_new { "post-new-php" } else { "post-php" }
     out.replace("<body class=\"wp-admin wp-core-ui\">", "<body class=\"wp-admin wp-core-ui block-editor-page ${body_cls} post-type-${data.post_type}\">")
 }
@@ -1810,7 +1812,7 @@ pub fn render_install_language() -> str {
     <div class="card">
       <p>Welcome to Bloodpress. Before getting started, select a language for the installation.</p>
       <form method="post" action="?step=1">
-        <label for="language">Select a language</label>
+        <label for="language">Select a default language</label>
         <select name="language" id="language">
         ${locale_options("en_US")}
         </select>
@@ -1827,30 +1829,34 @@ priv fn render_install_details(language: str, title: str, user_name: str, email:
     } else { "" }
     let lang = if language.len() > 0u64 { language.clone() } else { "en_US" }
     let content = """
-    <h1>Information needed</h1>
+    <h1>Welcome</h1>
+    <p>Welcome to the famous five-minute Bloodpress installation process! Just fill in the information below and you'll be on your way to using the most extendable and powerful personal publishing platform in the world.</p>
+    <h2>Information needed</h2>
     ${err_html}
     <div class="card">
       <p>Please provide the following information. Don't worry, you can always change these settings later.</p>
-      <form method="post" action="install.php?step=2">
+      <form id="setup" method="post" action="install.php?step=2" novalidate="novalidate">
         <input type="hidden" name="language" value="${esc(lang)}">
-        <table>
-        <tr><th><label for="weblog_title">Site Title</label></th><td><input type="text" name="weblog_title" id="weblog_title" value="${esc(title)}"></td></tr>
-        <tr><th><label for="user_name">Username</label></th><td><input type="text" name="user_name" id="user_name" value="${esc(user_name)}"><p class="help">Usernames can contain only alphanumeric characters, spaces, underscores, hyphens, periods, and the @ symbol.</p></td></tr>
-        <tr><th><label for="admin_password">Password</label></th><td><input type="password" name="admin_password" id="admin_password" value=""><p class="help">Passwords may be left empty and one will be generated.</p></td></tr>
-        <tr><th><label for="admin_password2">Confirm Password</label></th><td><input type="password" name="admin_password2" id="admin_password2" value=""><label class="check"><input type="checkbox" name="pw_weak" value="1"> Confirm use of weak password</label></td></tr>
-        <tr><th><label for="admin_email">Your Email</label></th><td><input type="email" name="admin_email" id="admin_email" value="${esc(email)}"></td></tr>
-        <tr><th>Search Engine Visibility</th><td><label class="check"><input type="checkbox" name="blog_public" value="0" checked> Discourage search engines from indexing this site</label></td></tr>
+        <table class="form-table" role="presentation">
+        <tr><th scope="row"><label for="weblog_title">Site Title</label></th><td><input name="weblog_title" type="text" id="weblog_title" size="25" value="${esc(title)}"></td></tr>
+        <tr><th scope="row"><label for="user_login">Username</label></th><td><input name="user_name" type="text" id="user_login" size="25" aria-describedby="user-name-desc" value="${esc(user_name)}"><p id="user-name-desc">Usernames can have only alphanumeric characters, spaces, underscores, hyphens, periods, and the @ symbol.</p></td></tr>
+        <tr><th scope="row"><label for="admin_password">Password</label></th><td><input type="password" name="admin_password" id="admin_password" autocomplete="new-password" spellcheck="false" aria-describedby="pass-strength-result admin-password-desc" value=""><p id="admin-password-desc"><span class="description important"><strong>Important:</strong> You will need this password to log in. Please store it in a secure location.</span></p></td></tr>
+        <tr><th scope="row"><label for="admin_password2">Repeat Password</label></th><td><input type="password" name="admin_password2" id="admin_password2" autocomplete="new-password" spellcheck="false" aria-describedby="admin-repeat-password-desc" value=""><p id="admin-repeat-password-desc"><span class="description important">You can leave both password fields empty and one will be auto-generated for you.</span></p></td></tr>
+        <tr class="pw-weak"><th scope="row">Confirm Password</th><td><label><input type="checkbox" name="pw_weak" class="pw-checkbox" value="1"> Confirm use of weak password</label></td></tr>
+        <tr><th scope="row"><label for="admin_email">Your Email</label></th><td><input name="admin_email" type="email" id="admin_email" size="25" aria-describedby="admin-email-desc" value="${esc(email)}"><p id="admin-email-desc">Double-check your email address before continuing.</p></td></tr>
+        <tr><th scope="row">Search engine visibility</th><td><fieldset><legend class="screen-reader-text">Search engine visibility</legend><input name="blog_public" type="checkbox" id="blog_public" aria-describedby="options-site-visibility-description" value="0"><label for="blog_public">Discourage search engines from indexing this site</label><p id="options-site-visibility-description" class="description">It is up to search engines to honor this request.</p></fieldset></td></tr>
         </table>
-        <p><button type="submit" name="submit" value="Install Bloodpress" class="button">Install Bloodpress</button></p>
+        <p class="step"><button type="submit" name="submit" id="submit" value="Install Bloodpress" class="button button-large">Install Bloodpress</button></p>
       </form>
     </div>
     """
     installer_shell("Bloodpress › Installation", content)
 }
 
-pub fn render_install_success(site_title: str, username: str, password: str, generated: bool) -> str {
+pub fn render_install_success(site_title: str, username: str, generated: bool) -> str {
+    let _ = site_title
     let pw_line = if generated {
-        "Your generated password is shown below."
+        "Your password was auto-generated."
     } else {
         "Your chosen password."
     }
@@ -1858,11 +1864,11 @@ pub fn render_install_success(site_title: str, username: str, password: str, gen
     <h1>Success!</h1>
     <div class="card">
       <p>Bloodpress has been installed. Thank you, and enjoy!</p>
-      <table>
+      <table class="form-table install-success">
         <tr><th>Username</th><td>${esc(username)}</td></tr>
-        <tr><th>Password</th><td>${esc(password)}<p class="help">${esc(pw_line)}</p></td></tr>
+        <tr><th>Password</th><td><p><em>${esc(pw_line)}</em></p></td></tr>
       </table>
-      <p><a class="button" href="/wp-login.php" style="display:inline-block;text-decoration:none;">Log In</a></p>
+      <p class="step"><a class="button" href="/wp-login.php" style="display:inline-block;text-decoration:none;">Log In</a></p>
     </div>
     """
     installer_shell("Bloodpress › Installation", content)
@@ -1909,25 +1915,36 @@ pub fn render_lost_password(site: str, error: str, notice: str) -> str {
     auth_shell(site, doc_title, content)
 }
 
-pub fn render_register(site: str, error: str) -> str {
-    let msg = if error.len() > 0u64 {
-        "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+pub fn render_register(site: str, errors: Vec<str>) -> str {
+    let msg = if errors.len() == 1u64 {
+        let e = match errors.get_view(0) { .Some(v) => v.to_owned(), .None => "" }
+        "<div class=\"notice notice-error\" id=\"login_error\"><p><strong>Error:</strong> ${e}</p></div>"
+    } else if errors.len() > 1u64 {
+        let items: str = ""
+        for i in 0..errors.len() {
+            match errors.get_view(i) {
+                .Some(e) => items.push("<li><strong>Error:</strong> ${e}</li>"),
+                .None => {},
+            }
+        }
+        "<div class=\"notice notice-error\" id=\"login_error\"><ul class=\"login-error-list\">${items}</ul></div>"
     } else { "" }
     let doc_title = "Registration Form ‹ ${esc(site)} — Bloodpress"
     let content = """
+    <div class="notice notice-info message register"><p>Register For This Site</p></div>
     ${msg}
     <h1>Registration Form</h1>
-    <form name="registerform" id="registerform" action="/wp-login.php?action=register" method="post">
+    <form name="registerform" id="registerform" action="/wp-login.php?action=register" method="post" novalidate="novalidate">
       <label for="user_login">Username</label>
-      <input type="text" name="user_login" id="user_login" class="input" value="" size="20" autocapitalize="off">
+      <input type="text" name="user_login" id="user_login" class="input ltr" value="" size="20" autocapitalize="off" autocomplete="username" required="required">
       <label for="user_email">Email</label>
-      <input type="email" name="user_email" id="user_email" class="input" value="" size="25" autocapitalize="off">
+      <input type="email" name="user_email" id="user_email" class="input" value="" size="25" autocomplete="email" required="required">
       <input type="hidden" name="redirect_to" value="">
-      <p>Registration confirmation will be emailed to you.</p>
+      <p id="reg_passmail">Registration confirmation will be emailed to you.</p>
       <input type="submit" name="wp-submit" id="wp-submit" class="button" value="Register">
     </form>
     <p class="below"><a href="/wp-login.php">Log in</a> | <a href="/wp-login.php?action=lostpassword">Lost your password?</a></p>
-    <p class="below"><a href="/">← Back to ${esc(site)}</a></p>
+    <p class="below"><a href="/">← Go to ${esc(site)}</a></p>
     """
     auth_shell(site, doc_title, content)
 }
@@ -2842,7 +2859,8 @@ pub fn render_comments_screen(
     <div style="margin-top:10px;"><select name="action2" form=""><option value="-1">Bulk actions</option></select></div>
     """
     let content = "<h1>Comments</h1>\n${notice_html}${toolbar}${edit_card}${table}"
-    admin_shell(site, "Comments", user, "comments", content, count_pending)
+    let title = if comments.len() > 0u64 { "Comments (${comments.len()})" } else { "Comments" }
+    admin_shell(site, title, user, "comments", content, count_pending)
 }
 
 pub struct DiscussionSettings {
@@ -3574,9 +3592,8 @@ pub fn render_site_editor(site: str, user: User) -> str {
     </div>
     <script>${site_editor_js()}</script>
     """
-    let out = admin_shell(site, "Site Editor", user, "", content, 0i64)
-    let titled = out.replace("<title>Site Editor ‹ ${esc(site)} — Bloodpress</title>", "<title>Index ‹ Template ‹ ${esc(site)} ‹ Editor — Bloodpress</title>")
-    titled.replace("<body class=\"wp-admin wp-core-ui\">", "<body class=\"wp-admin wp-core-ui site-editor-php block-editor-page wp-theme-ipsum\">")
+    let out = admin_shell(site, "Editor", user, "", content, 0i64)
+    out.replace("<body class=\"wp-admin wp-core-ui\">", "<body class=\"wp-admin wp-core-ui site-editor-php block-editor-page wp-theme-ipsum\">")
 }
 
 pub fn site_editor_js() -> str {

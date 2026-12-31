@@ -83,11 +83,11 @@ fn p3_login_cookie() -> str needs { http.App } {
     let body = p3_form([("log", "admin"), ("pwd", "admin123")])
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", body)
     assert r.status == 302
-    p3_extract_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    p3_extract_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn p3_cookie(token: str) -> str {
-    "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+    "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 }
 
 fn p3_id_from_location(r: http.Response) -> i64 {
@@ -249,6 +249,9 @@ test "phase3 post lifecycle and visibility rules" {
             assert p3_index(ah, "name=\"post_password\"") >= 0i64
             assert p3_index(ah, "Secret marker body") < 0i64
 
+            let pp_get = http.call(.Get, "/wp-login.php?action=postpass", "")
+            assert pp_get.status == 200
+            assert p3_index(pp_get.headers, "wordpress_test_cookie=") >= 0i64
             let wrong_body = p3_form([("post_password", "wrong"), ("redirect_to", "/?p=${protected_id}")])
             let wrong = http.call(.Post, "/wp-login.php?action=postpass", "Content-Type: application/x-www-form-urlencoded", wrong_body)
             assert wrong.status == 302
@@ -258,11 +261,11 @@ test "phase3 post lifecycle and visibility rules" {
             }
             let wh = wrong.headers
             assert p3_index(wh, "wordpress_test_cookie=") >= 0i64
-            assert p3_index(wh, "wp-postpass_bloodpress=") >= 0i64
+            assert p3_index(wh, "${postpass_cookie_name(DEFAULT_SITEURL)}=") >= 0i64
             assert p3_index(wh, "Path=/") >= 0i64
-            let wrong_cookie = p3_extract_cookie(wh, "wp-postpass_bloodpress")
+            let wrong_cookie = p3_extract_cookie(wh, postpass_cookie_name(DEFAULT_SITEURL))
             assert wrong_cookie.len() > 10u64
-            let still_locked = http.call(.Get, "/?p=${protected_id}", "Cookie: wp-postpass_bloodpress=${wrong_cookie}\r\n")
+            let still_locked = http.call(.Get, "/?p=${protected_id}", "Cookie: ${postpass_cookie_name(DEFAULT_SITEURL)}=${wrong_cookie}\r\n")
             assert still_locked.status == 200
             assert p3_index(p3_body(still_locked), "Secret marker body") < 0i64
             assert p3_index(p3_body(still_locked), "This content is password-protected.") >= 0i64
@@ -270,8 +273,8 @@ test "phase3 post lifecycle and visibility rules" {
             let right_body = p3_form([("post_password", "open-sesame"), ("redirect_to", "/?p=${protected_id}")])
             let right = http.call(.Post, "/wp-login.php?action=postpass", "Content-Type: application/x-www-form-urlencoded", right_body)
             assert right.status == 302
-            let right_cookie = p3_extract_cookie(right.headers, "wp-postpass_bloodpress")
-            let unlocked = http.call(.Get, "/?p=${protected_id}", "Cookie: wp-postpass_bloodpress=${right_cookie}\r\n")
+            let right_cookie = p3_extract_cookie(right.headers, postpass_cookie_name(DEFAULT_SITEURL))
+            let unlocked = http.call(.Get, "/?p=${protected_id}", "Cookie: ${postpass_cookie_name(DEFAULT_SITEURL)}=${right_cookie}\r\n")
             assert unlocked.status == 200
             let uh = p3_body(unlocked)
             assert p3_index(uh, "Secret marker body") >= 0i64
@@ -454,6 +457,8 @@ test "phase3 pages hierarchy, terms, archives and search" {
             let author_arch = http.call(.Get, "/?author=1")
             assert author_arch.status == 200
             assert p3_index(p3_body(author_arch), "Spec Probe Post") >= 0i64
+            assert p3_index(p3_body(author_arch), "<title>admin – Bloodpress Lab</title>") >= 0i64
+            assert p3_index(p3_body(author_arch), "Author: admin") >= 0i64
             assert p3_index(p3_body(author_arch), "author-1") >= 0i64
             // users list post count link
             let users_html = p3_body(http.call(.Get, "/wp-admin/users.php", cookie.clone()))
@@ -516,7 +521,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
             let _ = http.call(.Post, "/wp-admin/user-new.php", "${cookie}Content-Type: application/x-www-form-urlencoded", sub_body)
             let sub_login = p3_form([("log", "rsub"), ("pwd", "rsubpass")])
             let subr = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", sub_login)
-            let sub_token = p3_extract_cookie(subr.headers, "wordpress_logged_in_bloodpress")
+            let sub_token = p3_extract_cookie(subr.headers, session_cookie_name(DEFAULT_SITEURL))
             assert http.call(.Get, "/wp-admin/options-reading.php", p3_cookie(sub_token)).status == 403
 
             // create extra posts

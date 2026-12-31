@@ -41,8 +41,17 @@ fn set_cookie(name: str, value: str, path: str, http_only: bool, max_age: i64) -
 }
 
 fn request_user(mut db: bsqlite.Database, req: http.Request) -> Option<User> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), SESSION_COOKIE) ?? ""
+    let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+    let name = session_cookie_name(site_url)
+    let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), name) ?? ""
     user_from_token(mut db, token)?
+}
+
+fn request_origin(req: http.Request) -> str {
+    let host = req.header("Host") ?? "127.0.0.1:8080"
+    let proto = req.header("X-Forwarded-Proto") ?? ""
+    let scheme = if std.text.ascii_lower_str(proto.trim().clone()) == "https" { "https" } else { "http" }
+    "${scheme}://${host}"
 }
 
 fn is_admin_option(user: Option<User>) -> bool {
@@ -128,7 +137,9 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
     let site = site_title(mut db)?
     let (admin_bar, logged) = front_admin_bar(mut db, user, post.id)?
     let nav = front_nav(mut db)?
-    let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), POSTPASS_COOKIE) ?? ""
+    let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+    let pp_name = postpass_cookie_name(site_url)
+    let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), pp_name) ?? ""
     let locked = post.password.len() > 0u64 && !admin && !post_password_matches(post.password, cookie_val)
     let tags = list_post_tags(mut db, post.id)?
     let comments_html = ""
@@ -235,17 +246,19 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
                 .Some(ep) => {
                     let embed_user = request_user(mut db, req)?
                     let embed_admin = is_admin_option(embed_user)
-                    let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), POSTPASS_COOKIE) ?? ""
+                    let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+                    let pp_name = postpass_cookie_name(site_url)
+                    let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), pp_name) ?? ""
                     let unlocked = ep.password.len() == 0u64 || embed_admin || post_password_matches(ep.password.clone(), cookie_val)
                     if (ep.status == "publish" && unlocked) || (ep.status == "private" && embed_admin) {
-                        return html_response(200, render_embed_post(site, ep))
+                        return html_response(200, render_embed_post(site, ep)).with_added_header("X-WP-Embed", "true")
                     }
                     return not_found(req, mut db)?
                 }
                 .None => {}
             }
         }
-        return html_response(200, render_embed_site(site))
+        return html_response(200, render_embed_site(site)).with_added_header("X-WP-Embed", "true")
     }
     let page_id = form_get(pairs, "page_id")
     if page_id.len() > 0u64 {
@@ -322,7 +335,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(author) = uopt else { return not_found(req, mut db)? }
         let all = list_posts_by_author(mut db, author_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "Author: ${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav))?)
+        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav))?)
     }
     let show_on_front = get_option(mut db, "show_on_front", "posts")?
     if show_on_front == "page" {
@@ -373,6 +386,8 @@ fn handle_login_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
         "You are now logged out."
     } else if form_get(pairs, "registration") == "disabled" {
         "Error: User registration is currently not allowed."
+    } else if form_get(pairs, "checkemail") == "registered" {
+        "Registration complete. Please check your email."
     } else {
         ""
     }
@@ -415,11 +430,15 @@ fn handle_login_post(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.R
                     "/wp-admin/"
                 }
                 let res = redirect_response(target)
-                let c1 = set_cookie(SESSION_COOKIE, token.clone(), "/", true, lifetime)
-                let c2 = set_cookie(AUTH_COOKIE, token.clone(), "/wp-admin", true, lifetime)
-                let c3 = set_cookie(AUTH_COOKIE, token.clone(), AUTH_COOKIE_PLUGINS_PATH, true, lifetime)
+                let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+                let session_name = session_cookie_name(site_url.clone())
+                let auth_name = auth_cookie_name(site_url)
+                let c1 = set_cookie(session_name, token.clone(), "/", true, lifetime)
+                let c2 = set_cookie(auth_name.clone(), token.clone(), "/wp-admin", true, lifetime)
+                let c3 = set_cookie(auth_name, token.clone(), AUTH_COOKIE_PLUGINS_PATH, true, lifetime)
                 let c4 = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
-                res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2).with_added_header("Set-Cookie", c3).with_added_header("Set-Cookie", c4)
+                let c5 = set_cookie("wp-settings-time-${acc.user.id}", "${now_secs()}", "/", false, 31536000i64)
+                res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2).with_added_header("Set-Cookie", c3).with_added_header("Set-Cookie", c4).with_added_header("Set-Cookie", c5)
             } else {
                 let err = "Error: The password you entered for the username ${ident_clean} is incorrect."
                 html_response(200, render_login(site, err, true, "", redirect_to))
@@ -440,13 +459,17 @@ fn handle_logout(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Data
         .Some(u) => {
             let good = logout_nonce(u.id)
             if given == good {
-                let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), SESSION_COOKIE) ?? ""
+                let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+                let session_name = session_cookie_name(site_url.clone())
+                let auth_name = auth_cookie_name(site_url)
+                let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), session_name.clone()) ?? ""
                 delete_session(mut db, token)?
                 let res = redirect_response("/wp-login.php?loggedout=true&wp_lang=en_US")
-                let c1 = set_cookie(SESSION_COOKIE, "", "/", true, 0i64)
-                let c2 = set_cookie(AUTH_COOKIE, "", "/wp-admin", true, 0i64)
-                let c3 = set_cookie(AUTH_COOKIE, "", AUTH_COOKIE_PLUGINS_PATH, true, 0i64)
-                return res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2).with_added_header("Set-Cookie", c3)
+                let c1 = set_cookie(session_name, "", "/", true, 0i64)
+                let c2 = set_cookie(auth_name.clone(), "", "/wp-admin", true, 0i64)
+                let c3 = set_cookie(auth_name, "", AUTH_COOKIE_PLUGINS_PATH, true, 0i64)
+                let c4 = set_cookie("wp-settings-time-${u.id}", "", "/", false, 0i64)
+                return res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2).with_added_header("Set-Cookie", c3).with_added_header("Set-Cookie", c4)
             }
             html_response(403, render_logout_confirm(site, good))
         }
@@ -462,7 +485,9 @@ fn handle_postpass(req: http.Request, mut db: bsqlite.Database) -> http.Response
     let target = safe_front_redirect(redirect_to)
     let res = redirect_response(target)
     let hash = postpass_hash(pwd)
-    let c1 = set_cookie(POSTPASS_COOKIE, hash, "/", true, 86400i64)
+    let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+    let pp_name = postpass_cookie_name(site_url)
+    let c1 = set_cookie(pp_name, hash, "/", true, 86400i64)
     let c2 = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
     let _ = site_title(mut db)?
     res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2)
@@ -484,12 +509,40 @@ fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http
     }
 }
 
-fn handle_register(mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+fn handle_register(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     if !registration_enabled(mut db)? {
         return redirect_response("/wp-login.php?registration=disabled")
     }
     let site = site_title(mut db)?
-    html_response(200, render_register(site, ""))
+    if http.Request.method(req) is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        let login = form_get(bpairs, "user_login").trim().clone()
+        let email = form_get(bpairs, "user_email").trim().clone()
+        let errors: Vec<str> = Vec.new()
+        if login.len() == 0u64 {
+            errors.push("Please enter a username.")
+        } else if login_exists(mut db, login.clone())? {
+            errors.push("This username is already registered. Please choose another one.")
+        }
+        if email.len() == 0u64 {
+            errors.push("Please type your email address.")
+        } else if !is_valid_email(email.clone()) {
+            errors.push("The email address is not correct.")
+        } else if email_exists(mut db, email.clone())? {
+            errors.push("This email address is already registered. <a href=\"/wp-login.php\">Log in</a> with this address or choose another one.")
+        }
+        if !errors.is_empty() {
+            return html_response(200, render_register(site, errors))
+        }
+        let role = get_option(mut db, "default_role", "subscriber")?
+        let final_role = if is_valid_role(role.clone()) { role } else { "subscriber" }
+        let password = random_password()?
+        let _ = create_user(mut db, login.clone(), email.clone(), password, login.clone(), final_role, "", "", "", "")?
+        let c = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
+        return redirect_response("/wp-login.php?checkemail=registered").with_added_header("Set-Cookie", c)
+    }
+    html_response(200, render_register(site, Vec.new()))
 }
 
 fn guard_admin(req: http.Request, mut db: bsqlite.Database) -> Option<User> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -2838,12 +2891,13 @@ fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlit
     let generated = p1.len() == 0u64
     let password = if generated { random_password()? } else { p1.clone() }
     let public_val = if discourage { "0" } else { "1" }
-    let installed = install_site(mut db, title.trim(), user_name.trim(), email.trim(), password.clone(), public_val)?
+    let origin = request_origin(req)
+    let installed = install_site(mut db, title.trim(), user_name.trim(), email.trim(), password.clone(), public_val, origin)?
     if !installed {
         return redirect_response("/wp-admin/")
     }
     let site = site_title(mut db)?
-    html_response(200, render_install_success(site, user_name.trim(), password, generated))
+    html_response(200, render_install_success(site, user_name.trim(), generated))
 }
 
 fn handle_install_get(req: http.Request, pairs: Vec<(str, str)>) -> http.Response {
@@ -2914,7 +2968,8 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
             if method is .Post {
                 return handle_postpass(req, mut db)?
             }
-            return redirect_response("/")
+            let c = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
+            return html_response(200, "").with_added_header("Set-Cookie", c)
         }
         if action == "lostpassword" {
             if method is .Post {
@@ -2925,7 +2980,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
             return html_response(200, render_lost_password(site_title(mut db)?, "", ""))
         }
         if action == "register" {
-            return handle_register(mut db)?
+            return handle_register(req, pairs, mut db)?
         }
         if method is .Post {
             let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""

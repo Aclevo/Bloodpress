@@ -219,7 +219,7 @@ async function main() {
 
     // 7. Pages parent and child
     await navigate(`${base}/wp-admin/post-new.php?post_type=page`);
-    assert((await evaluate('document.title')).startsWith('Add New Page'), 'new page title');
+    assert((await evaluate('document.title')).startsWith('Add Page'), 'new page title');
     await evaluate(`
       document.querySelector('#title').value = 'Browser Parent Page';
       document.querySelector('#content').value = 'Parent page body';
