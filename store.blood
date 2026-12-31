@@ -116,7 +116,11 @@ pub fn parse_uint(s: str) -> i64 {
     for i in 0..t.len() {
         let b: u8 = t.byte(i)
         if b >= 48u8 && b <= 57u8 {
-            n = n * 10i64 + (b - 48u8).to_i64()
+            let d = (b - 48u8).to_i64()
+            if n > 922337203685477580i64 || (n == 922337203685477580i64 && d > 7i64) {
+                return 9223372036854775807i64
+            }
+            n = n * 10i64 + d
         } else {
             break
         }
