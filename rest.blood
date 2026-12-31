@@ -579,12 +579,51 @@ fn user_json(mut db: bsqlite.Database, u: User, include_email: bool) -> str need
     "{\"id\":${u.id},\"name\":\"${json_esc(u.display_name)}\",\"url\":\"${json_esc(u.url)}\",\"description\":\"${json_esc(u.description)}\",\"link\":\"${json_esc(home)}/?author=${u.id}\",\"slug\":\"${json_esc(u.login)}\",\"avatar_urls\":{\"24\":\"${json_esc(home)}/wp-content/uploads/avatar-24.png\",\"48\":\"${json_esc(home)}/wp-content/uploads/avatar-48.png\",\"96\":\"${json_esc(home)}/wp-content/uploads/avatar-96.png\"},\"roles\":[\"${u.role}\"],\"first_name\":\"${json_esc(u.first_name)}\",\"last_name\":\"${json_esc(u.last_name)}\",\"username\":\"${json_esc(u.login)}\"${email}}"
 }
 
+fn strip_file_ext(s: str) -> str {
+    let last = -1i64
+    for i in 0..s.len() {
+        if s.byte(i) == 46u8 {
+            last = i.to_i64()
+        }
+    }
+    if last <= 0i64 {
+        return s.clone()
+    }
+    s[0..last.to_u64()].clone()
+}
+
+fn base_file_name(p: str) -> str {
+    let last = -1i64
+    for i in 0..p.len() {
+        if p.byte(i) == 47u8 {
+            last = i.to_i64()
+        }
+    }
+    if last >= 0i64 {
+        return p[last.to_u64() + 1u64..].clone()
+    }
+    p.clone()
+}
+
 fn attachment_json(mut db: bsqlite.Database, a: Attachment) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let home = home_url(mut db)?
     let src = "${home}/wp-content/uploads/${a.file}"
     let meta = if a.meta.len() > 0u64 { a.meta.clone() } else { "{}" }
     let mtype = media_type_of(a.mime.clone())
-    "{\"id\":${a.id},\"date\":\"${iso_date(a.date_utc)}\",\"date_gmt\":\"${iso_date(a.date_utc)}\",\"guid\":{\"rendered\":\"${json_esc(src.clone())}\"},\"modified\":\"${iso_date(a.modified_utc)}\",\"modified_gmt\":\"${iso_date(a.modified_utc)}\",\"slug\":\"${json_esc(a.slug)}\",\"status\":\"inherit\",\"type\":\"attachment\",\"link\":\"${json_esc(src.clone())}\",\"title\":{\"rendered\":\"${json_esc(a.title)}\"},\"author\":${a.author_id},\"caption\":{\"rendered\":\"${json_esc(a.caption)}\"},\"description\":{\"rendered\":\"${json_esc(a.caption)}\"},\"alt_text\":\"${json_esc(a.alt)}\",\"media_type\":\"${mtype}\",\"mime_type\":\"${a.mime}\",\"media_details\":${meta},\"source_url\":\"${json_esc(src)}\",\"post\":${a.parent_id},\"meta\":[]}"
+    let clean_slug = strip_file_ext(a.slug.clone())
+    let fname = base_file_name(a.file.clone())
+    let attach_link = "${home}/?attachment_id=${a.id}"
+    let self_href = "${home}/index.php?rest_route=/wp/v2/media/${a.id}"
+    let desc_html = if mtype == "image" {
+        let alt_attr = a.alt.clone().replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#039;")
+        "<p class=\"attachment\"><a href='${src}'><img loading=\"lazy\" decoding=\"async\" width=\"${a.width}\" height=\"${a.height}\" src=\"${src}\" class=\"attachment-medium size-medium\" alt=\"${alt_attr}\" /></a></p>\n"
+    } else {
+        "<p class=\"attachment\"><a href='${src}'>${fname}</a></p>\n"
+    }
+    let post_val = if a.parent_id > 0i64 { "${a.parent_id}" } else { "null" }
+    let links = "{\"self\":[{\"href\":\"${json_esc(self_href.clone())}\",\"targetHints\":{\"allow\":[\"GET\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]}}],\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/media\"}],\"about\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/types/attachment\"}],\"author\":[{\"embeddable\":true,\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/users/${a.author_id}\"}],\"replies\":[{\"embeddable\":true,\"href\":\"${json_esc(home)}/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&post=${a.id}\"}],\"wp:action-unfiltered-html\":[{\"href\":\"${json_esc(self_href.clone())}\"}],\"wp:action-assign-author\":[{\"href\":\"${json_esc(self_href)}\"}],\"curies\":[{\"name\":\"wp\",\"href\":\"https://api.w.org/{rel}\",\"templated\":true}]}"
+    let caption_esc = json_esc(a.caption)
+    "{\"id\":${a.id},\"date\":\"${iso_date(a.date_utc)}\",\"date_gmt\":\"${iso_date(a.date_utc)}\",\"guid\":{\"rendered\":\"${json_esc(src.clone())}\",\"raw\":\"${json_esc(src.clone())}\"},\"modified\":\"${iso_date(a.modified_utc)}\",\"modified_gmt\":\"${iso_date(a.modified_utc)}\",\"slug\":\"${json_esc(clean_slug.clone())}\",\"status\":\"inherit\",\"type\":\"attachment\",\"link\":\"${json_esc(attach_link.clone())}\",\"title\":{\"raw\":\"${json_esc(a.title.clone())}\",\"rendered\":\"${json_esc(a.title)}\"},\"author\":${a.author_id},\"featured_media\":0,\"comment_status\":\"open\",\"ping_status\":\"closed\",\"template\":\"\",\"meta\":[],\"permalink_template\":\"${json_esc(attach_link)}\",\"generated_slug\":\"${json_esc(clean_slug)}\",\"class_list\":[\"post-${a.id}\",\"attachment\",\"type-attachment\",\"status-inherit\",\"hentry\"],\"description\":{\"raw\":\"\",\"rendered\":\"${json_esc(desc_html)}\"},\"caption\":{\"raw\":\"${caption_esc.clone()}\",\"rendered\":\"${caption_esc}\"},\"alt_text\":\"${json_esc(a.alt)}\",\"media_type\":\"${mtype}\",\"mime_type\":\"${a.mime}\",\"media_details\":${meta},\"post\":${post_val},\"edit_root\":0,\"source_url\":\"${json_esc(src)}\",\"missing_image_sizes\":[],\"filename\":\"${json_esc(fname)}\",\"filesize\":${a.filesize},\"exif_orientation\":1,\"image_output_format\":null,\"image_save_progressive\":false,\"image_quality\":{\"default\":82,\"sizes\":[]},\"_links\":${links}}"
 }
 
 fn is_json_req(req: http.Request) -> bool {
@@ -1399,15 +1438,30 @@ fn rest_media(
             match res {
                 UploadResult.Ok { id } => {
                     let home = home_url(mut db)?
+                    let rn = nonce("wp_rest", u.id)
                     match get_attachment(mut db, id)? {
-                        .Some(a) => return rest_json(201u16, attachment_json(mut db, a)?).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/media/${id}"),
-                        .None => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", ""),
+                        .Some(a) => return rest_json(201u16, attachment_json(mut db, a)?)
+                            .with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/media/${id}")
+                            .with_added_header("X-WP-Upload-Attachment-ID", "${id}")
+                            .with_added_header("Allow", "GET, POST")
+                            .with_added_header("X-WP-Nonce", rn),
+                        .None => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", "")
+                            .with_added_header("Allow", "GET, POST")
+                            .with_added_header("X-WP-Nonce", rn),
                     }
                 }
-                UploadResult.BadType => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", ""),
-                UploadResult.TooBig => return rest_error(413u16, "rest_upload_file_too_big", "The uploaded file exceeds the maximum upload size of 2 MB.", ""),
-                UploadResult.BadName => return rest_error(400u16, "rest_upload_sideload_error", "Invalid file name.", ""),
-                UploadResult.WriteFail { message } => return rest_error(500u16, "rest_upload_sideload_error", message, ""),
+                UploadResult.BadType => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", "")
+                    .with_added_header("Allow", "GET, POST")
+                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
+                UploadResult.TooBig => return rest_error(413u16, "rest_upload_file_too_big", "The uploaded file exceeds the maximum upload size of 2 MB.", "")
+                    .with_added_header("Allow", "GET, POST")
+                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
+                UploadResult.BadName => return rest_error(400u16, "rest_upload_sideload_error", "Invalid file name.", "")
+                    .with_added_header("Allow", "GET, POST")
+                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
+                UploadResult.WriteFail { message } => return rest_error(500u16, "rest_upload_sideload_error", message, "")
+                    .with_added_header("Allow", "GET, POST")
+                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
             }
         }
         return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
