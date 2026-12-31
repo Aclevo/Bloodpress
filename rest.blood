@@ -195,6 +195,45 @@ pub fn json_has(body: str, key: str) -> bool {
     }
 }
 
+pub fn json_syntax_ok(s: str) -> bool {
+    let t = s.trim()
+    if t.len() == 0u64 { return true }
+    let first = t.byte(0u64)
+    if first != 123u8 && first != 91u8 { return false }
+    let mut_brace: i64 = 0i64
+    let mut_square: i64 = 0i64
+    let in_str = false
+    let esc = false
+    for i in 0..t.len() {
+        let b: u8 = t.byte(i)
+        if in_str {
+            if esc {
+                esc = false
+            } else if b == 92u8 {
+                esc = true
+            } else if b == 34u8 {
+                in_str = false
+            } else if b < 32u8 {
+                return false
+            }
+        } else if b == 34u8 {
+            in_str = true
+        } else if b == 123u8 {
+            mut_brace = mut_brace + 1i64
+        } else if b == 125u8 {
+            mut_brace = mut_brace - 1i64
+            if mut_brace < 0i64 { return false }
+        } else if b == 91u8 {
+            mut_square = mut_square + 1i64
+        } else if b == 93u8 {
+            mut_square = mut_square - 1i64
+            if mut_square < 0i64 { return false }
+        }
+    }
+    !in_str && mut_brace == 0i64 && mut_square == 0i64
+}
+
+
 pub fn json_str(body: str, key: str) -> Option<str> {
     match json_raw(body, key) {
         .Some(v) => {
@@ -609,6 +648,9 @@ fn rest_save_post(
 ) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let is_json = is_json_req(req)
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    if is_json && body.trim().len() > 0u64 && !json_syntax_ok(body) {
+        return rest_error(400u16, "rest_invalid_json", "Invalid JSON body passed.", "")
+    }
     let is_page = post_type == "page"
     let ex_title = match existing { .Some(p) => p.title.clone(), .None => "" }
     let ex_content = match existing { .Some(p) => p.content.clone(), .None => "" }
@@ -2024,6 +2066,9 @@ fn rest_comments(
 ) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let is_json = is_json_req(req)
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    if is_json && !(method is .Get) && body.trim().len() > 0u64 && !json_syntax_ok(body) {
+        return rest_error(400u16, "rest_invalid_json", "Invalid JSON body passed.", "")
+    }
     let is_anon = match auth { RestAuth.Anon => true, _ => false }
     let is_mod = can_moderate_comments(user.clone())
     if segs.len() == 3u64 {
