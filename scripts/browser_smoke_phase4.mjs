@@ -139,8 +139,13 @@ async function main() {
     let r = await evaluate(`fetch('/index.php?rest_route=/', {headers: {'X-WP-Nonce': ${JSON.stringify(nonce)}}}).then(async x => ({status: x.status, text: await x.text()}))`);
     assert(r.status === 200 && r.text && r.text.includes('"namespaces":["oembed/1.0","wp/v2","wp-site-health/v1","wp-block-editor/v1","wp-abilities/v1"]'), 'REST root namespaces ' + JSON.stringify(r).slice(0, 300));
     assert(r.text.includes('"/wp/v2/posts"') && r.text.includes('"/batch/v1"'), 'REST root route families');
-    r = await evaluate(`fetch('/index.php?rest_route=/wp/v2/posts', {method: 'OPTIONS'}).then(async x => ({status: x.status, text: await x.text()}))`);
-    assert(r.status === 200 && r.text.includes('"per_page"') && r.text.includes('"namespace":"wp/v2"'), 'OPTIONS route doc');
+    assert(r.text.includes('"/wp/v2/search"') && r.text.includes('"/wp/v2/view-config"') && r.text.includes('"/wp-block-editor/v1/url-details"') && r.text.includes('"/oembed/1.0/proxy"') && r.text.includes('"/wp/v2/templates/lookup"'), 'REST root new routes');
+    r = await evaluate(`fetch('/index.php?rest_route=/wp/v2/posts', {method: 'OPTIONS'}).then(async x => ({status: x.status, allow: x.headers.get('allow'), text: await x.text()}))`);
+    assert(r.status === 200 && r.text.includes('"per_page"') && r.text.includes('"namespace":"wp/v2"') && r.text.includes('"endpoints"') && (r.allow || '').includes('GET'), 'OPTIONS route doc');
+    r = await evaluate(`fetch('/index.php?rest_route=/oembed/1.0/proxy', {credentials: 'omit'}).then(async x => ({status: x.status, text: await x.text()}))`);
+    assert(r.status === 400 && r.text.includes('rest_missing_callback_param') && r.text.includes('Missing parameter(s): url'), 'oEmbed proxy missing url 400');
+    r = await evaluate(`fetch('/index.php?rest_route=/wp/v2/view-config', {credentials: 'omit'}).then(async x => ({status: x.status, text: await x.text()}))`);
+    assert(r.status === 400 && r.text.includes('Missing parameter(s): kind, name'), 'view-config validation');
 
     // 3. Public and private access
     r = await evaluate(`fetch('/index.php?rest_route=/wp/v2/settings', {credentials: 'omit'}).then(async x => ({status: x.status, text: await x.text()}))`);
@@ -151,6 +156,7 @@ async function main() {
     // 4. Settings validation and clamp
     r = await rest('GET', '/wp/v2/settings', null);
     assert(r.status === 200 && r.text.includes('"title":"Bloodpress Lab"') && r.text.includes('"posts_per_page":10'), 'settings read');
+    assert(r.headers['x-wp-nonce'] && r.headers['x-wp-nonce'].length === 12 && r.headers['allow'] === 'GET, POST, PUT, PATCH' && r.headers['x-robots-tag'] === 'noindex', 'authenticated REST headers');
     r = await rest('POST', '/wp/v2/settings', JSON.stringify({ email: 'bad-email' }));
     assert(r.status === 400 && r.text.includes('rest_invalid_email') && r.text.includes('Invalid email address.'), 'settings bad email 400');
     r = await rest('POST', '/wp/v2/settings', JSON.stringify({ posts_per_page: 0 }));
@@ -170,6 +176,13 @@ async function main() {
     assert(r.status === 200 && r.text.includes('Browser REST Post Edited'), 'REST post update');
     r = await rest('GET', `/wp/v2/posts/${postId}/revisions`, null);
     assert(r.status === 200 && r.text.includes('"parent":' + postId), 'REST revisions read');
+    r = await rest('PUT', `/wp/v2/posts/${postId}`, JSON.stringify({ status: 'trash' }));
+    assert(r.status === 200 && r.text.includes('"status":"trash"'), 'REST trash via status update');
+    assert((await evaluate(`fetch('/?p=${postId}', {credentials: 'omit'}).then(x => x.status)`)) === 404, 'trashed post hidden from visitors');
+    r = await rest('PUT', `/wp/v2/posts/${postId}`, JSON.stringify({ status: 'publish' }));
+    assert(r.status === 200 && r.text.includes('"status":"publish"'), 'REST restore from trash');
+    r = await rest('GET', '/wp/v2/search?search=Hello', null);
+    assert(r.status === 200 && r.text.includes('Hello world!'), 'REST search route');
     r = await rest('POST', '/wp/v2/pages', JSON.stringify({ title: 'Browser REST Page', content: 'REST page', status: 'publish' }));
     assert(r.status === 201, 'REST page create');
     const pageId = JSON.parse(r.text).id;

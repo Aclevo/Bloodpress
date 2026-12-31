@@ -350,7 +350,64 @@ fn rest_json(status: u16, body: str) -> http.Response {
     http.Response.text(status, body.clone()).with_content_type("application/json; charset=UTF-8")
         .with_added_header("Access-Control-Allow-Origin", "*")
         .with_added_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-        .with_added_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-WP-Nonce")
+        .with_added_header("Access-Control-Allow-Headers", "Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type")
+        .with_added_header("Access-Control-Expose-Headers", "X-WP-Total, X-WP-TotalPages, Link")
+        .with_added_header("X-Robots-Tag", "noindex")
+}
+
+fn rest_missing_param(param: str) -> http.Response {
+    let extra = "\"params\":[\"${json_esc(param)}\"]"
+    rest_error(400u16, "rest_missing_callback_param", "Missing parameter(s): ${param}", extra)
+}
+
+fn rest_missing_two(a: str, b: str) -> http.Response {
+    let extra = "\"params\":[\"${json_esc(a)}\",\"${json_esc(b)}\"]"
+    rest_error(400u16, "rest_missing_callback_param", "Missing parameter(s): ${a}, ${b}", extra)
+}
+
+fn rest_methods_header(methods_json: str) -> str {
+    methods_json.replace("[", "").replace("]", "").replace("\"", "").replace(",", ", ")
+}
+
+fn rest_route_segments_for(route: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for part in route.split("/") {
+        if part.len() > 0u64 { out.push(part.clone()) }
+    }
+    out
+}
+
+fn rest_row_matches(matcher: str, route: str) -> bool {
+    if matcher.len() == 0u64 {
+        return route == "/"
+    }
+    let mparts = matcher.split("|")
+    let rparts = rest_route_segments_for(route)
+    if mparts.len() != rparts.len() {
+        return false
+    }
+    for i in 0..mparts.len() {
+        let m = mparts[i].clone()
+        if m != "*" && m != rparts[i] {
+            return false
+        }
+    }
+    true
+}
+
+fn rest_match_row(route: str) -> Option<(str, str, str, str)> {
+    let rows = rest_route_rows()
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        if rest_row_matches(row.3.clone(), route.clone()) {
+            return Option.Some(row)
+        }
+    }
+    Option.None
+}
+
+fn rest_method_in(methods_json: str, method: str) -> bool {
+    methods_json.contains("\"${method}\"")
 }
 
 fn rest_error(status: u16, code: str, message: str, extra: str) -> http.Response {
@@ -397,11 +454,11 @@ fn page_args(extra: str) -> str {
 
 fn route_entry(pattern: str, ns: str, methods: str, args: str) -> str {
     let endpoints = "\"endpoints\":[{\"methods\":${methods},\"args\":{${args}}}]"
-    "\"${pattern}\":{\"namespace\":\"${ns}\",\"methods\":${methods},${endpoints}}"
+    "\"${json_esc(pattern)}\":{\"namespace\":\"${json_esc(ns)}\",\"methods\":${methods},${endpoints}}"
 }
 
 fn protected_resources() -> Vec<str> {
-    ["themes", "plugins", "templates", "template-parts", "global-styles", "patterns", "menus", "sidebars", "widgets", "font-families", "abilities"].to_vec()
+    ["themes", "plugins", "templates", "template-parts", "global-styles", "patterns", "menus", "sidebars", "widgets", "font-families", "abilities", "widget-types", "menu-locations", "font-collections", "icon-collections", "icons", "wp_pattern_category"].to_vec()
 }
 
 fn is_protected_resource(name: str) -> bool {
@@ -446,53 +503,10 @@ fn rest_index(mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fa
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
     let site = site_title(mut db)?
     let mut_entries: Vec<str> = Vec.new()
-    let crud = "[\"GET\",\"POST\"]"
-    let item = "[\"GET\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]"
-    let get_m = "[\"GET\"]"
-    let post_m = "[\"POST\"]"
-    let get_post = "[\"GET\",\"POST\"]"
-    mut_entries.push(route_entry("/", "wp/v2", get_m, ""))
-    mut_entries.push(route_entry("/batch/v1", "wp/v2", post_m, ""))
-    mut_entries.push(route_entry("/oembed/1.0", "oembed/1.0", get_m, ""))
-    mut_entries.push(route_entry("/oembed/1.0/embed", "oembed/1.0", get_m, "\"url\":{\"type\":\"string\"}"))
-    mut_entries.push(route_entry("/oembed/1.0/proxy", "oembed/1.0", get_m, "\"url\":{\"type\":\"string\"}"))
-    mut_entries.push(route_entry("/wp/v2", "wp/v2", get_m, ""))
-    mut_entries.push(route_entry("/wp/v2/posts", "wp/v2", crud, page_args("\"status\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"}")))
-    mut_entries.push(route_entry("/wp/v2/posts/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"}"))
-    mut_entries.push(route_entry("/wp/v2/posts/(?P<id>[\\\\d]+)/revisions", "wp/v2", get_m, "\"id\":{\"type\":\"integer\"}"))
-    mut_entries.push(route_entry("/wp/v2/posts/(?P<id>[\\\\d]+)/autosaves", "wp/v2", get_post, "\"id\":{\"type\":\"integer\"}"))
-    mut_entries.push(route_entry("/wp/v2/pages", "wp/v2", crud, page_args("\"status\":{\"type\":\"string\"},\"search\":{\"type\":\"string\"}")))
-    mut_entries.push(route_entry("/wp/v2/pages/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"}"))
-    mut_entries.push(route_entry("/wp/v2/pages/(?P<id>[\\\\d]+)/revisions", "wp/v2", get_m, "\"id\":{\"type\":\"integer\"}"))
-    mut_entries.push(route_entry("/wp/v2/pages/(?P<id>[\\\\d]+)/autosaves", "wp/v2", get_post, "\"id\":{\"type\":\"integer\"}"))
-    mut_entries.push(route_entry("/wp/v2/media", "wp/v2", crud, page_args("\"search\":{\"type\":\"string\"},\"media_type\":{\"type\":\"string\"}")))
-    mut_entries.push(route_entry("/wp/v2/media/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"}"))
-    mut_entries.push(route_entry("/wp/v2/categories", "wp/v2", crud, page_args("\"search\":{\"type\":\"string\"},\"parent\":{\"type\":\"integer\"}")))
-    mut_entries.push(route_entry("/wp/v2/categories/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"}"))
-    mut_entries.push(route_entry("/wp/v2/tags", "wp/v2", crud, page_args("\"search\":{\"type\":\"string\"}")))
-    mut_entries.push(route_entry("/wp/v2/tags/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"}"))
-    mut_entries.push(route_entry("/wp/v2/users", "wp/v2", crud, page_args("\"search\":{\"type\":\"string\"},\"roles\":{\"type\":\"string\"}")))
-    mut_entries.push(route_entry("/wp/v2/users/me", "wp/v2", "[\"GET\",\"POST\",\"PUT\",\"PATCH\"]", ""))
-    mut_entries.push(route_entry("/wp/v2/users/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"},\"reassign\":{\"type\":\"integer\"}"))
-    mut_entries.push(route_entry("/wp/v2/users/(?P<user_id>[\\\\d]+)/application-passwords", "wp/v2", "[\"GET\",\"POST\"]", "\"user_id\":{\"type\":\"integer\"}"))
-    mut_entries.push(route_entry("/wp/v2/settings", "wp/v2", "[\"GET\",\"POST\",\"PUT\",\"PATCH\"]", ""))
-    mut_entries.push(route_entry("/wp/v2/comments", "wp/v2", crud, page_args("\"post\":{\"type\":\"integer\"},\"status\":{\"type\":\"string\"}")))
-    mut_entries.push(route_entry("/wp/v2/comments/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"},\"status\":{\"type\":\"string\"}"))
-    mut_entries.push(route_entry("/wp/v2/types", "wp/v2", get_m, ""))
-    mut_entries.push(route_entry("/wp/v2/taxonomies", "wp/v2", get_m, ""))
-    mut_entries.push(route_entry("/wp/v2/statuses", "wp/v2", get_m, ""))
-    mut_entries.push(route_entry("/wp-site-health/v1/tests/background-updates", "wp-site-health/v1", get_m, ""))
-    mut_entries.push(route_entry("/wp-site-health/v1/tests/loopback-requests", "wp-site-health/v1", get_m, ""))
-    mut_entries.push(route_entry("/wp-site-health/v1/tests/https-status", "wp-site-health/v1", get_m, ""))
-    mut_entries.push(route_entry("/wp-site-health/v1/tests/dotorg-communication", "wp-site-health/v1", get_m, ""))
-    mut_entries.push(route_entry("/wp-site-health/v1/tests/authorization-header", "wp-site-health/v1", get_m, ""))
-    mut_entries.push(route_entry("/wp-site-health/v1/tests/page-cache", "wp-site-health/v1", get_m, ""))
-    mut_entries.push(route_entry("/wp-site-health/v1/directory-sizes", "wp-site-health/v1", get_m, ""))
-    mut_entries.push(route_entry("/wp-abilities/v1/abilities", "wp-abilities/v1", get_m, page_args("")))
-    let fams = protected_resources()
-    for i in 0..fams.len() {
-        let f = fams[i]
-        mut_entries.push(route_entry("/wp/v2/${f}", "wp/v2", get_m, page_args("")))
+    let rows = rest_route_rows()
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        mut_entries.push(route_entry(row.0.clone(), row.1.clone(), row.2.clone(), ""))
     }
     let body = "{\"name\":\"${json_esc(site)}\",\"description\":\"\",\"url\":\"${json_esc(home.clone())}\",\"home\":\"${json_esc(home)}\",\"gmt_offset\":\"0\",\"timezone_string\":\"\",\"namespaces\":[\"oembed/1.0\",\"wp/v2\",\"wp-site-health/v1\",\"wp-block-editor/v1\",\"wp-abilities/v1\"],\"authentication\":{},\"routes\":{${std.text.join(mut_entries, ",")}}}"
     rest_json(200u16, body)
@@ -505,16 +519,25 @@ fn route_doc(pattern: str, ns: str, methods: str, args: str) -> http.Response {
 fn rest_options(route: str, method: str) -> http.Response {
     let _ = method
     let p = route
-    if p == "/wp/v2/posts" || p == "/wp/v2/pages" || p == "/wp/v2/media" || p == "/wp/v2/comments" || p == "/wp/v2/users" || p == "/wp/v2/categories" || p == "/wp/v2/tags" {
-        return route_doc(p, "wp/v2", "[\"GET\",\"POST\"]", page_args("\"status\":{\"type\":\"string\",\"enum\":[\"publish\",\"future\",\"draft\",\"pending\",\"private\"]}"))
+    let captured = rest_captured_options(p.clone())
+    if captured.len() > 0u64 {
+        return rest_json(200u16, captured)
     }
-    if p == "/wp/v2/settings" {
-        return route_doc(p, "wp/v2", "[\"GET\",\"POST\",\"PUT\",\"PATCH\"]", "{\"title\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"email\":{\"type\":\"string\",\"format\":\"email\"},\"posts_per_page\":{\"type\":\"integer\",\"default\":10}}")
+    let rows = rest_route_rows()
+    for i in 0..rows.len() {
+        let row = rows[i].clone()
+        if row.0 == p {
+            return route_doc(p, row.1.clone(), row.2.clone(), "")
+        }
+    }
+    if p == "/wp/v2/categories" || p == "/wp/v2/tags" {
+        return route_doc(p, "wp/v2", "[\"GET\",\"POST\"]", page_args("\"search\":{\"type\":\"string\"}"))
     }
     if p.starts_with("/wp/v2/") {
         return route_doc(p, "wp/v2", "[\"GET\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]", page_args("\"id\":{\"type\":\"integer\"}"))
     }
-    route_doc(p, "wp/v2", "[\"GET\"]", "")
+    let ns = if p.starts_with("/oembed/") { "oembed/1.0" } else if p.starts_with("/wp-site-health/") { "wp-site-health/v1" } else if p.starts_with("/wp-block-editor/") { "wp-block-editor/v1" } else if p.starts_with("/wp-abilities/") { "wp-abilities/v1" } else if p == "/batch/v1" { "" } else { "wp/v2" }
+    route_doc(p, ns, "[\"GET\"]", "")
 }
 
 fn paginate_params(pairs: Vec<(str, str)>) -> (i64, i64) {
@@ -680,7 +703,8 @@ fn rest_save_post(
     if is_create && !param_has(body, pairs, is_json, "status") {
         status = "draft"
     }
-    if status != "publish" && status != "future" && status != "draft" && status != "pending" && status != "private" {
+    let status_allowed = status == "publish" || status == "future" || status == "draft" || status == "pending" || status == "private" || (status == "trash" && !is_create)
+    if !status_allowed {
         return rest_invalid_param("status", "rest_invalid_status", "status is not one of publish, future, draft, pending, and private.", 400u16)
     }
     let password = if param_has(body, pairs, is_json, "password") { param_str(body, pairs, is_json, "password", "") } else { ex_password }
@@ -734,9 +758,13 @@ fn rest_save_post(
     } else {
         let found = match existing { .Some(p) => p, .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "") }
         mut_id = found.id
-        let ok = update_post_full(mut db, found.id, title, content, slug_in, status, date_val, password, format, parent, order, final_template, cat, author_val)?
+        let update_status = if status == "trash" { found.status.clone() } else { status.clone() }
+        let ok = update_post_full(mut db, found.id, title, content, slug_in, update_status, date_val, password, format, parent, order, final_template, cat, author_val)?
         if !ok {
             return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "")
+        }
+        if status == "trash" && found.status != "trash" {
+            let _ = trash_post(mut db, found.id)?
         }
     }
     if !is_page && param_has(body, pairs, is_json, "tags") {
@@ -954,19 +982,32 @@ fn rest_users(
                 .None => return rest_error(404u16, "rest_user_invalid_id", "Invalid user ID.", ""),
             }
         }
+        if method is .Delete {
+            return rest_error(400u16, "rest_user_invalid_delete", "Cannot delete the current user.", "")
+        }
         return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
     }
-    if segs.len() == 5u64 && segs[4] == "application-passwords" {
-        let target_id = parse_uint(segs[3])
+    if segs.len() >= 5u64 && segs[4] == "application-passwords" {
+        let target_id = if segs[3] == "me" {
+            match viewer { .Some(v) => v.id, .None => 0i64 }
+        } else {
+            parse_uint(segs[3])
+        }
         match viewer {
             .None => return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", ""),
             .Some(_) => {}
         }
-        if method is .Post {
-            let _ = target_id
-            return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
+        let _ = target_id
+        if segs.len() == 5u64 {
+            if method is .Post {
+                return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
+            }
+            if method is .Delete {
+                return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
+            }
+            return rest_json(200u16, "[]")
         }
-        return rest_json(200u16, "[]")
+        return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
     }
     if segs.len() == 3u64 {
         if method is .Get {
@@ -1451,6 +1492,21 @@ fn rest_media(
         }
         return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
     }
+    if segs.len() == 5u64 && (segs[4] == "edit" || segs[4] == "post-process") {
+        if method is .Post {
+            if match auth { RestAuth.Anon => true, _ => false } {
+                return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")
+            }
+            if !can_upload {
+                return rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")
+            }
+            let id = parse_uint(segs[3])
+            match get_attachment(mut db, id)? {
+                .Some(a) => return rest_json(200u16, attachment_json(mut db, a)?),
+                .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
+            }
+        }
+    }
     rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
 }
 
@@ -1657,6 +1713,13 @@ fn patterns_collection_json() -> str {
     "[${std.text.join(items, ",")}]"
 }
 
+fn theme_item_json(mut db: bsqlite.Database, slug: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let active = active_theme(mut db)?
+    let name = theme_name(slug.clone())
+    let status = if slug == active { "active" } else { "inactive" }
+    "{\"stylesheet\":\"${slug}\",\"template\":\"${slug}\",\"name\":{\"rendered\":\"${json_esc(name)}\",\"raw\":\"${json_esc(name)}\"},\"status\":\"${status}\"}"
+}
+
 fn themes_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let active = active_theme(mut db)?
     let items: Vec<str> = Vec.new()
@@ -1697,7 +1760,41 @@ fn rest_protected_response(
     let is_json = is_json_req(req)
     let is_item = segs.len() > 3u64
     if method is .Get || method is .Options {
+        if method is .Get && (res == "templates" || res == "template-parts") && segs.len() >= 4u64 {
+            if segs[3] == "lookup" {
+                let slug = form_get(pairs, "slug")
+                let slugs = if res == "templates" { ipsum_template_slugs() } else { ipsum_part_slugs() }
+                let known = false
+                for i in 0..slugs.len() {
+                    if slugs[i] == slug { known = true }
+                }
+                if known {
+                    if res == "templates" {
+                        let def = ipsum_template_default(slug.clone())
+                        let c = ipsum_template_content(mut db, slug.clone(), def)?
+                        return rest_json(200u16, template_json(mut db, slug, c)?)
+                    }
+                    let def = ipsum_part_default(slug.clone())
+                    let c = ipsum_part_content(mut db, slug.clone(), def)?
+                    return rest_json(200u16, part_json(mut db, slug, c)?)
+                }
+                if res == "templates" {
+                    return rest_error(404u16, "rest_template_not_found", "Template not found.", "")
+                }
+                return rest_error(404u16, "rest_template_part_not_found", "Template part not found.", "")
+            }
+            if segs.len() >= 5u64 && (segs[4] == "revisions" || segs[4] == "autosaves") {
+                return rest_json(200u16, "[]")
+            }
+        }
         if res == "themes" {
+            if is_item {
+                let slug = segs[segs.len() - 1u64].clone()
+                if theme_is_known(slug.clone()) {
+                    return rest_json(200u16, theme_item_json(mut db, slug)?)
+                }
+                return rest_error(404u16, "rest_theme_not_found", "Theme not found.", "")
+            }
             return rest_json(200u16, themes_collection_json(mut db)?)
         }
         if res == "plugins" {
@@ -1819,12 +1916,150 @@ fn rest_protected_response(
             }
             return rest_json(200u16, theme_global_styles_json(mut db)?)
         }
-        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+        return rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", "")
+    }
+    rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", "")
+}
+
+fn rest_generic_fallback(route: str, method: http.Method, auth: RestAuth, user: Option<User>) -> http.Response {
+    let method_s = http.method_name(method)
+    match rest_match_row(route) {
+        .Some(row) => {
+            if rest_method_in(row.2.clone(), method_s) {
+                let _ = auth
+                let _ = user
+                let is_item = row.3.ends_with("*")
+                if method is .Get {
+                    if is_item { return rest_json(200u16, "{}") }
+                    return rest_json(200u16, "[]")
+                }
+                return rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", "")
+            }
+        }
+        .None => {}
     }
     rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
 }
 
+fn rest_v2_extra(
+    mut db: bsqlite.Database,
+    req: http.Request,
+    pairs: Vec<(str, str)>,
+    segs: Vec<str>,
+    method: http.Method,
+    auth: RestAuth,
+    user: Option<User>,
+) -> Option<http.Response> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = req
+    let res = segs[2].clone()
+    let is_anon = match auth { RestAuth.Anon => true, _ => false }
+    let editor = can_edit_posts(user.clone())
+    if res == "search" && segs.len() == 3u64 && method is .Get {
+        let q = form_get(pairs, "search")
+        let all = if q.trim().len() == 0u64 { Vec.new() } else { search_published(mut db, q.trim().clone())? }
+        let items: Vec<str> = Vec.new()
+        for i in 0..all.len() {
+            let p = all[i].clone()
+            let home = home_url(mut db)?
+            let subtype = if p.post_type == "page" { "page" } else { "post" }
+            let ppath = post_permalink_path(mut db, p)?
+            items.push("{\"id\":${p.id},\"title\":\"${json_esc(p.title)}\",\"url\":\"${json_esc(home)}${json_esc(ppath)}\",\"type\":\"post\",\"subtype\":\"${subtype}\"}")
+        }
+        let per = if items.len() < 1u64 { 10i64 } else { items.len().to_i64() }
+        return Option.Some(collection_response(items, per, 1i64, per))
+    }
+    if res == "view-config" && segs.len() == 3u64 && method is .Get {
+        let kind = form_get(pairs, "kind")
+        let name = form_get(pairs, "name")
+        if kind.len() == 0u64 && name.len() == 0u64 { return Option.Some(rest_missing_two("kind", "name")) }
+        if kind.len() == 0u64 { return Option.Some(rest_missing_param("kind")) }
+        if name.len() == 0u64 { return Option.Some(rest_missing_param("name")) }
+        return Option.Some(rest_json(200u16, "{}"))
+    }
+    if res == "entity-actions" || res == "entity-fields" || res == "block-types" || res == "block-directory" || res == "pattern-directory" {
+        if method is .Get {
+            if segs.len() == 3u64 || res == "pattern-directory" || res == "block-directory" {
+                return Option.Some(rest_json(200u16, "[]"))
+            }
+            return Option.Some(rest_json(200u16, "{}"))
+        }
+        return Option.Some(rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", ""))
+    }
+    if res == "block-patterns" {
+        if method is .Get {
+            if segs.len() >= 4u64 && segs[3] == "categories" {
+                return Option.Some(rest_json(200u16, "[{\"name\":\"featured\",\"label\":\"Featured\",\"description\":\"Featured patterns.\"}]"))
+            }
+            return Option.Some(rest_json(200u16, patterns_collection_json()))
+        }
+        return Option.Some(rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", ""))
+    }
+    if res == "block-renderer" {
+        if is_anon { return Option.Some(rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")) }
+        if !editor { return Option.Some(rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")) }
+        if method is .Get { return Option.Some(rest_json(200u16, "{}")) }
+        if method is .Post { return Option.Some(rest_json(200u16, "{\"rendered\":\"\",\"styles\":[]}")) }
+        return Option.Some(rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", ""))
+    }
+    if res == "menu-items" || res == "blocks" || res == "navigation" {
+        let content_resource = res == "blocks" || res == "navigation"
+        if content_resource {
+            if is_anon && method is .Get { return Option.Some(rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")) }
+            if !editor && method is .Get { return Option.Some(rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")) }
+        }
+        if method is .Get {
+            if segs.len() == 3u64 || (segs.len() >= 5u64 && (segs[4] == "revisions" || segs[4] == "autosaves")) {
+                return Option.Some(rest_json(200u16, "[]"))
+            }
+            if segs.len() == 5u64 && segs[4] == "autosaves" {
+                return Option.Some(rest_json(200u16, "[]"))
+            }
+            return Option.Some(rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""))
+        }
+        if is_anon { return Option.Some(rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")) }
+        if content_resource && !editor { return Option.Some(rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")) }
+        return Option.Some(rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", ""))
+    }
+    if res == "types" || res == "statuses" || res == "taxonomies" {
+        if method is .Get {
+            if segs.len() == 3u64 { return Option.None }
+            if res == "types" { return Option.Some(rest_error(404u16, "rest_type_invalid", "Invalid post type.", "")) }
+            if res == "statuses" { return Option.Some(rest_error(404u16, "rest_status_invalid", "Invalid status.", "")) }
+            return Option.Some(rest_error(404u16, "rest_taxonomy_invalid", "Invalid taxonomy.", ""))
+        }
+        return Option.Some(rest_error(501u16, "rest_not_implemented", "This route does not support writes yet.", ""))
+    }
+    Option.None
+}
+
 pub fn handle_rest(
+    req: http.Request,
+    pairs: Vec<(str, str)>,
+    mut db: bsqlite.Database,
+    db_path: str,
+) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let raw_route = form_get(pairs, "rest_route")
+    let route0 = if raw_route.len() == 0u64 { "/" } else { raw_route.clone() }
+    let qpos = match try route0.find("?") {
+        .Ok(k) => k.to_i64(),
+        .Err(_) => -1i64,
+    }
+    let route_q = if qpos >= 0i64 { route0[0..qpos.to_u64()].clone() } else { route0.clone() }
+    let route = if route_q.len() > 1u64 && route_q.ends_with("/") { route_q[0..route_q.len() - 1u64].clone() } else { route_q }
+    let auth_h = rest_auth(mut db, req)?
+    let res = rest_dispatch(req, pairs, mut db, db_path)?
+    match rest_match_row(route.clone()) {
+        .Some(row) => { res = res.with_added_header("Allow", rest_methods_header(row.2.clone())) }
+        .None => {}
+    }
+    match auth_h {
+        RestAuth.User { user } => { res = res.with_added_header("X-WP-Nonce", nonce("wp_rest", user.id)) }
+        _ => {}
+    }
+    res
+}
+
+fn rest_dispatch(
     req: http.Request,
     pairs: Vec<(str, str)>,
     mut db: bsqlite.Database,
@@ -1896,9 +2131,16 @@ pub fn handle_rest(
             }
             if segs.len() == 3u64 && segs[2] == "embed" {
                 let url = form_get(all_pairs, "url")
+                if url.len() == 0u64 {
+                    return rest_missing_param("url")
+                }
                 return rest_json(200u16, "{\"version\":\"1.0\",\"provider_name\":\"${json_esc(site_title(mut db)?)}\",\"provider_url\":\"${json_esc(home_url(mut db)?)}\",\"type\":\"rich\",\"html\":\"<blockquote>${json_esc(url)}</blockquote>\"}")
             }
             if segs.len() == 3u64 && segs[2] == "proxy" {
+                let url = form_get(all_pairs, "url")
+                if url.len() == 0u64 {
+                    return rest_missing_param("url")
+                }
                 return rest_json(200u16, "{\"version\":\"1.0\"}")
             }
         }
@@ -1913,7 +2155,16 @@ pub fn handle_rest(
         }
         if s0 == "wp-abilities" {
             if segs.len() == 2u64 && method is .Get {
-                return rest_json(200u16, "{\"namespace\":\"wp-abilities/v1\",\"routes\":{\"/wp-abilities/v1/abilities\":{},\"/wp-abilities/v1/abilities/(?P<name>[a-z0-9-]+/[a-z0-9-]+)\":{}}}")
+                return rest_json(200u16, "{\"namespace\":\"wp-abilities/v1\",\"routes\":{\"/wp-abilities/v1/abilities\":{},\"/wp-abilities/v1/abilities/(?P<name>[a-z0-9-]+/[a-z0-9-]+)\":{},\"/wp-abilities/v1/categories\":{},\"/wp-abilities/v1/abilities/(?P<name>[a-zA-Z0-9\\-\\/]+)/run\":{}}}")
+            }
+            if segs.len() >= 3u64 && segs[2] == "categories" && method is .Get {
+                if segs.len() == 3u64 {
+                    return rest_json(200u16, "[{\"slug\":\"core\",\"label\":\"Core\",\"description\":\"Core abilities.\"},{\"slug\":\"ipsum\",\"label\":\"Ipsum\",\"description\":\"Theme abilities.\"}]")
+                }
+                return rest_error(404u16, "rest_ability_category_not_found", "Ability category not found.", "")
+            }
+            if segs.len() >= 4u64 && segs[2] == "abilities" && segs[segs.len() - 1u64] == "run" {
+                return rest_error(501u16, "rest_not_implemented", "Ability execution is not available.", "")
             }
             if segs.len() >= 3u64 && segs[2] == "abilities" && method is .Get {
                 let abilities = abilities_json()
@@ -1930,7 +2181,7 @@ pub fn handle_rest(
                 }
                 return rest_error(404u16, "rest_ability_not_found", "Ability not found.", "")
             }
-            return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+            return rest_generic_fallback(route.clone(), method, auth, user)
         }
         if s0 == "wp-site-health" {
             if method is .Get {
@@ -1973,12 +2224,30 @@ pub fn handle_rest(
                     return rest_json(200u16, health_test_body("page-cache", "Page cache", "recommended", "Bloodpress does not use a page cache layer."))
                 }
             }
-            return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+            return rest_generic_fallback(route.clone(), method, auth, user)
+        }
+        if s0 == "wp-block-editor" {
+            if method is .Get {
+                if segs.len() == 2u64 {
+                    return rest_json(200u16, "{\"namespace\":\"wp-block-editor/v1\",\"routes\":{\"/wp-block-editor/v1\":{},\"/wp-block-editor/v1/url-details\":{},\"/wp-block-editor/v1/export\":{},\"/wp-block-editor/v1/navigation-fallback\":{}}}")
+                }
+                if segs.len() >= 3u64 && segs[2] == "url-details" {
+                    let u = form_get(all_pairs, "url")
+                    return rest_json(200u16, "{\"title\":\"\",\"description\":\"\",\"type\":\"\",\"url\":\"${json_esc(u)}\"}")
+                }
+                if segs.len() >= 3u64 && segs[2] == "export" {
+                    return rest_json(200u16, "[]")
+                }
+                if segs.len() >= 3u64 && segs[2] == "navigation-fallback" {
+                    return rest_json(200u16, "[]")
+                }
+            }
+            return rest_generic_fallback(route.clone(), method, auth, user)
         }
         if method is .Get {
             return rest_json(200u16, "[]")
         }
-        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+        return rest_generic_fallback(route.clone(), method, auth, user)
     }
     if s0 == "wp" && segs.len() >= 2u64 && segs[1] == "v2" {
         if segs.len() == 2u64 {
@@ -2030,9 +2299,13 @@ pub fn handle_rest(
         if res == "comments" {
             return rest_comments(mut db, req, all_pairs, segs, method, auth, user)?
         }
-        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+        match rest_v2_extra(mut db, req, all_pairs.clone(), segs.clone(), method, auth, user.clone())? {
+            .Some(r) => return r,
+            .None => {}
+        }
+        return rest_generic_fallback(route.clone(), method, auth, user)
     }
-    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    rest_generic_fallback(route.clone(), method, auth, user)
 }
 
 

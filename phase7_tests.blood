@@ -209,8 +209,8 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
                 assert p7_contains(plb, ">${bulk_opts[bi]}<")
             }
             let plugins0 = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", ""))
-            assert p7_contains(plugins0, "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
-            let act_h = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello-dolly/hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello-dolly/hello", 1i64)}", cookie.clone())
+            assert p7_contains(plugins0, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+            let act_h = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
             assert act_h.status == 302
             assert p7_index(act_h.headers, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=") >= 0i64
             let plist_on = p7_body(http.call(.Get, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=", cookie.clone()))
@@ -218,7 +218,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(plist_on, "Active (1)")
             assert p7_contains(plist_on, "Inactive (1)")
             let plugins_on = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", ""))
-            assert p7_contains(plugins_on, "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"active\"")
+            assert p7_contains(plugins_on, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"active\"")
             assert p7_contains(plugins_on, "\"plugin\":\"akismet/akismet\",\"name\":\"Akismet Anti-spam: Spam Protection\",\"status\":\"inactive\"")
             let active_filter = p7_body(http.call(.Get, "/wp-admin/plugins.php?plugin_status=active", cookie.clone()))
             assert p7_contains(active_filter, "Hello Dolly")
@@ -226,12 +226,12 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let inactive_filter = p7_body(http.call(.Get, "/wp-admin/plugins.php?plugin_status=inactive", cookie.clone()))
             assert p7_contains(inactive_filter, "Akismet Anti-spam: Spam Protection")
             assert p7_index(inactive_filter, "Hello Dolly") < 0i64
-            let deact_h = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello-dolly/hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello-dolly/hello", 1i64)}", cookie.clone())
+            let deact_h = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
             assert deact_h.status == 302
             assert p7_index(deact_h.headers, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=") >= 0i64
             assert p7_contains(p7_body(http.call(.Get, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=", cookie.clone())), "Plugin deactivated.")
             let plugins_off = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", ""))
-            assert p7_contains(plugins_off, "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+            assert p7_contains(plugins_off, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
             assert p7_contains(plugins_off, "\"plugin\":\"akismet/akismet\",\"name\":\"Akismet Anti-spam: Spam Protection\",\"status\":\"inactive\"")
             // REST plugin activation attempt is guarded and documented as a failure.
             let rest_act = p7_rest(token.clone(), "POST", "/wp/v2/plugins/hello", "{\"status\":\"active\"}")
@@ -241,7 +241,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert rest_bad.status == 400
             assert p7_contains(p7_body(rest_bad), "rest_invalid_param")
             // REST attempt did not change plugin state.
-            assert p7_contains(p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", "")), "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+            assert p7_contains(p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", "")), "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
 
             // Add Plugins screen and safe upload handling.
             let pi = http.call(.Get, "/wp-admin/plugin-install.php", cookie.clone())
@@ -328,11 +328,11 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(p7_body(pe_save), "File saving is disabled")
 
             // Active hello plugin shows active status in plugin editor.
-            let _ = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello-dolly/hello&_wpnonce=${nonce("plugin_action_hello-dolly/hello", 1i64)}", cookie.clone())
-            let pe_hello = p7_body(http.call(.Get, "/wp-admin/plugin-editor.php?plugin=hello-dolly/hello", cookie.clone()))
+            let _ = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
+            let pe_hello = p7_body(http.call(.Get, "/wp-admin/plugin-editor.php?plugin=hello", cookie.clone()))
             assert p7_contains(pe_hello, "Editing Hello Dolly (active)")
-            let _ = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello-dolly/hello&_wpnonce=${nonce("plugin_action_hello-dolly/hello", 1i64)}", cookie.clone())
-            assert p7_contains(p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", "")), "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+            let _ = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
+            assert p7_contains(p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", "")), "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
         }
     }
 }

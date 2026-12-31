@@ -1045,7 +1045,7 @@ pub fn update_post_full(
             let now = now_utc()
             let fmt = if is_valid_post_format(format) { format } else { "standard" }
             let _ = db.exec_params(
-                "UPDATE posts SET post_title = ?, post_content = ?, post_name = ?, post_status = ?, post_date = ?, post_modified = ?, post_password = ?, post_format = ?, post_parent = ?, menu_order = ?, page_template = ?, post_category = ?, post_author = ? WHERE id = ?",
+                "UPDATE posts SET post_title = ?, post_content = ?, post_name = ?, post_status = ?, post_date = ?, post_modified = ?, post_password = ?, post_format = ?, post_parent = ?, menu_order = ?, page_template = ?, post_category = ?, post_author = ?, post_prev_status = '' WHERE id = ?",
                 [
                     pv_text(title), pv_text(content), pv_text(slug), pv_text(status), pv_text(date_utc), pv_text(now),
                     pv_text(password), pv_text(fmt), pv_int(parent_id), pv_int(menu_order), pv_text(template),
@@ -2234,39 +2234,39 @@ pub fn date_older_than_days(mut db: bsqlite.Database, date_utc: str, days: i64) 
 // ---------- Phase 6: Ipsum block theme data ----------
 
 pub fn ipsum_template_slugs() -> Vec<str> {
-    ["index", "home", "front-page", "single", "page", "singular", "archive", "search", "404", "category", "tag"].to_vec()
+    ["404", "archive", "archive-sidebar", "index", "index-sidebar", "page", "page-no-title", "page-sidebar", "search", "single", "single-sidebar"].to_vec()
 }
 
 pub fn ipsum_template_title(slug: str) -> str {
     match slug {
+        "404" => "Page: 404"
+        "archive" => "All Archives"
+        "archive-sidebar" => "All Archives Sidebar"
         "index" => "Index"
-        "home" => "Blog Home"
-        "front-page" => "Front Page"
-        "single" => "Single Posts"
+        "index-sidebar" => "Index Sidebar"
         "page" => "Pages"
-        "singular" => "Singular"
-        "archive" => "Archives"
+        "page-no-title" => "Pages No Title"
+        "page-sidebar" => "Pages Sidebar"
         "search" => "Search Results"
-        "404" => "404 Not Found"
-        "category" => "Category Archives"
-        "tag" => "Tag Archives"
+        "single" => "Single Posts"
+        "single-sidebar" => "Single Posts Sidebar"
         _ => "Template"
     }
 }
 
 pub fn ipsum_template_default(slug: str) -> str {
     match slug {
-        "index" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:heading --><h2>Latest from the journal</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Browse the newest stories, essays, and notes.</p><!-- /wp:paragraph --></div><!-- /wp:group -->"
-        "home" => "<!-- wp:heading --><h2>Fresh writing</h2><!-- /wp:heading --><!-- wp:paragraph --><p>A quiet home for new posts.</p><!-- /wp:paragraph -->"
-        "front-page" => "<!-- wp:heading --><h2>Welcome</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Stories, notes, and ideas worth keeping.</p><!-- /wp:paragraph -->"
-        "single" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:paragraph --><p>Read the full entry below.</p><!-- /wp:paragraph --></div><!-- /wp:group -->"
-        "page" => "<!-- wp:paragraph --><p>A standalone page.</p><!-- /wp:paragraph -->"
-        "singular" => "<!-- wp:paragraph --><p>One entry, one page.</p><!-- /wp:paragraph -->"
-        "archive" => "<!-- wp:heading --><h2>Archive</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts collected by date, category, or author.</p><!-- /wp:paragraph -->"
-        "search" => "<!-- wp:paragraph --><p>Search results for your query.</p><!-- /wp:paragraph -->"
         "404" => "<!-- wp:heading --><h2>Nothing here</h2><!-- /wp:heading --><!-- wp:paragraph --><p>That page could not be found.</p><!-- /wp:paragraph -->"
-        "category" => "<!-- wp:heading --><h2>Category</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts in this category.</p><!-- /wp:paragraph -->"
-        "tag" => "<!-- wp:heading --><h2>Tag</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts with this tag.</p><!-- /wp:paragraph -->"
+        "archive" => "<!-- wp:heading --><h2>Archive</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts collected by date, category, or author.</p><!-- /wp:paragraph -->"
+        "archive-sidebar" => "<!-- wp:heading --><h2>Archive</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts collected by date, category, or author, with a sidebar.</p><!-- /wp:paragraph -->"
+        "index" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:heading --><h2>Latest from the journal</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Browse the newest stories, essays, and notes.</p><!-- /wp:paragraph --></div><!-- /wp:group -->"
+        "index-sidebar" => "<!-- wp:heading --><h2>Latest from the journal</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Browse the newest stories, essays, and notes, with a sidebar.</p><!-- /wp:paragraph -->"
+        "page" => "<!-- wp:paragraph --><p>A standalone page.</p><!-- /wp:paragraph -->"
+        "page-no-title" => "<!-- wp:paragraph --><p>A standalone page without its title.</p><!-- /wp:paragraph -->"
+        "page-sidebar" => "<!-- wp:paragraph --><p>A standalone page with a sidebar.</p><!-- /wp:paragraph -->"
+        "search" => "<!-- wp:paragraph --><p>Search results for your query.</p><!-- /wp:paragraph -->"
+        "single" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:paragraph --><p>Read the full entry below.</p><!-- /wp:paragraph --></div><!-- /wp:group -->"
+        "single-sidebar" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:paragraph --><p>Read the full entry below, with a sidebar.</p><!-- /wp:paragraph --></div><!-- /wp:group -->"
         _ => "<!-- wp:paragraph --><p>Template content.</p><!-- /wp:paragraph -->"
     }
 }
@@ -2277,41 +2277,42 @@ pub fn ipsum_template_content(mut db: bsqlite.Database, slug: str, fallback: str
 }
 
 pub fn ipsum_part_slugs() -> Vec<str> {
-    ["header", "footer", "header-minimal", "footer-minimal", "post-meta", "comments", "sidebar", "search"].to_vec()
+    ["footer", "footer-wide", "header", "header-collapsed", "header-sticky", "navigation-overlay", "search-bar", "sidebar"].to_vec()
 }
 
 pub fn ipsum_part_title(slug: str) -> str {
     match slug {
-        "header" => "Header"
         "footer" => "Footer"
-        "header-minimal" => "Header (Minimal)"
-        "footer-minimal" => "Footer (Minimal)"
-        "post-meta" => "Post Meta"
-        "comments" => "Comments"
+        "footer-wide" => "Footer Wide"
+        "header" => "Header"
+        "header-collapsed" => "Header Collapsed"
+        "header-sticky" => "Header Sticky"
+        "navigation-overlay" => "Navigation Overlay"
+        "search-bar" => "Search Bar"
         "sidebar" => "Sidebar"
-        "search" => "Search"
         _ => "Template Part"
     }
 }
 
 pub fn ipsum_part_area(slug: str) -> str {
     match slug {
-        "header" | "header-minimal" => "header"
-        "footer" | "footer-minimal" => "footer"
+        "header" | "header-collapsed" | "header-sticky" => "header"
+        "footer" | "footer-wide" => "footer"
+        "navigation-overlay" => "navigation-overlay"
         _ => "uncategorized"
     }
 }
 
 pub fn ipsum_part_default(slug: str) -> str {
     match slug {
-        "header" => "<!-- wp:paragraph --><p>Ideas, stories, and notes.</p><!-- /wp:paragraph -->"
         "footer" => "<!-- wp:paragraph --><p>Powered by Ipsum.</p><!-- /wp:paragraph -->"
-        "header-minimal" => "<!-- wp:paragraph --><p>Just the essentials.</p><!-- /wp:paragraph -->"
-        "footer-minimal" => "<!-- wp:paragraph --><p>Thank you for reading.</p><!-- /wp:paragraph -->"
-        "post-meta" => "<!-- wp:paragraph --><p>Written with care.</p><!-- /wp:paragraph -->"
-        "comments" => "<!-- wp:paragraph --><p>Join the conversation.</p><!-- /wp:paragraph -->"
+        "footer-wide" => "<!-- wp:paragraph --><p>Powered by Ipsum, across the full width.</p><!-- /wp:paragraph -->"
+        "header" => "<!-- wp:paragraph --><p>Ideas, stories, and notes.</p><!-- /wp:paragraph -->"
+        "header-collapsed" => "<!-- wp:paragraph --><p>Just the essentials.</p><!-- /wp:paragraph -->"
+        "header-sticky" => "<!-- wp:paragraph --><p>Ideas, stories, and notes, always in reach.</p><!-- /wp:paragraph -->"
+        "navigation-overlay" => "<!-- wp:paragraph --><p>Browse the site menu in an overlay.</p><!-- /wp:paragraph -->"
+        "search-bar" => "<!-- wp:paragraph --><p>Find an older story.</p><!-- /wp:paragraph -->"
         "sidebar" => "<!-- wp:heading --><h3>About</h3><!-- /wp:heading --><!-- wp:paragraph --><p>A short note about this site.</p><!-- /wp:paragraph -->"
-        "search" => "<!-- wp:paragraph --><p>Find an older story.</p><!-- /wp:paragraph -->"
         _ => ""
     }
 }
@@ -2404,18 +2405,18 @@ pub fn set_active_theme(mut db: bsqlite.Database, slug: str) -> bool needs { std
 }
 
 pub fn plugin_ids() -> Vec<str> {
-    ["akismet/akismet", "hello-dolly/hello"].to_vec()
+    ["akismet/akismet", "hello"].to_vec()
 }
 
 pub fn plugin_canonical(name: str) -> str {
     if name == "akismet" || name == "akismet.php" || name == "akismet/akismet" { return "akismet/akismet" }
-    if name == "hello" || name == "hello.php" || name == "hello-dolly/hello" { return "hello-dolly/hello" }
+    if name == "hello" || name == "hello.php" || name == "hello-dolly/hello" { return "hello" }
     ""
 }
 
 pub fn plugin_name(id: str) -> str {
     if id == "akismet/akismet" { return "Akismet Anti-spam: Spam Protection" }
-    if id == "hello-dolly/hello" { return "Hello Dolly" }
+    if id == "hello" { return "Hello Dolly" }
     "Plugin"
 }
 
@@ -2455,19 +2456,19 @@ pub fn set_plugin_active(mut db: bsqlite.Database, id: str, active: bool) -> boo
 
 pub fn plugin_description(id: str) -> str {
     if id == "akismet/akismet" { return "Akismet Anti-spam: Spam Protection checks comments and form submissions for spam." }
-    if id == "hello-dolly/hello" { return "Hello Dolly shows a random line from a song in the admin dashboard." }
+    if id == "hello" { return "Hello Dolly shows a random line from a song in the admin dashboard." }
     ""
 }
 
 pub fn plugin_version(id: str) -> str {
     if id == "akismet/akismet" { return "5.3.2" }
-    if id == "hello-dolly/hello" { return "1.7.2" }
+    if id == "hello" { return "1.7.2" }
     "1.0.0"
 }
 
 pub fn plugin_author(id: str) -> str {
     if id == "akismet/akismet" { return "Automattic" }
-    if id == "hello-dolly/hello" { return "Matt Mullenweg" }
+    if id == "hello" { return "Matt Mullenweg" }
     ""
 }
 
