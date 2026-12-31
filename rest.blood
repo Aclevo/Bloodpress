@@ -495,7 +495,7 @@ fn home_url(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlit
 fn post_json(mut db: bsqlite.Database, p: Post, context: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let home = home_url(mut db)?
     let is_page = p.post_type == "page"
-    let link = if is_page { "${home}/?page_id=${p.id}" } else { "${home}/?p=${p.id}" }
+    let link = "${home}${post_permalink_path(mut db, p.clone())?}"
     let cats = if !is_page && p.category_id > 0i64 { "[${p.category_id}]" } else { "[]" }
     let tags = list_post_tags(mut db, p.id)?
     let mut_tagids: Vec<str> = Vec.new()

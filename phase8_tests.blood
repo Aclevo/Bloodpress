@@ -1,0 +1,330 @@
+namespace bloodpress
+
+fn p8_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn p8_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn p8_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p8_header(headers: str, name: str) -> str {
+    let lname = std.text.ascii_lower_str(name)
+    for line in headers.lines() {
+        let l = line.trim()
+        if std.text.ascii_lower_str(l).starts_with("${lname}:") {
+            return l[name.len() + 1u64..].trim().clone()
+        }
+    }
+    ""
+}
+
+fn p8_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p8_enc(kv.0))
+                out.push("=")
+                out.push(p8_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p8_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn p8_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p8_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    p8_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn p8_contains(hay: str, needle: str) -> bool {
+    p8_index(hay, needle) >= 0i64
+}
+
+fn p8_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+    let cid = create_category(mut db, "Spec Category", "spec-category", "Spec category", 0i64)?
+    let pid = create_post_full(mut db, "Spec Probe Post", "<p>Spec probe body.</p>", "spec-probe-post", "publish", "2026-12-15 10:00:00", "post", "", "standard", 0i64, 0i64, "default", cid, 1i64)?
+    let _ = set_post_tags(mut db, pid, "Spec Tag")?
+    let _ = create_post_full(mut db, "Other Month Post", "<p>Other month.</p>", "other-month-post", "publish", "2027-01-05 09:00:00", "post", "", "standard", 0i64, 0i64, "default", 1i64, 1i64)?
+    let _ = create_post_full(mut db, "Draft Probe Post", "<p>Draft.</p>", "draft-probe-post", "draft", "2026-12-16 11:00:00", "post", "", "standard", 0i64, 0i64, "default", 1i64, 1i64)?
+    let _ = create_attachment(mut db, "spec-pixel", "spec-pixel", "image/png", "2026/12/spec-pixel.png", 10i64, 10i64, 123i64, "pixel", "pixel caption", pid, "{\"width\":10}", 1i64)?
+    let _ = pid
+}
+
+fn p8_admin_post(token: str, path: str, fields: Vec<(str, str)>) -> http.Response needs { http.App } {
+    http.call(.Post, path, "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p8_form(fields))
+}
+
+test "phase8 settings tools privacy export and import" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp8a")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p8_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p8_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+
+            // Writing Settings defaults and save.
+            let wr = http.call(.Get, "/wp-admin/options-writing.php", cookie.clone())
+            assert wr.status == 200
+            let wrb = p8_body(wr)
+            assert p8_contains(wrb, "<title>Writing Settings ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(wrb, "Writing Settings") && p8_contains(wrb, "Post via email") && p8_contains(wrb, "Update Services")
+            assert p8_contains(wrb, "name=\"default_category\"") && p8_contains(wrb, "value=\"110\"") && p8_contains(wrb, "value=\"mail.example.com\"") && p8_contains(wrb, "value=\"login@example.com\"") && p8_contains(wrb, "https://rpc.pingomatic.com/")
+            let wrp = p8_admin_post(token.clone(), "/wp-admin/options.php", [("option_page", "writing"), ("default_category", "1"), ("default_post_format", "quote"), ("mailserver_url", "mail.new.test"), ("mailserver_port", "111"), ("mailserver_login", "writer@example.test"), ("mailserver_pass", "secret"), ("default_email_category", "1"), ("ping_sites", "https://rpc.pingomatic.com/")].to_vec())
+            assert wrp.status == 302
+            assert p8_index(wrp.headers, "/wp-admin/options-writing.php?settings-updated=true") >= 0i64
+            let wr2 = p8_body(http.call(.Get, "/wp-admin/options-writing.php?settings-updated=true", cookie.clone()))
+            assert p8_contains(wr2, "Settings saved.")
+            assert p8_contains(wr2, "value=\"mail.new.test\"") && p8_contains(wr2, "value=\"quote\" selected") && p8_contains(wr2, "value=\"writer@example.test\"")
+
+            // Permalink Settings screen and custom/plain edge.
+            let pl = http.call(.Get, "/wp-admin/options-permalink.php", cookie.clone())
+            assert pl.status == 200
+            let plb = p8_body(pl)
+            assert p8_contains(plb, "<title>Permalink Settings ‹ Bloodpress Lab — WordPress</title>")
+            for f in ["Common Settings", "Optional", "name=\"selection\"", "name=\"permalink_structure\"", "name=\"category_base\"", "name=\"tag_base\"", "name=\"wp_random_base\"", "value=\"/%year%/%monthnum%/%day%/%postname%/\"", "value=\"/archives/%post_id%/\"", "value=\"/%postname%/\"", "value=\"custom\""].to_vec() {
+                assert p8_contains(plb, f)
+            }
+            let plc = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("selection", "custom"), ("permalink_structure", "/archives/%post_id%"), ("category_base", "cat"), ("tag_base", "tag"), ("wp_random_base", "rnd")].to_vec())
+            assert plc.status == 302
+            assert p8_index(plc.headers, "/wp-admin/options-permalink.php?settings-updated=true") >= 0i64
+            let pl2 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))
+            assert p8_contains(pl2, "Permalink structure updated.")
+            assert p8_contains(pl2, "value=\"/archives/%post_id%\"") && p8_contains(pl2, "value=\"cat\"") && p8_contains(pl2, "value=\"rnd\"")
+            let rest9 = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/4", "")
+            assert rest9.status == 200
+            assert p8_contains(p8_body(rest9), "\"link\":\"http://127.0.0.1:8080/archives/4\"")
+            let redir = http.call(.Get, "/?p=4", "")
+            assert redir.status == 301
+            assert p8_header(redir.headers, "Location") == "/archives/4"
+            let pretty404 = http.call(.Get, "/archives/4/", "")
+            assert pretty404.status == 404
+            let plp = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("selection", ""), ("permalink_structure", ""), ("category_base", ""), ("tag_base", ""), ("wp_random_base", "")].to_vec())
+            assert plp.status == 302
+            let pl3 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))
+            assert p8_contains(pl3, "Permalink structure updated.")
+            assert p8_contains(p8_body(http.call(.Get, "/index.php?rest_route=/wp/v2/posts/4", "")), "\"link\":\"http://127.0.0.1:8080/?p=4\"")
+            let plain_p = http.call(.Get, "/?p=4", "")
+            assert plain_p.status == 200
+
+            // Privacy settings page select/create.
+            let pr = http.call(.Get, "/wp-admin/options-privacy.php", cookie.clone())
+            assert pr.status == 200
+            let prb = p8_body(pr)
+            assert p8_contains(prb, "<title>Privacy ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(prb, "<h1>Privacy</h1>") && p8_contains(prb, "Privacy Settings")
+            assert p8_contains(prb, "The Privacy Settings require JavaScript.")
+            assert p8_contains(prb, "value=\"create-privacy-page\"") && p8_contains(prb, ">Create</button>")
+            assert p8_contains(prb, "value=\"set-privacy-page\"") && p8_contains(prb, "name=\"page_for_privacy_policy\"") && p8_contains(prb, ">0 — Select —</option>") && p8_contains(prb, ">Use This Page</button>")
+            assert p8_contains(prb, ">3 Privacy Policy</option>")
+            // select sample page id 2
+            let prs = p8_admin_post(token.clone(), "/wp-admin/options-privacy.php", [("action", "set-privacy-page"), ("page_for_privacy_policy", "2")].to_vec())
+            assert prs.status == 302
+            let prb2 = p8_body(http.call(.Get, "/wp-admin/options-privacy.php?settings-updated=true", cookie.clone()))
+            assert p8_contains(prb2, "<option value=\"2\" selected>2 Sample Page</option>")
+            assert p8_contains(prb2, "Settings saved.")
+            let prc = p8_admin_post(token.clone(), "/wp-admin/options-privacy.php", [("action", "create-privacy-page")].to_vec())
+            assert prc.status == 302
+            let prb3 = p8_body(http.call(.Get, "/wp-admin/options-privacy.php?privacy-page-created=true", cookie.clone()))
+            assert p8_contains(prb3, "Privacy Page created successfully.")
+            assert p8_contains(prb3, " selected>8 Privacy Policy</option>")
+
+            // Connectors, Tools and Import screens.
+            let co = p8_body(http.call(.Get, "/wp-admin/options-connectors.php", cookie.clone()))
+            assert p8_contains(co, "<title>Connectors ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(co, "<h1>Connectors</h1>")
+            for p in ["Akismet Anti-spam", "Anthropic", "Google", "OpenAI"].to_vec() { assert p8_contains(co, p) }
+            assert p8_contains(co, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
+            let to = p8_body(http.call(.Get, "/wp-admin/tools.php", cookie.clone()))
+            assert p8_contains(to, "<title>Tools ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(to, "<h1>Tools</h1>") && p8_contains(to, "Categories and Tags Converter")
+            assert p8_contains(to, "If you want to convert your categories to tags (or vice versa), use the Categories and Tags Converter available from the Import screen.")
+            let im = p8_body(http.call(.Get, "/wp-admin/import.php", cookie.clone()))
+            assert p8_contains(im, "<title>Import ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(im, "If you have posts or comments in another system, WordPress can import those into this site. To get started, choose a system to import from below:")
+            for imp in ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "WordPress"].to_vec() {
+                assert p8_contains(im, imp)
+            }
+            assert p8_contains(im, "Install Now") && p8_contains(im, "Details")
+            let install_click = http.call(.Get, "/wp-admin/plugin-install.php?tab=search&s=WordPress", cookie.clone())
+            assert install_click.status == 200
+            assert !p8_contains(p8_body(install_click), "Successfully installed")
+
+            // Export form fields and WXR downloads.
+            let ex = http.call(.Get, "/wp-admin/export.php", cookie.clone())
+            assert ex.status == 200
+            let exb = p8_body(ex)
+            assert p8_contains(exb, "<title>Export ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(exb, "<h1>Export</h1>")
+            for f in ["name=\"content\" value=\"all\" checked", "name=\"content\" value=\"posts\"", "name=\"content\" value=\"pages\"", "name=\"content\" value=\"attachment\"", "name=\"cat\"", "name=\"post_author\"", "name=\"post_start_date\"", "name=\"post_end_date\"", "name=\"post_status\"", "name=\"page_author\"", "name=\"page_start_date\"", "name=\"page_end_date\"", "name=\"page_status\"", "name=\"attachment_start_date\"", "name=\"attachment_end_date\"", "name=\"download\" value=\"true\"", "Download Export File", "<option value=\"0\">— Select —</option>", "2026-12", "2027-01", "<option value=\"publish\">Published</option>", ">All</option>"].to_vec() {
+                assert p8_contains(exb, f)
+            }
+            assert p8_index(exb, "<option value=\"12\"") < 0i64
+            let allex = http.call(.Get, "/wp-admin/export.php?download=true&content=all", cookie.clone())
+            assert allex.status == 200
+            assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.WordPress.2026-12-31.xml"
+            let ax = p8_body(allex)
+            for el in ["<rss version=\"2.0\"", "<wp:wxr_version>1.2</wp:wxr_version>", "<wp:base_site_url>", "<wp:base_blog_url>", "<generator>WordPress/7.2</generator>", "<wp:author>", "<wp:author_login>admin</wp:author_login>", "<wp:category>", "<wp:tag>", "Spec Probe Post", "Sample Page", "Privacy Policy", "spec-pixel", "<wp:post_type>attachment</wp:post_type>", "<wp:status>inherit</wp:status>", "<wp:comment>", "<dc:creator>", "<content:encoded>", "<excerpt:encoded>", "<wp:postmeta>", "domain=\"category\"", "domain=\"post_tag\"", "domain=\"post_format\""].to_vec() {
+                assert p8_contains(ax, el)
+            }
+            let postsex = http.call(.Get, "/wp-admin/export.php?download=true&content=posts", cookie.clone())
+            assert postsex.status == 200
+            let px = p8_body(postsex)
+            assert p8_contains(px, "Spec Probe Post") && p8_contains(px, "spec-pixel") && p8_contains(px, "Draft Probe Post") && p8_contains(px, "Other Month Post")
+            assert p8_index(px, "<wp:post_type>page</wp:post_type>") < 0i64
+            let filtex = http.call(.Get, "/wp-admin/export.php?download=true&content=posts&cat=2&post_author=1&post_start_date=2026-12&post_end_date=2026-12&post_status=publish", cookie.clone())
+            assert filtex.status == 200
+            let fx = p8_body(filtex)
+            assert p8_contains(fx, "Spec Probe Post") && p8_contains(fx, "spec-pixel") && p8_contains(fx, "<wp:post_type>attachment</wp:post_type>")
+            assert p8_index(fx, "Other Month Post") < 0i64 && p8_index(fx, "Draft Probe Post") < 0i64
+            let pageex = http.call(.Get, "/wp-admin/export.php?download=true&content=pages", cookie.clone())
+            let pgx = p8_body(pageex)
+            assert pageex.status == 200 && p8_contains(pgx, "Sample Page") && p8_contains(pgx, "Privacy Policy") && p8_index(pgx, "Spec Probe Post") < 0i64
+            let atts = http.call(.Get, "/wp-admin/export.php?download=true&content=attachment", cookie.clone())
+            let atx = p8_body(atts)
+            assert atts.status == 200 && p8_contains(atx, "spec-pixel") && p8_index(atx, "Spec Probe Post") < 0i64 && p8_index(atx, "Sample Page") < 0i64
+
+            // Privacy export and erase request screens and row state.
+            let pe = http.call(.Get, "/wp-admin/export-personal-data.php", cookie.clone())
+            assert pe.status == 200
+            let peb = p8_body(pe)
+            assert p8_contains(peb, "<title>Export Personal Data ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(peb, "<h1>Export Personal Data</h1>")
+            assert p8_contains(peb, "This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.")
+            assert p8_contains(peb, "class=\"wp-privacy-request-form") && p8_contains(peb, "name=\"action\" value=\"add_export_personal_data_request\"") && p8_contains(peb, "name=\"type_of_action\" value=\"export_personal_data\"") && p8_contains(peb, "name=\"username_or_email_for_privacy_request\"") && p8_contains(peb, "name=\"send_confirmation_email\" value=\"1\" checked") && p8_contains(peb, "value=\"Send Request\"")
+            let pep = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "admin@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
+            assert pep.status == 200
+            let pepb = p8_body(pep)
+            assert p8_contains(pepb, "Confirmation request initiated successfully.")
+            assert p8_contains(pepb, "admin@example.test") && p8_contains(pepb, "Pending") && p8_contains(pepb, "Waiting for confirmation") && p8_contains(pepb, "Complete request") && p8_contains(pepb, "Download personal data") && p8_contains(pepb, "Show more details")
+            for fl in ["filter=all", "filter=pending", "filter=confirmed", "filter=completed", "filter=cancelled", "filter=failed"].to_vec() { assert p8_contains(pepb, fl) }
+            let er = http.call(.Get, "/wp-admin/erase-personal-data.php", cookie.clone())
+            assert er.status == 200
+            let erb = p8_body(er)
+            assert p8_contains(erb, "<title>Erase Personal Data ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(erb, "Add Data Erasure Request")
+            assert p8_contains(erb, "name=\"action\" value=\"add_remove_personal_data_request\"") && p8_contains(erb, "name=\"type_of_action\" value=\"remove_personal_data\"")
+            let erp = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("action", "add_remove_personal_data_request"), ("type_of_action", "remove_personal_data"), ("username_or_email_for_privacy_request", "admin"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
+            assert erp.status == 200
+            let erpb = p8_body(erp)
+            assert p8_contains(erpb, "Confirmation request initiated successfully.") && p8_contains(erpb, "admin@example.test") && p8_contains(erpb, "Pending") && p8_contains(erpb, "Waiting for confirmation")
+
+            // REST settings permissions still hold.
+            let unauth = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", "")
+            assert unauth.status == 401
+        }
+    }
+}
+
+test "phase8 admin shell dashboard posts list and front admin bar" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp8b")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p8_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p8_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+
+            // Dashboard and complete admin shell.
+            let da = http.call(.Get, "/wp-admin/", cookie.clone())
+            assert da.status == 200
+            let d = p8_body(da)
+            assert p8_contains(d, "<title>Dashboard ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(d, "Ctrl+K") && p8_contains(d, "Howdy, admin") && p8_contains(d, "Edit Site")
+            for m in ["Dashboard", "All Posts", "Add Post", "Categories", "Tags", "Library", "Add Media File", "All Pages", "Add Page", "Comments", "Themes", "Add Theme", "Editor", "Fonts", "Installed Plugins", "Add Plugin", "All Users", "Add User", "Profile", "Available Tools", "Import", "Export", "Site Health", "Export Personal Data", "Erase Personal Data", "Theme File Editor", "Plugin File Editor", "General", "Connectors", "Writing", "Reading", "Discussion", "Media", "Permalinks", "Privacy", "Collapse Menu"].to_vec() {
+                assert p8_contains(d, m)
+            }
+            assert p8_contains(d, "Thank you for creating with WordPress.") && p8_contains(d, "Version 7.2")
+            assert p8_contains(d, "Site Health <span class=\"awaiting-mod site-health-count\">2</span>")
+            assert p8_contains(d, "Screen Options") && p8_contains(d, "Help")
+            for w in ["Author rich content with blocks and patterns", "Customize your entire site with block themes", "Switch up your site’s look &amp; feel with Styles", "Dismiss", "Site Health Status", "Should be improved", "At a Glance", "Activity", "Recently Published", "Recent Comments", "Quick Draft", "WordPress Events and News", "The WordPress Events and News feeds require JavaScript. An error occurred. Please try again.", "name=\"dashboard_site_health\"", "name=\"dashboard_right_now\"", "name=\"dashboard_activity\"", "name=\"dashboard_quick_press\"", "name=\"dashboard_primary\"", "name=\"post_title\"", "name=\"content\"", "name=\"save\"", "name=\"replycontent\"", "name=\"community-events-location\""].to_vec() {
+                assert p8_contains(d, w)
+            }
+
+            // Posts list filters, columns, quick edit fields, bulk actions.
+            let ps = http.call(.Get, "/wp-admin/edit.php", cookie.clone())
+            assert ps.status == 200
+            let pb = p8_body(ps)
+            assert p8_contains(pb, "<title>Posts ‹ Bloodpress Lab — WordPress</title>")
+            assert p8_contains(pb, "class=\"posts-filter\"") && p8_contains(pb, "name=\"cat\"") && p8_contains(pb, "name=\"m\"") && p8_contains(pb, "name=\"author\"") && p8_contains(pb, "name=\"s\"")
+            for b in ["Bulk actions", "Move to Trash", "Edit", "Apply"].to_vec() { assert p8_contains(pb, b) }
+            for q in ["post_title", "post_name", "name=\"mm\"", "name=\"jj\"", "name=\"aa\"", "name=\"hh\"", "name=\"mn\"", "post_author", "post_password"].to_vec() { assert p8_contains(pb, q) }
+            assert p8_contains(pb, " Title</label>") && p8_contains(pb, " Author</label>") && p8_contains(pb, " Comments</label>")
+            let search = p8_body(http.call(.Get, "/wp-admin/edit.php?s=Spec+Probe", cookie.clone()))
+            assert p8_contains(search, "Spec Probe Post") && !p8_contains(search, "Other Month Post") && !p8_contains(search, "Hello world!")
+            let catf = p8_body(http.call(.Get, "/wp-admin/edit.php?cat=2", cookie.clone()))
+            assert p8_contains(catf, "Spec Probe Post") && !p8_contains(catf, "Other Month Post")
+            let monthf = p8_body(http.call(.Get, "/wp-admin/edit.php?m=2027-01", cookie.clone()))
+            assert p8_contains(monthf, "Other Month Post") && !p8_contains(monthf, "Spec Probe Post")
+            let authorf = p8_body(http.call(.Get, "/wp-admin/edit.php?author=1", cookie.clone()))
+            assert p8_contains(authorf, "Spec Probe Post")
+            // Bulk trash and restore a temporary post.
+            let bulk = p8_admin_post(token.clone(), "/wp-admin/edit.php", [("_wpnonce", nonce("post_action", 1i64)), ("action", "trash"), ("post[]", "6")].to_vec())
+            assert bulk.status == 302
+            let trash = p8_body(http.call(.Get, "/wp-admin/edit.php?post_status=trash", cookie.clone()))
+            assert p8_contains(trash, "Draft Probe Post")
+            let untrash = http.call(.Get, "/wp-admin/post.php?post=6&action=untrash&_wpnonce=${nonce("post_action", 1i64)}", cookie.clone())
+            assert untrash.status == 302
+
+            // Front admin bar and single Edit Post.
+            let front = http.call(.Get, "/", cookie.clone())
+            assert front.status == 200
+            let fb = p8_body(front)
+            assert p8_contains(fb, "class=\"admin-bar\"") && p8_contains(fb, "Edit Site") && p8_contains(fb, "+ New") && p8_contains(fb, "Howdy, admin") && p8_contains(fb, "Bloodpress Lab")
+            let single = p8_body(http.call(.Get, "/?p=4", cookie.clone()))
+            assert p8_contains(single, "Edit Post")
+            let anon = p8_body(http.call(.Get, "/", ""))
+            assert !p8_contains(anon, "class=\"admin-bar\"")
+        }
+    }
+}

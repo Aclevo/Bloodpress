@@ -120,18 +120,24 @@ const FRONT_CSS: str = """
     .admin-bar .avatar { display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: #8a3b2e; color: #fff; text-align: center; line-height: 20px; font-size: 12px; margin-right: 6px; }
 """
 
-fn admin_bar_html(site: str, user: User, edit_post_id: i64) -> str {
+fn admin_bar_html(site: str, user: User, edit_post_id: i64, comment_count: i64) -> str {
     let initial = user.display_name[0..1].clone()
     let edit_link = if edit_post_id > 0i64 {
         "<a href=\"/wp-admin/post.php?post=${edit_post_id}&amp;action=edit\">Edit Post</a>"
     } else {
         ""
     }
+    let bubble = if comment_count > 0i64 {
+        "<a class=\"ab-comments\" href=\"/wp-admin/edit-comments.php\">Comments <span class=\"awaiting-mod\">${comment_count}</span></a>"
+    } else { "<a href=\"/wp-admin/edit-comments.php\">Comments</a>" }
     let site_esc = esc(site)
     let name_esc = esc(user.display_name)
     """
     <div class="admin-bar"><div class="wrap">
+      <a class="wp-logo" href="/wp-admin/">W</a>
       <a href="/">${site_esc}</a>
+      <a href="/wp-admin/site-editor.php">Edit Site</a>
+      ${bubble}
       <a href="/wp-admin/post-new.php">+ New</a>
       ${edit_link}
       <span class="spacer"></span>
@@ -659,10 +665,17 @@ pub fn admin_shell(
     let dash = if active == "dashboard" { "active" } else { "" }
     let is_admin = user.role == "administrator"
     let can_edit = is_admin || user.role == "editor"
-    let p_act = if active == "posts" || active == "new" { "active" } else { "" }
-    let pg_act = if active == "pages" || active == "page-new" { "active" } else { "" }
+    let posts_act = if active == "posts" { "active" } else { "" }
+    let new_act = if active == "new" { "active" } else { "" }
+    let pages_act = if active == "pages" { "active" } else { "" }
+    let page_new_act = if active == "page-new" { "active" } else { "" }
+    let cats_act = if active == "categories" { "active" } else { "" }
+    let tags_act = if active == "tags" { "active" } else { "" }
     let posts_menu = if can_edit {
-        "<a class=\"${p_act}\" href=\"/wp-admin/edit.php\">Posts</a><a class=\"${p_act}\" href=\"/wp-admin/post-new.php\">Add New Post</a><a class=\"${pg_act}\" href=\"/wp-admin/edit.php?post_type=page\">Pages</a><a class=\"${pg_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=category\">Categories</a><a class=\"${pg_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=post_tag\">Tags</a>"
+        "<a class=\"${posts_act}\" href=\"/wp-admin/edit.php\">All Posts</a><a class=\"${new_act}\" href=\"/wp-admin/post-new.php\">Add Post</a><a class=\"${cats_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=category\">Categories</a><a class=\"${tags_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=post_tag\">Tags</a>"
+    } else { "" }
+    let pages_menu = if can_edit {
+        "<a class=\"${pages_act}\" href=\"/wp-admin/edit.php?post_type=page\">All Pages</a><a class=\"${page_new_act}\" href=\"/wp-admin/post-new.php?post_type=page\">Add Page</a>"
     } else { "" }
     let ml = if active == "media" { "active" } else { "" }
     let media_menu = if is_admin {
@@ -676,19 +689,46 @@ pub fn admin_shell(
     let comments_menu = if user.role == "administrator" || user.role == "editor" {
         "<a class=\"${c_act}\" href=\"/wp-admin/edit-comments.php\">Comments ${bubble}</a>"
     } else { "" }
-    let users_menu = if is_admin {
-        let ul = if active == "users" { "active" } else { "" }
-        let un = if active == "user-new" { "active" } else { "" }
-        let ug = if active == "general" || active == "reading" || active == "media-settings" || active == "discussion" { "active" } else { "" }
-        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${ug}\" href=\"/wp-admin/options-reading.php\">Reading</a><a class=\"${ug}\" href=\"/wp-admin/options-discussion.php\">Discussion</a><a class=\"${ug}\" href=\"/wp-admin/options-media.php\">Media</a>"
-    } else { "" }
     let up = if active == "profile" { "active" } else { "" }
-    let profile_menu = "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
+    let ul = if active == "users" { "active" } else { "" }
+    let un = if active == "user-new" { "active" } else { "" }
+    let users_menu = if is_admin {
+        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">All Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
+    } else { "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>" }
     let app_act = if active == "themes" || active == "theme-install" || active == "theme-editor" || active == "fonts" { "active" } else { "" }
     let pl_act = if active == "plugins" || active == "plugin-install" || active == "plugin-editor" { "active" } else { "" }
-    let extra_menu = if is_admin {
-        "<a class=\"${app_act}\" href=\"/wp-admin/themes.php\">Themes</a><a class=\"${app_act}\" href=\"/wp-admin/theme-install.php?browse=popular\">Add Theme</a><a class=\"${app_act}\" href=\"/wp-admin/theme-editor.php\">Theme Editor</a><a class=\"${app_act}\" href=\"/wp-admin/font-library.php?p=%2Ffont-list\">Fonts</a><a class=\"${pl_act}\" href=\"/wp-admin/plugins.php\">Plugins</a><a class=\"${pl_act}\" href=\"/wp-admin/plugin-install.php\">Add Plugin</a><a class=\"${pl_act}\" href=\"/wp-admin/plugin-editor.php\">Plugin Editor</a>"
+    let appearance_menu = if is_admin {
+        "<a class=\"${app_act}\" href=\"/wp-admin/themes.php\">Themes</a><a class=\"${app_act}\" href=\"/wp-admin/theme-install.php?browse=popular\">Add Theme</a><a class=\"${app_act}\" href=\"/wp-admin/theme-editor.php\">Editor</a><a class=\"${app_act}\" href=\"/wp-admin/font-library.php?p=%2Ffont-list\">Fonts</a>"
     } else { "" }
+    let plugins_menu = if is_admin {
+        "<a class=\"${pl_act}\" href=\"/wp-admin/plugins.php\">Installed Plugins</a><a class=\"${pl_act}\" href=\"/wp-admin/plugin-install.php\">Add Plugin</a>"
+    } else { "" }
+    let tools_act = if active == "tools" || active == "import" || active == "export" || active == "privacy-export" || active == "privacy-erase" || active == "theme-editor" || active == "plugin-editor" { "active" } else { "" }
+    let tools_menu = if is_admin {
+        "<a class=\"${if active == "tools" { "active" } else { "" }}\" href=\"/wp-admin/tools.php\">Available Tools</a><a class=\"${if active == "import" { "active" } else { "" }}\" href=\"/wp-admin/import.php\">Import</a><a class=\"${if active == "export" { "active" } else { "" }}\" href=\"/wp-admin/export.php\">Export</a><a class=\"${tools_act}\" href=\"/wp-admin/site-health.php\">Site Health <span class=\"awaiting-mod site-health-count\">2</span></a><a class=\"${if active == "privacy-export" { "active" } else { "" }}\" href=\"/wp-admin/export-personal-data.php\">Export Personal Data</a><a class=\"${if active == "privacy-erase" { "active" } else { "" }}\" href=\"/wp-admin/erase-personal-data.php\">Erase Personal Data</a><a class=\"${if active == "theme-editor" { "active" } else { "" }}\" href=\"/wp-admin/theme-editor.php\">Theme File Editor</a><a class=\"${if active == "plugin-editor" { "active" } else { "" }}\" href=\"/wp-admin/plugin-editor.php\">Plugin File Editor</a>"
+    } else { "" }
+    let settings_menu = if is_admin {
+        "<a class=\"${if active == "general" { "active" } else { "" }}\" href=\"/wp-admin/options-general.php\">General</a><a class=\"${if active == "connectors" { "active" } else { "" }}\" href=\"/wp-admin/options-connectors.php\">Connectors</a><a class=\"${if active == "writing" { "active" } else { "" }}\" href=\"/wp-admin/options-writing.php\">Writing</a><a class=\"${if active == "reading" { "active" } else { "" }}\" href=\"/wp-admin/options-reading.php\">Reading</a><a class=\"${if active == "discussion" { "active" } else { "" }}\" href=\"/wp-admin/options-discussion.php\">Discussion</a><a class=\"${if active == "media-settings" { "active" } else { "" }}\" href=\"/wp-admin/options-media.php\">Media</a><a class=\"${if active == "permalinks" { "active" } else { "" }}\" href=\"/wp-admin/options-permalink.php\">Permalinks</a><a class=\"${if active == "privacy" { "active" } else { "" }}\" href=\"/wp-admin/options-privacy.php\">Privacy</a>"
+    } else { "" }
+    let is_dashboard = active == "dashboard"
+    let is_list = active == "posts" || active == "pages" || active == "comments" || active == "users" || active == "media"
+    let screen_widgets = if is_dashboard {
+        "<label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_site_health\" name=\"dashboard_site_health\" checked> Site Health Status</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_right_now\" name=\"dashboard_right_now\" checked> At a Glance</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_activity\" name=\"dashboard_activity\" checked> Activity</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_quick_press\" name=\"dashboard_quick_press\" checked> Quick Draft</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_primary\" name=\"dashboard_primary\" checked> WordPress Events and News</label>"
+    } else if active == "privacy-export" || active == "privacy-erase" {
+        "<label><input type=\"checkbox\" checked name=\"email\"> Email</label><label><input type=\"checkbox\" checked name=\"status\"> Status</label><label><input type=\"checkbox\" checked name=\"created_timestamp\"> Created</label><label><input type=\"checkbox\" checked name=\"next_steps\"> Next Steps</label>"
+    } else if is_list {
+        "<label><input type=\"checkbox\" checked> Title</label><label><input type=\"checkbox\" checked> Author</label><label><input type=\"checkbox\" checked> Categories</label><label><input type=\"checkbox\" checked> Tags</label><label><input type=\"checkbox\" checked> Comments</label><label><input type=\"checkbox\" checked> Date</label><label><input type=\"checkbox\" checked> Status</label>"
+    } else {
+        "<label><input type=\"checkbox\" checked> Title</label><label><input type=\"checkbox\" checked> Editor</label><label><input type=\"checkbox\" checked> Discussion</label><label><input type=\"checkbox\" checked> Slug</label><label><input type=\"checkbox\" checked> Author</label>"
+    }
+    let help_text = if is_dashboard {
+        "The Dashboard gives you an overview of your site. Use Screen Options to show or hide widgets."
+    } else if is_list {
+        "This screen lists your content. Use the search and filter controls to narrow the list, and the row actions to edit items."
+    } else {
+        "This screen contains settings for your site. Make your changes and click Save Changes to store them."
+    }
+    let collapse_label = "Collapse Menu"
     """
     <!DOCTYPE html>
     <html lang="en-US">
@@ -701,23 +741,44 @@ pub fn admin_shell(
     </head>
     <body class="wp-admin wp-core-ui">
     <div id="adminbar">
+      <a class="wp-logo" href="/wp-admin/" title="WordPress">W</a>
       <a href="/">${site_esc}</a>
+      <a href="/wp-admin/site-editor.php">Edit Site</a>
+      <a href="/wp-admin/edit-comments.php">Comments ${bubble}</a>
       <a href="/wp-admin/post-new.php">+ New</a>
+      <span class="admin-search" title="Search commands"><input type="search" readonly aria-label="Search commands" placeholder="Search..."><kbd>Ctrl+K</kbd></span>
       <span class="spacer"></span>
-      <span>Howdy, ${name_esc} (${initial})</span>
+      <span class="avatar">${initial}</span><span>Howdy, ${name_esc}</span>
       <a href="/wp-login.php?action=logout&amp;_wpnonce=${logout_nonce(user.id)}">Log Out</a>
     </div>
     <div class="admin-layout">
       <nav class="admin-menu" aria-label="Main menu">
         <a class="${dash}" href="/wp-admin/">Dashboard</a>
+        <div class="menu-heading">Posts</div>
         ${posts_menu}
+        <div class="menu-heading">Media</div>
         ${media_menu}
+        <div class="menu-heading">Pages</div>
+        ${pages_menu}
+        <div class="menu-heading">Comments</div>
         ${comments_menu}
+        <div class="menu-heading">Appearance</div>
+        ${appearance_menu}
+        <div class="menu-heading">Plugins</div>
+        ${plugins_menu}
+        <div class="menu-heading">Users</div>
         ${users_menu}
-        ${profile_menu}
-        ${extra_menu}
+        <div class="menu-heading">Tools</div>
+        ${tools_menu}
+        <div class="menu-heading">Settings</div>
+        ${settings_menu}
+        <a class="collapse-menu" href="#collapse"><span>${collapse_label}</span></a>
       </nav>
       <main class="admin-main">
+      <div class="screen-meta">
+        <details class="screen-options"><summary>Screen Options</summary><div class="screen-options-panel">${screen_widgets}</div></details>
+        <details class="help-tab"><summary>Help</summary><div class="help-panel"><p>${help_text}</p></div></details>
+      </div>
       ${content}
       </main>
     </div>
@@ -733,20 +794,97 @@ pub fn render_dashboard(
     total: i64,
     published: i64,
     drafts: i64,
+    pages_n: i64,
+    comments_n: i64,
+    pending_n: i64,
+    recent_posts: Vec<Post>,
+    recent_comments: Vec<Comment>,
 ) -> str {
+    let recent_html: str = ""
+    let n = if recent_posts.len() > 5u64 { 5u64 } else { recent_posts.len() }
+    for i in 0..n {
+        match recent_posts.get_view(i) {
+            .Some(p) => recent_html.push("<li><a href=\"/wp-admin/post.php?post=${p.id}&amp;action=edit\">${esc(p.title)}</a> <span style=\"color:#646970;\">${esc(status_label(p.status))}</span></li>"),
+            .None => {}
+        }
+    }
+    let comments_html: str = ""
+    let cn = if recent_comments.len() > 5u64 { 5u64 } else { recent_comments.len() }
+    for i in 0..cn {
+        match recent_comments.get_view(i) {
+            .Some(c) => comments_html.push("<li><strong>${esc(c.author)}</strong> on <a href=\"/wp-admin/post.php?post=${c.post_id}&amp;action=edit\">Post ${c.post_id}</a>: ${esc(c.content)}</li>"),
+            .None => {}
+        }
+    }
     let content = """
     <h1>Dashboard</h1>
-    <div class="card">
+    <div id="dashboard-widgets">
+    <div class="card welcome-panel" id="dashboard_welcome">
+      <h2>Welcome to WordPress!</h2>
+      <p>You have <strong>${total}</strong> posts, <strong>${pages_n}</strong> pages, and <strong>${comments_n}</strong> comments.</p>
+      <div class="welcome-cards" style="display:flex;gap:12px;flex-wrap:wrap;">
+        <div class="card" style="flex:1;min-width:180px;"><h3>Author rich content with blocks and patterns</h3><p>Use the block editor to build posts and pages.</p></div>
+        <div class="card" style="flex:1;min-width:180px;"><h3>Customize your entire site with block themes</h3><p>Edit templates, parts and styles in the Site Editor.</p></div>
+        <div class="card" style="flex:1;min-width:180px;"><h3>Switch up your site’s look &amp; feel with Styles</h3><p>Change colors and typography from one place.</p></div>
+        <div class="card" style="flex:1;min-width:180px;"><h3>Discover posts differently</h3><p>Browse posts with the new default theme.</p></div>
+      </div>
+      <p><button type="button" class="button" id="welcome-dismiss">Dismiss</button></p>
+    </div>
+    <div class="card" id="dashboard_site_health">
+      <h2>Site Health Status</h2>
+      <p class="site-health-status">Site Health is <strong>Should be improved</strong>.</p>
+      <p><a href="/wp-admin/site-health.php">View Site Health</a></p>
+    </div>
+    <div class="card" id="dashboard_right_now">
       <h2>At a Glance</h2>
-      <p><strong>${total}</strong> Posts</p>
-      <p>${published} Published · ${drafts} Drafts</p>
+      <p><strong>${total}</strong> Posts · <strong>${pages_n}</strong> Pages · <strong>${comments_n}</strong> Comments</p>
+      <p>${published} Published · ${drafts} Drafts${if pending_n > 0i64 { " · ${pending_n} Pending" } else { "" }}</p>
     </div>
-    <div class="card">
+    <div class="card" id="dashboard_activity">
+      <h2>Activity</h2>
+      <h3>Recently Published</h3>
+      <ul>${recent_html}</ul>
+      <h3>Recent Comments</h3>
+      <ul>${comments_html}</ul>
+      <form method="post" action="/wp-admin/edit-comments.php"><textarea name="replycontent" aria-label="Reply"></textarea></form>
+    </div>
+    <div class="card" id="dashboard_quick_press">
       <h2>Quick Draft</h2>
-      <p><a class="button" href="/wp-admin/post-new.php">New Post</a></p>
+      <form method="post" action="/wp-admin/post-new.php">
+        <p><label>Title <input type="text" name="post_title" id="quick_post_title"></label></p>
+        <p><label>Content <textarea name="content" id="quick_content" rows="4"></textarea></label></p>
+        <p><button type="submit" name="save" class="button">Save Draft</button></p>
+      </form>
     </div>
+    <div class="card" id="dashboard_primary">
+      <h2>WordPress Events and News</h2>
+      <p>The WordPress Events and News feeds require JavaScript. An error occurred. Please try again.</p>
+      <form method="post" action="/wp-admin/index.php">
+        <label>Location <input type="text" name="community-events-location" id="community-events-location" value=""></label>
+      </form>
+    </div>
+    </div>
+    <script>
+    (function () {
+      var dismiss = document.getElementById('welcome-dismiss');
+      if (dismiss) {
+        dismiss.addEventListener('click', function () {
+          var w = document.getElementById('dashboard_welcome');
+          if (w) { w.style.display = 'none'; }
+        });
+      }
+      var boxes = document.querySelectorAll('.hide-dashboard-widget');
+      for (var i = 0; i < boxes.length; i++) {
+        boxes[i].addEventListener('change', function (ev) {
+          var id = ev.target.getAttribute('data-widget');
+          var el = document.getElementById(id);
+          if (el) { el.style.display = ev.target.checked ? '' : 'none'; }
+        });
+      }
+    })();
+    </script>
     """
-    admin_shell(site, "Dashboard", user, "dashboard", content, 0i64)
+    admin_shell(site, "Dashboard", user, "dashboard", content, pending_n)
 }
 
 pub struct ListCounts {
@@ -783,6 +921,12 @@ pub fn render_posts_list(
     post_type: str,
     counts: ListCounts,
     categories: Vec<Term>,
+    search: str,
+    cat_f: i64,
+    month_f: str,
+    author_f: str,
+    authors: Vec<UserRow>,
+    comments_n: i64,
 ) -> str {
     let is_page = post_type == "page"
     let type_hidden = if is_page { "<input type=\"hidden\" name=\"post_type\" value=\"page\">" } else { "" }
@@ -795,8 +939,45 @@ pub fn render_posts_list(
     let post_nonce = nonce("post_action", user.id)
     let heading = if is_page { "Pages" } else { "Posts" }
     let base = if is_page { "/wp-admin/edit.php?post_type=page" } else { "/wp-admin/edit.php" }
+    let form_action = if is_page { "/wp-admin/edit.php?post_type=page" } else { "/wp-admin/edit.php" }
     let new_link = if is_page { "/wp-admin/post-new.php?post_type=page" } else { "/wp-admin/post-new.php" }
     let new_label = if is_page { "Add New Page" } else { "Add New Post" }
+    let cat_opts = "<option value=\"0\">All categories</option>"
+    for i in 0..categories.len() {
+        match categories.get_view(i) {
+            .Some(c) => cat_opts.push("<option value=\"${c.id}\"${if cat_f == c.id { " selected" } else { "" }}>${esc(c.name)}</option>"),
+            .None => {}
+        }
+    }
+    let author_opts = "<option value=\"0\">All authors</option>"
+    for i in 0..authors.len() {
+        match authors.get_view(i) {
+            .Some(u) => {
+                let sel = if author_f == "${u.user.id}" || (author_f == "me" && u.user.id == user.id) { " selected" } else { "" }
+                author_opts.push("<option value=\"${u.user.id}\"${sel}>${esc(u.user.display_name)}</option>")
+            }
+            .None => {}
+        }
+    }
+    let month_opts = "<option value=\"0\">All dates</option>"
+    let months_seen: Vec<str> = Vec.new()
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                if p.date_utc.len() >= 7u64 {
+                    let ym = p.date_utc[0..7].clone()
+                    let has = false
+                    for j in 0..months_seen.len() { if months_seen[j] == ym { has = true } }
+                    if !has { months_seen.push(ym) }
+                }
+            }
+            .None => {}
+        }
+    }
+    for i in 0..months_seen.len() {
+        let ym = months_seen[i].clone()
+        month_opts.push("<option value=\"${ym}\"${if month_f == ym { " selected" } else { "" }}>${ym}</option>")
+    }
     let content: str = "<h1>${heading}</h1>\n"
     content.push("<p><a class=\"button\" href=\"${new_link}\">${new_label}</a></p>\n")
     let all_cur = if filter.len() == 0u64 { "current" } else { "" }
@@ -807,9 +988,18 @@ pub fn render_posts_list(
     let priv_cur = if filter == "private" { "current" } else { "" }
     let trash_cur = if filter == "trash" { "current" } else { "" }
     content.push("""
-    <form method="get" action="/wp-admin/edit.php" class="list-filters">
+    <ul class="subsubsub">
+      <li><a class="${all_cur}" href="${base}">All <span class="count">(${counts.all})</span></a> |</li>
+      <li><a class="${pub_cur}" href="${base}&amp;post_status=publish">Published <span class="count">(${counts.publish})</span></a> |</li>
+      <li><a class="${draft_cur}" href="${base}&amp;post_status=draft">Drafts <span class="count">(${counts.draft})</span></a> |</li>
+      <li><a class="${pend_cur}" href="${base}&amp;post_status=pending">Pending <span class="count">(${counts.pending})</span></a> |</li>
+      <li><a class="${fut_cur}" href="${base}&amp;post_status=future">Scheduled <span class="count">(${counts.future})</span></a> |</li>
+      <li><a class="${priv_cur}" href="${base}&amp;post_status=private">Private <span class="count">(${counts.private})</span></a> |</li>
+      <li><a class="${trash_cur}" href="${base}&amp;post_status=trash">Trash <span class="count">(${counts.trash})</span></a></li>
+    </ul>
+    <form method="get" action="${form_action}" class="list-filters" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0;">
       ${type_hidden}
-      <label>Filter by status:
+      <label>Status
         <select name="post_status">
           <option value="">All</option>
           <option value="publish"${pub_sel}>Published</option>
@@ -820,21 +1010,23 @@ pub fn render_posts_list(
           <option value="trash"${trash_sel}>Trash</option>
         </select>
       </label>
-      <button type="submit" class="button secondary">Filter</button>
+      <label>Category <select name="cat">${cat_opts}</select></label>
+      <label>Month <select name="m">${month_opts}</select></label>
+      <label>Author <select name="author">${author_opts}</select></label>
+      <label>Search <input type="search" name="s" value="${esc(search)}"></label>
+      <button type="submit" class="button secondary" name="filter">Filter</button>
     </form>
-    <ul class="subsubsub">
-      <li><a class="${all_cur}" href="${base}">All <span class="count">(${counts.all})</span></a> |</li>
-      <li><a class="${pub_cur}" href="${base}&amp;post_status=publish">Published <span class="count">(${counts.publish})</span></a> |</li>
-      <li><a class="${draft_cur}" href="${base}&amp;post_status=draft">Drafts <span class="count">(${counts.draft})</span></a> |</li>
-      <li><a class="${pend_cur}" href="${base}&amp;post_status=pending">Pending <span class="count">(${counts.pending})</span></a> |</li>
-      <li><a class="${fut_cur}" href="${base}&amp;post_status=future">Scheduled <span class="count">(${counts.future})</span></a> |</li>
-      <li><a class="${priv_cur}" href="${base}&amp;post_status=private">Private <span class="count">(${counts.private})</span></a> |</li>
-      <li><a class="${trash_cur}" href="${base}&amp;post_status=trash">Trash <span class="count">(${counts.trash})</span></a></li>
-    </ul>
+    <form method="post" action="${form_action}" class="posts-filter">
+      <input type="hidden" name="_wpnonce" value="${post_nonce}">
+      <div style="display:flex;gap:8px;align-items:center;margin:8px 0;">
+        <select name="action" aria-label="Bulk actions"><option value="-1">Bulk actions</option><option value="edit">Edit</option><option value="trash">Move to Trash</option><option value="untrash">Restore</option><option value="delete">Delete Permanently</option></select>
+        <select name="action2" aria-label="Bulk actions"><option value="-1">Bulk actions</option><option value="trash">Move to Trash</option></select>
+        <button type="submit" class="button secondary">Apply</button>
+      </div>
     """)
-    content.push("<table class=\"wp-list-table\"><thead><tr><th>Title</th><th>Author</th><th>Categories</th><th>Date</th><th>Status</th></tr></thead><tbody>\n")
+    content.push("<table class=\"wp-list-table\"><thead><tr><th><input type=\"checkbox\" aria-label=\"Select all\"></th><th>Title</th><th>Author</th><th>Categories</th><th>Tags</th><th>Comments</th><th>Date</th><th>Status</th></tr></thead><tbody>\n")
     if posts.is_empty() {
-        content.push("<tr><td colspan=\"5\">No ${if is_page { "pages" } else { "posts" }} found.</td></tr>\n")
+        content.push("<tr><td colspan=\"8\">No ${if is_page { "pages" } else { "posts" }} found.</td></tr>\n")
     }
     for i in 0..posts.len() {
         match posts.get_view(i) {
@@ -853,27 +1045,41 @@ pub fn render_posts_list(
                 }
                 content.push("""
                 <tr>
+                  <td><input type="checkbox" name="post[]" value="${p.id}" aria-label="Select ${title_esc}"></td>
                   <td><a class="row-title" href="/wp-admin/post.php?post=${p.id}&amp;action=edit">${title_esc}</a><br><div class="row-actions">${actions}</div></td>
                   <td>${author}</td>
                   <td>${cat}</td>
+                  <td></td>
+                  <td>0</td>
                   <td>${date}</td>
                   <td><span class="${st_class}">${st}</span></td>
                 </tr>
                 """)
-                if is_page && p.status != "trash" {
+                if p.status != "trash" {
                     let parent_opts = term_parent_options(categories, p.parent_id, p.id)
+                    let dt = p.date_utc
+                    let mm = if dt.len() >= 7u64 { dt[5..7].clone() } else { "01" }
+                    let jj = if dt.len() >= 10u64 { dt[8..10].clone() } else { "01" }
+                    let aa = if dt.len() >= 4u64 { dt[0..4].clone() } else { "2026" }
+                    let hh = if dt.len() >= 13u64 { dt[11..13].clone() } else { "00" }
+                    let mn = if dt.len() >= 16u64 { dt[14..16].clone() } else { "00" }
+                    let date_field = if is_page { "" } else { "<input type=\"hidden\" name=\"post_date\" value=\"${esc(date_input_value(p.date_utc))}\">" }
+                    let parent_field = if is_page { "<label>Parent <select name=\"post_parent\">${parent_opts}</select></label><label>Order <input type=\"text\" name=\"menu_order\" value=\"${p.menu_order}\"></label>" } else { "<input type=\"hidden\" name=\"post_parent\" value=\"0\">" }
                     content.push("""
-                    <tr class="quick-edit-row"><td colspan="5">
+                    <tr class="quick-edit-row"><td colspan="8">
                       <details><summary>Quick Edit</summary>
                       <form method="post" action="/wp-admin/post.php">
                         <input type="hidden" name="action" value="editpost">
                         <input type="hidden" name="post_id" value="${p.id}">
-                        <input type="hidden" name="post_type" value="page">
+                        <input type="hidden" name="post_type" value="${post_type}">
                         <input type="hidden" name="post_content" value="${esc(p.content)}">
+                        ${date_field}
                         <label>Title <input type="text" name="post_title" value="${title_esc}"></label>
                         <label>Slug <input type="text" name="post_name" value="${esc(p.slug)}"></label>
-                        <label>Parent <select name="post_parent">${parent_opts}</select></label>
-                        <label>Order <input type="text" name="menu_order" value="${p.menu_order}"></label>
+                        <label>Date <input type="text" name="mm" value="${mm}" size="2"> / <input type="text" name="jj" value="${jj}" size="2"> / <input type="text" name="aa" value="${aa}" size="4"> at <input type="text" name="hh" value="${hh}" size="2"> : <input type="text" name="mn" value="${mn}" size="2"></label>
+                        <label>Author <select name="post_author">${author_opts}</select></label>
+                        <label>Password <input type="text" name="post_password" value="${esc(p.password)}"></label>
+                        ${parent_field}
                         <label><input type="checkbox" name="keep_private" value="1"${if p.status == "private" { " checked" } else { "" }}> Keep private</label>
                         <select name="post_status"><option value="publish"${if p.status == "publish" { " selected" } else { "" }}>Published</option><option value="draft"${if p.status == "draft" { " selected" } else { "" }}>Draft</option><option value="private"${if p.status == "private" { " selected" } else { "" }}>Private</option><option value="pending"${if p.status == "pending" { " selected" } else { "" }}>Pending</option><option value="future"${if p.status == "future" { " selected" } else { "" }}>Scheduled</option></select>
                         <button type="submit" class="button">Update</button>
@@ -886,8 +1092,8 @@ pub fn render_posts_list(
             .None => {}
         }
     }
-    content.push("</tbody></table>\n")
-    admin_shell(site, heading, user, if is_page { "pages" } else { "posts" }, content, 0i64)
+    content.push("</tbody></table>\n</form>\n")
+    admin_shell(site, heading, user, if is_page { "pages" } else { "posts" }, content, comments_n)
 }
 
 pub struct PostFormData {
@@ -3862,3 +4068,346 @@ pub fn render_plugin_editor(site: str, user: User, plugin_id: str, plugin_label:
     admin_shell(site, "Edit Plugins", user, "plugin-editor", content, 0i64)
 }
 
+
+
+// ---------- Phase 8 views: settings, tools, privacy, export ----------
+
+pub struct WritingSettings {
+    pub default_category: str,
+    pub default_post_format: str,
+    pub mailserver_url: str,
+    pub mailserver_port: str,
+    pub mailserver_login: str,
+    pub mailserver_pass: str,
+    pub default_email_category: str,
+    pub ping_sites: str,
+}
+
+pub fn render_writing_settings(site: str, user: User, nonce_v: str, cfg: WritingSettings, cats: Vec<Term>, success: str, errors: Vec<str>) -> str {
+    let notices = notice_boxes(success, errors)
+    let cat_opts = ""
+    for i in 0..cats.len() {
+        match cats.get_view(i) {
+            .Some(c) => cat_opts.push("<option value=\"${c.id}\"${if cfg.default_category == "${c.id}" { " selected" } else { "" }}>${esc(c.name)}</option>"),
+            .None => {}
+        }
+    }
+    let email_cat_opts = ""
+    for i in 0..cats.len() {
+        match cats.get_view(i) {
+            .Some(c) => email_cat_opts.push("<option value=\"${c.id}\"${if cfg.default_email_category == "${c.id}" { " selected" } else { "" }}>${esc(c.name)}</option>"),
+            .None => {}
+        }
+    }
+    let fmts = ["0", "aside", "chat", "gallery", "link", "image", "quote", "status", "video", "audio"]
+    let flabels = ["Standard", "Aside", "Chat", "Gallery", "Link", "Image", "Quote", "Status", "Video", "Audio"]
+    let fmt_opts = ""
+    for i in 0..fmts.len() {
+        let v = fmts[i]
+        fmt_opts.push("<option value=\"${v}\"${if cfg.default_post_format == v || (v == "0" && cfg.default_post_format == "standard") { " selected" } else { "" }}>${flabels[i]}</option>")
+    }
+    let content = """
+    <h1>Writing Settings</h1>
+    ${notices}
+    <form method="post" action="/wp-admin/options.php" class="card">
+      <input type="hidden" name="option_page" value="writing">
+      <input type="hidden" name="action" value="update">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
+      <input type="hidden" name="_wp_http_referer" value="/wp-admin/options-writing.php">
+      <h2>Writing Settings</h2>
+      <table class="form-table">
+        <tr><th><label for="default_category">Default Post Category</label></th><td><select name="default_category" id="default_category">${cat_opts}</select></td></tr>
+        <tr><th><label for="default_post_format">Default Post Format</label></th><td><select name="default_post_format" id="default_post_format">${fmt_opts}</select></td></tr>
+      </table>
+      <h2>Post via email</h2>
+      <p>You can post to your site by sending an email to a special address.</p>
+      <table class="form-table">
+        <tr><th><label for="mailserver_url">Mail Server</label></th><td><input type="text" name="mailserver_url" id="mailserver_url" value="${esc(cfg.mailserver_url)}"></td></tr>
+        <tr><th><label for="mailserver_port">Port</label></th><td><input type="text" name="mailserver_port" id="mailserver_port" value="${esc(cfg.mailserver_port)}"></td></tr>
+        <tr><th><label for="mailserver_login">Login Name</label></th><td><input type="text" name="mailserver_login" id="mailserver_login" value="${esc(cfg.mailserver_login)}"></td></tr>
+        <tr><th><label for="mailserver_pass">Password</label></th><td><input type="password" name="mailserver_pass" id="mailserver_pass" value="${esc(cfg.mailserver_pass)}"></td></tr>
+        <tr><th><label for="default_email_category">Default Mail Category</label></th><td><select name="default_email_category" id="default_email_category">${email_cat_opts}</select></td></tr>
+      </table>
+      <h2>Update Services</h2>
+      <table class="form-table">
+        <tr><th><label for="ping_sites">When you publish a new post, WordPress automatically notifies the following site update services.</label></th><td><textarea name="ping_sites" id="ping_sites" rows="4" cols="60">${esc(cfg.ping_sites)}</textarea></td></tr>
+      </table>
+      <p><button type="submit" name="submit" class="button">Save Changes</button></p>
+    </form>
+    """
+    admin_shell(site, "Writing Settings", user, "writing", content, 0i64)
+}
+
+pub struct PermalinkSettings {
+    pub permalink_structure: str,
+    pub category_base: str,
+    pub tag_base: str,
+    pub wp_random_base: str,
+}
+
+pub fn render_permalink_settings(site: str, user: User, nonce_v: str, vals: PermalinkSettings, notice: str) -> str {
+    let choices = ["", "/%year%/%monthnum%/%day%/%postname%/", "/%year%/%monthnum%/%postname%/", "/archives/%post_id%/", "/%postname%/", "custom"]
+    let labels = [
+        "Plain <code>/?p=123</code>",
+        "Day and name <code>/2026/12/31/sample-post/</code>",
+        "Month and name <code>/2026/12/sample-post/</code>",
+        "Archives <code>/archives/123</code>",
+        "Post name <code>/sample-post/</code>",
+        "Custom Structure",
+    ]
+    let cur = vals.permalink_structure
+    let is_preset = cur == "" || cur == "/%year%/%monthnum%/%day%/%postname%/" || cur == "/%year%/%monthnum%/%postname%/" || cur == "/archives/%post_id%/" || cur == "/archives/%post_id%" || cur == "/%postname%/"
+    let radios = ""
+    for i in 0..choices.len() {
+        let v = choices[i]
+        let checked = if v == "custom" { if is_preset { "" } else { " checked" } } else if v == "" { if cur == "" { " checked" } else { "" } } else if cur == v || (v == "/archives/%post_id%/" && cur == "/archives/%post_id%") { " checked" } else { "" }
+        radios.push("<label style=\"display:block;\"><input type=\"radio\" name=\"selection\" value=\"${v}\"${checked}> ${labels[i]}</label>")
+    }
+    let content = """
+    <h1>Permalink Settings</h1>
+    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>" } else { "" }}
+    <form method="post" action="/wp-admin/options-permalink.php" class="card">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
+      <input type="hidden" name="_wp_http_referer" value="/wp-admin/options-permalink.php">
+      <h2>Common Settings</h2>
+      ${radios}
+      <table class="form-table">
+        <tr><th><label for="permalink_structure">Custom Structure</label></th><td><input type="text" name="permalink_structure" id="permalink_structure" value="${esc(vals.permalink_structure)}"></td></tr>
+      </table>
+      <h2>Optional</h2>
+      <table class="form-table">
+        <tr><th><label for="category_base">Category base</label></th><td><input type="text" name="category_base" id="category_base" value="${esc(vals.category_base)}"></td></tr>
+        <tr><th><label for="tag_base">Tag base</label></th><td><input type="text" name="tag_base" id="tag_base" value="${esc(vals.tag_base)}"></td></tr>
+        <tr><th><label for="wp_random_base">Random base</label></th><td><input type="text" name="wp_random_base" id="wp_random_base" value="${esc(vals.wp_random_base)}"></td></tr>
+      </table>
+      <p><button type="submit" name="submit" class="button">Save Changes</button></p>
+    </form>
+    """
+    admin_shell(site, "Permalink Settings", user, "permalinks", content, 0i64)
+}
+
+pub fn render_privacy_settings(site: str, user: User, pages: Vec<Post>, selected: i64, notice: str) -> str {
+    let opts = "<option value=\"0\">0 — Select —</option>"
+    for i in 0..pages.len() {
+        match pages.get_view(i) {
+            .Some(p) => opts.push("<option value=\"${p.id}\"${if p.id == selected { " selected" } else { "" }}>${p.id} ${esc(p.title)}</option>"),
+            .None => {}
+        }
+    }
+    let content = """
+    <h1>Privacy</h1>
+    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>" } else { "" }}
+    <p class="privacy-js-note">The Privacy Settings require JavaScript.</p>
+    <div class="card">
+      <h2>Privacy Settings</h2>
+      <h3>Change your Privacy Policy page</h3>
+      <form method="post" action="/wp-admin/options-privacy.php">
+        <input type="hidden" name="action" value="set-privacy-page">
+        <label for="page_for_privacy_policy">Select a page</label>
+        <select name="page_for_privacy_policy" id="page_for_privacy_policy">${opts}</select>
+        <button type="submit" name="submit" class="button">Use This Page</button>
+      </form>
+      <h3>Create a new Privacy Policy page</h3>
+      <form method="post" action="/wp-admin/options-privacy.php">
+        <input type="hidden" name="action" value="create-privacy-page">
+        <button type="submit" name="submit" class="button">Create</button>
+      </form>
+    </div>
+    """
+    admin_shell(site, "Privacy", user, "privacy", content, 0i64)
+}
+
+pub fn render_connectors(site: str, user: User) -> str {
+    let providers = ["Akismet Anti-spam", "Anthropic", "Google", "OpenAI"]
+    let cards = ""
+    for i in 0..providers.len() {
+        let n = providers[i]
+        cards.push("<div class=\"card connector-card\"><h2>${n}</h2><p>Connect this service to use it with your site.</p><button type=\"button\" class=\"button\" disabled>Connect</button></div>")
+    }
+    let content = """
+    <h1>Connectors</h1>
+    <p>Connect your site to external services.</p>
+    <p class="connectors-js-note">This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.</p>
+    ${cards}
+    """
+    admin_shell(site, "Connectors", user, "connectors", content, 0i64)
+}
+
+pub fn render_tools(site: str, user: User) -> str {
+    let content = """
+    <h1>Tools</h1>
+    <div class="card">
+      <h2>Categories and Tags Converter</h2>
+      <p>If you want to convert your categories to tags (or vice versa), use the Categories and Tags Converter available from the Import screen.</p>
+      <p><a class="button" href="/wp-admin/import.php">Go to Import</a></p>
+    </div>
+    """
+    admin_shell(site, "Tools", user, "tools", content, 0i64)
+}
+
+pub fn render_import(site: str, user: User) -> str {
+    let importers = ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "WordPress"]
+    let rows = ""
+    for i in 0..importers.len() {
+        let n = importers[i]
+        let q = n.replace(" ", "+")
+        rows.push("<tr><td><strong>${n}</strong></td><td><a href=\"/wp-admin/plugin-install.php?tab=search&s=${q}\">Install Now</a> | <a href=\"/wp-admin/plugin-install.php?tab=plugin-information&s=${q}\">Details</a></td></tr>")
+    }
+    let content = """
+    <h1>Import</h1>
+    <p>If you have posts or comments in another system, WordPress can import those into this site. To get started, choose a system to import from below:</p>
+    <table class="wp-list-table"><thead><tr><th>Importer</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
+    <p>If the importer you need is not listed, search the plugin directory to see if one is available.</p>
+    <p><a href="/wp-admin/plugin-install.php?tab=search&type=term&s=importer">Search the plugin directory</a></p>
+    """
+    admin_shell(site, "Import", user, "import", content, 0i64)
+}
+
+fn export_month_select(name: str, id: str, months: Vec<str>) -> str {
+    let out = "<select name=\"${name}\" id=\"${id}\"><option value=\"0\">— Select —</option>"
+    for i in 0..months.len() {
+        out.push("<option value=\"${months[i]}\">${months[i]}</option>")
+    }
+    out.push("</select>")
+    out
+}
+
+fn export_status_select(name: str) -> str {
+    "<select name=\"${name}\"><option value=\"0\">All</option><option value=\"publish\">Published</option><option value=\"future\">Scheduled</option><option value=\"draft\">Draft</option><option value=\"pending\">Pending</option><option value=\"private\">Private</option></select>"
+}
+
+pub fn render_export(site: str, user: User, months: Vec<str>, cats: Vec<Term>, users: Vec<UserRow>) -> str {
+    let cat_opts = "<option value=\"0\">All</option>"
+    for i in 0..cats.len() {
+        match cats.get_view(i) {
+            .Some(c) => cat_opts.push("<option value=\"${c.id}\">${esc(c.name)}</option>"),
+            .None => {}
+        }
+    }
+    let post_author_opts = "<option value=\"0\">All</option>"
+    let page_author_opts = "<option value=\"0\">All</option>"
+    for i in 0..users.len() {
+        match users.get_view(i) {
+            .Some(u) => {
+                post_author_opts.push("<option value=\"${u.user.id}\">${esc(u.user.display_name)}</option>")
+                page_author_opts.push("<option value=\"${u.user.id}\">${esc(u.user.display_name)}</option>")
+            }
+            .None => {}
+        }
+    }
+    let ps = export_month_select("post_start_date", "post_start_date", months.clone())
+    let pe = export_month_select("post_end_date", "post_end_date", months.clone())
+    let pgs = export_month_select("page_start_date", "page_start_date", months.clone())
+    let pge = export_month_select("page_end_date", "page_end_date", months.clone())
+    let ats = export_month_select("attachment_start_date", "attachment_start_date", months.clone())
+    let ate = export_month_select("attachment_end_date", "attachment_end_date", months)
+    let content = """
+    <h1>Export</h1>
+    <p>Export your site content as a WordPress eXtended RSS (WXR) file.</p>
+    <form method="get" action="/wp-admin/export.php" class="card">
+      <input type="hidden" name="download" value="true">
+      <h2>Choose what to export</h2>
+      <p><label><input type="radio" name="content" value="all" checked> All content</label></p>
+      <p><label><input type="radio" name="content" value="posts"> Posts</label></p>
+      <p><label><input type="radio" name="content" value="pages"> Pages</label></p>
+      <p><label><input type="radio" name="content" value="attachment"> Media</label></p>
+      <h2>Posts</h2>
+      <table class="form-table">
+        <tr><th>Categories</th><td><select name="cat">${cat_opts}</select></td></tr>
+        <tr><th>Authors</th><td><select name="post_author">${post_author_opts}</select></td></tr>
+        <tr><th>Start date</th><td>${ps}</td></tr>
+        <tr><th>End date</th><td>${pe}</td></tr>
+        <tr><th>Status</th><td>${export_status_select("post_status")}</td></tr>
+      </table>
+      <h2>Pages</h2>
+      <table class="form-table">
+        <tr><th>Authors</th><td><select name="page_author">${page_author_opts}</select></td></tr>
+        <tr><th>Start date</th><td>${pgs}</td></tr>
+        <tr><th>End date</th><td>${pge}</td></tr>
+        <tr><th>Status</th><td>${export_status_select("page_status")}</td></tr>
+      </table>
+      <h2>Media</h2>
+      <table class="form-table">
+        <tr><th>Start date</th><td>${ats}</td></tr>
+        <tr><th>End date</th><td>${ate}</td></tr>
+      </table>
+      <p><button type="submit" name="submit" class="button">Download Export File</button></p>
+    </form>
+    """
+    admin_shell(site, "Export", user, "export", content, 0i64)
+}
+
+fn privacy_request_list(rows: Vec<PrivacyRequestRow>, kind: str) -> str {
+    let out = "<table class=\"wp-list-table privacy-request-list\"><thead><tr><th>Email</th><th>Status</th><th>Created</th><th>Next Steps</th></tr></thead><tbody>"
+    if rows.is_empty() {
+        out.push("<tr><td colspan=\"4\">No requests found.</td></tr>")
+    }
+    for i in 0..rows.len() {
+        match rows.get_view(i) {
+            .Some(r) => {
+                let dl = if kind == "remove_personal_data" { "" } else { "<a href=\"#download\">Download personal data</a> · " }
+                let action_label = if kind == "remove_personal_data" { "Erase personal data" } else { "Download personal data" }
+                out.push("<tr class=\"privacy-row\"><td>${esc(r.email)}</td><td><span class=\"privacy-status\">Pending</span></td><td>${relative_age_utc(r.created_at)}</td><td>Waiting for confirmation<div class=\"row-actions\">${dl}<a href=\"#complete\">Complete request</a> · <a href=\"#details\">Show more details</a> · <span>${action_label}</span></div></td></tr>")
+            }
+            .None => {}
+        }
+    }
+    out.push("</tbody></table>")
+    out
+}
+
+fn privacy_filters(kind: str) -> str {
+    let base = if kind == "remove_personal_data" { "/wp-admin/erase-personal-data.php" } else { "/wp-admin/export-personal-data.php" }
+    "<ul class=\"subsubsub\"><li><a href=\"${base}?filter=all\">All</a> |</li><li><a href=\"${base}?filter=pending\">Pending</a> |</li><li><a href=\"${base}?filter=confirmed\">Confirmed</a> |</li><li><a href=\"${base}?filter=completed\">Completed</a> |</li><li><a href=\"${base}?filter=cancelled\">Cancelled</a> |</li><li><a href=\"${base}?filter=failed\">Failed</a></li></ul>"
+}
+
+pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str) -> str {
+    let _ = filter
+    let list = privacy_request_list(rows, "export_personal_data")
+    let content = """
+    <h1>Export Personal Data</h1>
+    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>" } else { "" }}
+    ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
+    <p>This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.</p>
+    <form method="post" action="/wp-admin/export-personal-data.php" class="wp-privacy-request-form card">
+      <input type="hidden" name="action" value="add_export_personal_data_request">
+      <input type="hidden" name="type_of_action" value="export_personal_data">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
+      <input type="hidden" name="_wp_http_referer" value="/wp-admin/export-personal-data.php">
+      <label for="username_or_email_for_privacy_request">Username or email address</label>
+      <input type="text" name="username_or_email_for_privacy_request" id="username_or_email_for_privacy_request" required>
+      <p><label><input type="checkbox" name="send_confirmation_email" value="1" checked> Send personal data export confirmation email.</label></p>
+      <p><button type="submit" name="submit" class="button" value="Send Request">Send Request</button></p>
+    </form>
+    <h2>Export Personal Data Requests</h2>
+    ${privacy_filters("export_personal_data")}
+    ${list}
+    """
+    admin_shell(site, "Export Personal Data", user, "privacy-export", content, 0i64)
+}
+
+pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str) -> str {
+    let _ = filter
+    let list = privacy_request_list(rows, "remove_personal_data")
+    let content = """
+    <h1>Erase Personal Data</h1>
+    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>" } else { "" }}
+    ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
+    <h2>Add Data Erasure Request</h2>
+    <p>This tool helps site owners comply with local laws and regulations by erasing known data for a given user.</p>
+    <form method="post" action="/wp-admin/erase-personal-data.php" class="wp-privacy-request-form card">
+      <input type="hidden" name="action" value="add_remove_personal_data_request">
+      <input type="hidden" name="type_of_action" value="remove_personal_data">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
+      <input type="hidden" name="_wp_http_referer" value="/wp-admin/erase-personal-data.php">
+      <label for="username_or_email_for_privacy_request">Username or email address</label>
+      <input type="text" name="username_or_email_for_privacy_request" id="username_or_email_for_privacy_request" required>
+      <p><label><input type="checkbox" name="send_confirmation_email" value="1" checked> Send personal data erasure confirmation email.</label></p>
+      <p><button type="submit" name="submit" class="button" value="Send Request">Send Request</button></p>
+    </form>
+    <h2>Erase Personal Data Requests</h2>
+    ${privacy_filters("remove_personal_data")}
+    ${list}
+    """
+    admin_shell(site, "Erase Personal Data", user, "privacy-erase", content, 0i64)
+}

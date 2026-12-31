@@ -57,7 +57,8 @@ fn front_admin_bar(mut db: bsqlite.Database, user: Option<User>, edit_post_id: i
         .Some(u) => {
             if u.role == "administrator" {
                 let site = site_title(mut db)?
-                (admin_bar_html(site, u, edit_post_id), true)
+                let cc = count_all_comments(mut db)?
+                (admin_bar_html(site, u, edit_post_id, cc), true)
             } else {
                 ("", false)
             }
@@ -228,6 +229,23 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     }
     let p_str = form_get(pairs, "p")
     if p_str.len() > 0u64 {
+        let pid = parse_uint(p_str)
+        if pid > 0i64 && form_get(pairs, "preview") != "true" {
+            match get_post(mut db, pid)? {
+                .Some(pp) => {
+                    if pp.post_type == "post" && pp.status == "publish" {
+                        let ps = get_option(mut db, "permalink_structure", "")?
+                        if ps.len() > 0u64 {
+                            let loc = post_permalink_path(mut db, pp)?
+                            if loc.starts_with("/") && !loc.starts_with("/?") {
+                                return http.Response.empty(301).with_added_header("Location", loc)
+                            }
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
         return handle_single(mut db, req, p_str, pairs)?
     }
     let site = site_title(mut db)?
@@ -471,7 +489,12 @@ fn handle_dashboard(req: http.Request, mut db: bsqlite.Database) -> http.Respons
     let total = count_posts(mut db)?
     let published = count_posts_status(mut db, "publish")?
     let drafts = count_posts_status(mut db, "draft")?
-    html_response(200, render_dashboard(site, user, total, published, drafts))
+    let pages_n = count_admin_posts(mut db, "page", "")?
+    let comments_n = count_all_comments(mut db)?
+    let pending_n = count_pending_comments(mut db)?
+    let recent_posts = list_admin_posts(mut db, "post", "")?
+    let recent_comments = list_comments_admin(mut db, "all", user.id)?
+    html_response(200, render_dashboard(site, user, total, published, drafts, pages_n, comments_n, pending_n, recent_posts, recent_comments))
 }
 
 fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -481,10 +504,61 @@ fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.
         return forbidden()
     }
     let site = site_title(mut db)?
-    let pt_in = form_get(pairs, "post_type")
+    let method = http.Request.method(req)
+    let mut_pairs = pairs
+    if method is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        let given = form_get(bpairs, "_wpnonce")
+        if given.len() > 0u64 && given == nonce("post_action", user.id) {
+            let mut_bulk = form_get(bpairs, "action")
+            if mut_bulk.len() == 0u64 || mut_bulk == "-1" { mut_bulk = form_get(bpairs, "action2") }
+            let ids = form_all(bpairs, "post[]")
+            for i in 0..ids.len() {
+                let bid = parse_uint(ids[i])
+                if bid > 0i64 {
+                    if mut_bulk == "trash" { let _ = trash_post(mut db, bid)? }
+                    else if mut_bulk == "untrash" { let _ = restore_post(mut db, bid)? }
+                    else if mut_bulk == "delete" { let _ = delete_post_permanent(mut db, bid)? }
+                    else if mut_bulk == "edit" { let _ = get_post(mut db, bid)? }
+                }
+            }
+        }
+        let pt_in2 = form_get(bpairs, "post_type")
+        let ptype2 = if pt_in2 == "page" { "page" } else { "post" }
+        let redir = if ptype2 == "page" { "/wp-admin/edit.php?post_type=page&bulk=done" } else { "/wp-admin/edit.php?bulk=done" }
+        return redirect_response(redir)
+    }
+    let pt_in = form_get(mut_pairs, "post_type")
     let post_type = if pt_in == "page" { "page" } else { "post" }
-    let filter = form_get(pairs, "post_status")
-    let posts = list_admin_posts(mut db, post_type, filter)?
+    let filter = form_get(mut_pairs, "post_status")
+    let search = form_get(mut_pairs, "s")
+    let cat_f = parse_uint(form_get(mut_pairs, "cat"))
+    let month_f = form_get(mut_pairs, "m")
+    let author_f = form_get(mut_pairs, "author")
+    let all_posts = list_admin_posts(mut db, post_type, filter)?
+    let posts: Vec<Post> = Vec.new()
+    let needle = std.text.ascii_lower_str(search.clone())
+    for i in 0..all_posts.len() {
+        match all_posts.get_view(i) {
+            .Some(p) => {
+                let mut_ok = true
+                if needle.len() > 0u64 {
+                    let hay = std.text.ascii_lower_str("${p.title} ${p.content} ${p.slug}")
+                    if !hay.contains(needle) { mut_ok = false }
+                }
+                if cat_f > 0i64 && p.category_id != cat_f { mut_ok = false }
+                if month_f.len() >= 4u64 && !p.date_utc.starts_with(month_f) { mut_ok = false }
+                if author_f.len() > 0u64 {
+                    let aid = parse_uint(author_f)
+                    if aid > 0i64 && p.author_id != aid { mut_ok = false }
+                    if author_f == "me" && p.author_id != user.id { mut_ok = false }
+                }
+                if mut_ok { posts.push(p.to_owned()) }
+            }
+            .None => {}
+        }
+    }
     let counts = ListCounts {
         all: count_admin_posts(mut db, post_type, "")?,
         publish: count_admin_posts(mut db, post_type, "publish")?,
@@ -495,7 +569,9 @@ fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.
         trash: count_admin_posts(mut db, post_type, "trash")?,
     }
     let categories = list_categories(mut db)?
-    html_response(200, render_posts_list(site, user, posts, filter, post_type, counts, categories))
+    let users = list_users(mut db, "")?
+    let comments_n = count_all_comments(mut db)?
+    html_response(200, render_posts_list(site, user, posts, filter, post_type, counts, categories, search, cat_f, month_f, author_f, users, comments_n))
 }
 
 fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -1045,6 +1121,9 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     }
     if page == "discussion" {
         return handle_discussion_post(mut db, pairs)?
+    }
+    if page == "writing" {
+        return handle_writing_post(mut db, pairs)?
     }
     if page != "general" {
         return redirect_response("/wp-admin/options-general.php")
@@ -2003,6 +2082,442 @@ fn handle_update_upload(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
 }
 
 
+
+// ---------- Phase 8 handlers: settings, tools, privacy, export ----------
+
+fn handle_writing_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let site = site_title(mut db)?
+    let cfg = WritingSettings {
+        default_category: get_option(mut db, "default_category", "1")?,
+        default_post_format: get_option(mut db, "default_post_format", "0")?,
+        mailserver_url: get_option(mut db, "mailserver_url", "mail.example.com")?,
+        mailserver_port: get_option(mut db, "mailserver_port", "110")?,
+        mailserver_login: get_option(mut db, "mailserver_login", "login@example.com")?,
+        mailserver_pass: get_option(mut db, "mailserver_pass", "")?,
+        default_email_category: get_option(mut db, "default_email_category", "1")?,
+        ping_sites: get_option(mut db, "ping_sites", "https://rpc.pingomatic.com/")?,
+    }
+    let success = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
+    let errors = take_flash_notices(mut db)?
+    let cats = list_categories(mut db)?
+    let nv = nonce("options-writing", user.id)
+    html_response(200, render_writing_settings(site, user, nv, cfg, cats, success, errors))
+}
+
+fn handle_writing_post(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    set_option(mut db, "default_category", form_get(pairs, "default_category"))?
+    set_option(mut db, "default_post_format", form_get(pairs, "default_post_format"))?
+    set_option(mut db, "mailserver_url", form_get(pairs, "mailserver_url"))?
+    set_option(mut db, "mailserver_port", form_get(pairs, "mailserver_port"))?
+    set_option(mut db, "mailserver_login", form_get(pairs, "mailserver_login"))?
+    set_option(mut db, "mailserver_pass", form_get(pairs, "mailserver_pass"))?
+    set_option(mut db, "default_email_category", form_get(pairs, "default_email_category"))?
+    set_option(mut db, "ping_sites", form_get(pairs, "ping_sites"))?
+    redirect_response("/wp-admin/options-writing.php?settings-updated=true")
+}
+
+fn handle_permalink_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let site = site_title(mut db)?
+    let vals = PermalinkSettings {
+        permalink_structure: get_option(mut db, "permalink_structure", "")?,
+        category_base: get_option(mut db, "category_base", "")?,
+        tag_base: get_option(mut db, "tag_base", "")?,
+        wp_random_base: get_option(mut db, "wp_random_base", "")?,
+    }
+    let notice = if form_get(pairs, "settings-updated") == "true" { "Permalink structure updated." } else { "" }
+    let nv = nonce("options-permalink", user.id)
+    html_response(200, render_permalink_settings(site, user, nv, vals, notice))
+}
+
+fn handle_permalink_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let _ = user
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let pairs = http.Form.parse(body)
+    let selection = form_get(pairs, "selection")
+    let structure = if selection == "custom" { form_get(pairs, "permalink_structure").trim().clone() } else { selection.trim().clone() }
+    let safe_structure = if structure.len() == 0u64 || structure.starts_with("/") { structure } else { "/${structure}" }
+    set_option(mut db, "permalink_structure", safe_structure)?
+    set_option(mut db, "category_base", form_get(pairs, "category_base").trim())?
+    set_option(mut db, "tag_base", form_get(pairs, "tag_base").trim())?
+    set_option(mut db, "wp_random_base", form_get(pairs, "wp_random_base").trim())?
+    redirect_response("/wp-admin/options-permalink.php?settings-updated=true")
+}
+
+fn handle_privacy_settings(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let method = http.Request.method(req)
+    let notice = ""
+    if method is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let pairs = http.Form.parse(body)
+        let action = form_get(pairs, "action")
+        if action == "create-privacy-page" {
+            let now = now_utc()
+            let pid = create_post_full(mut db, "Privacy Policy", "This is a draft privacy policy page. Edit it to describe how this site handles personal data.", "", "draft", now, "page", "", "standard", 0i64, 0i64, "default", 0i64, user.id)?
+            set_option(mut db, "page_for_privacy_policy", "${pid}")?
+            return redirect_response("/wp-admin/options-privacy.php?privacy-page-created=true")
+        }
+        if action == "set-privacy-page" {
+            let pid = parse_uint(form_get(pairs, "page_for_privacy_policy"))
+            set_option(mut db, "page_for_privacy_policy", "${pid}")?
+            return redirect_response("/wp-admin/options-privacy.php?settings-updated=true")
+        }
+    }
+    let site = site_title(mut db)?
+    let pages = list_admin_posts(mut db, "page", "")?
+    let selected = parse_uint(get_option(mut db, "page_for_privacy_policy", "0")?)
+    let notice2 = if form_get_pairs_query(req, "privacy-page-created") == "true" { "Privacy Page created successfully." } else if form_get_pairs_query(req, "settings-updated") == "true" { "Settings saved." } else { notice }
+    html_response(200, render_privacy_settings(site, user, pages, selected, notice2))
+}
+
+fn form_get_pairs_query(req: http.Request, key: str) -> str {
+    let q = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
+    let pairs = http.Form.parse(q)
+    form_get(pairs, key)
+}
+
+fn handle_connectors(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let site = site_title(mut db)?
+    html_response(200, render_connectors(site, user))
+}
+
+fn handle_tools(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let site = site_title(mut db)?
+    html_response(200, render_tools(site, user))
+}
+
+fn handle_import(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "import") { return forbidden() }
+    let site = site_title(mut db)?
+    html_response(200, render_import(site, user))
+}
+
+fn export_months(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let now = now_utc()
+    let cur = now[0..7].clone()
+    let y = parse_uint(cur[0..4])
+    let m = parse_uint(cur[5..7])
+    let (ny, nm) = if m >= 12i64 { (y + 1i64, 1i64) } else { (y, m + 1i64) }
+    let next = if nm < 10i64 { "${ny}-0${nm}" } else { "${ny}-${nm}" }
+    let out: Vec<str> = Vec.new()
+    out.push(cur)
+    out.push(next)
+    let posts = list_export_posts(mut db)?
+    let atts = list_attachments(mut db, "", "", 0i64, false, "")?
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                if p.date_utc.len() >= 7u64 {
+                    let ym = p.date_utc[0..7].clone()
+                    let has = false
+                    for j in 0..out.len() { if out[j] == ym { has = true } }
+                    if !has { out.push(ym) }
+                }
+            }
+            .None => {}
+        }
+    }
+    for i in 0..atts.len() {
+        match atts.get_view(i) {
+            .Some(a) => {
+                if a.date_utc.len() >= 7u64 {
+                    let ym = a.date_utc[0..7].clone()
+                    let has = false
+                    for j in 0..out.len() { if out[j] == ym { has = true } }
+                    if !has { out.push(ym) }
+                }
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn wxr_month_ok(date: str, ym: str) -> bool {
+    if ym.len() == 0u64 || ym == "0" { return true }
+    date.starts_with(ym)
+}
+
+fn wxr_comment_xml(c: Comment) -> str {
+    let approved = if c.approved == "1" { "1" } else if c.approved == "0" { "0" } else { c.approved.clone() }
+    "      <wp:comment>\n        <wp:comment_id>${c.id}</wp:comment_id>\n        <wp:comment_author>${esc(c.author)}</wp:comment_author>\n        <wp:comment_author_email>${esc(c.email)}</wp:comment_author_email>\n        <wp:comment_author_url>${esc(c.url)}</wp:comment_author_url>\n        <wp:comment_author_IP>127.0.0.1</wp:comment_author_IP>\n        <wp:comment_date>${esc(c.date_utc)}</wp:comment_date>\n        <wp:comment_date_gmt>${esc(c.date_utc)}</wp:comment_date_gmt>\n        <wp:comment_content>${esc(c.content)}</wp:comment_content>\n        <wp:comment_approved>${approved}</wp:comment_approved>\n        <wp:comment_type>${esc(c.comment_type)}</wp:comment_type>\n        <wp:comment_parent>${c.parent}</wp:comment_parent>\n        <wp:comment_user_id>${c.user_id}</wp:comment_user_id>\n      </wp:comment>\n"
+}
+
+fn wxr_item_post(mut db: bsqlite.Database, p: Post) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let link = post_permalink(mut db, p.clone())?
+    let cs = if p.comment_status.len() > 0u64 { p.comment_status.clone() } else { "open" }
+    let ps = if p.ping_status.len() > 0u64 { p.ping_status.clone() } else { "open" }
+    let out = "    <item>\n      <title>${esc(p.title)}</title>\n      <link>${esc(link)}</link>\n      <pubDate>${esc(p.date_utc)}</pubDate>\n      <dc:creator>${esc(if p.author_name.len() > 0u64 { p.author_name.clone() } else { "admin" })}</dc:creator>\n      <guid isPermaLink=\"false\">${esc(link)}</guid>\n      <description></description>\n      <content:encoded>${esc(p.content)}</content:encoded>\n      <excerpt:encoded>${esc(p.excerpt)}</excerpt:encoded>\n      <wp:post_id>${p.id}</wp:post_id>\n      <wp:post_date>${esc(p.date_utc)}</wp:post_date>\n      <wp:post_date_gmt>${esc(p.date_utc)}</wp:post_date_gmt>\n      <wp:post_modified>${esc(p.modified_utc)}</wp:post_modified>\n      <wp:post_modified_gmt>${esc(p.modified_utc)}</wp:post_modified_gmt>\n      <wp:comment_status>${esc(cs)}</wp:comment_status>\n      <wp:ping_status>${esc(ps)}</wp:ping_status>\n      <wp:post_name>${esc(p.slug)}</wp:post_name>\n      <wp:status>${esc(p.status)}</wp:status>\n      <wp:post_parent>${p.parent_id}</wp:post_parent>\n      <wp:menu_order>${p.menu_order}</wp:menu_order>\n      <wp:post_type>${esc(p.post_type)}</wp:post_type>\n      <wp:post_password>${esc(p.password)}</wp:post_password>\n      <wp:is_sticky>${if p.sticky != 0i64 { "1" } else { "0" }}</wp:is_sticky>\n"
+    out.push("      <category domain=\"category\" nicename=\"uncategorized\">${esc(if p.category_name.len() > 0u64 { p.category_name.clone() } else { "Uncategorized" })}</category>\n")
+    let tags = list_post_tags(mut db, p.id)?
+    for i in 0..tags.len() {
+        match tags.get_view(i) {
+            .Some(t) => out.push("      <category domain=\"post_tag\" nicename=\"${esc(t.slug)}\">${esc(t.name)}</category>\n"),
+            .None => {}
+        }
+    }
+    out.push("      <category domain=\"post_format\" nicename=\"post-format-${esc(p.format)}\">${esc(p.format)}</category>\n")
+    if p.post_type == "wp_global_styles" {
+        out.push("      <category domain=\"wp_theme\" nicename=\"ipsum\">ipsum</category>\n")
+    }
+    if p.featured_media > 0i64 {
+        out.push("      <wp:postmeta><wp:meta_key>_thumbnail_id</wp:meta_key><wp:meta_value>${p.featured_media}</wp:meta_value></wp:postmeta>\n")
+    }
+    let comments = list_comments_for_post_all(mut db, p.id)?
+    for i in 0..comments.len() {
+        match comments.get_view(i) {
+            .Some(c) => out.push(wxr_comment_xml(c.to_owned())),
+            .None => {}
+        }
+    }
+    out.push("    </item>\n")
+    out
+}
+
+fn wxr_item_attachment(mut db: bsqlite.Database, a: Attachment) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let h = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let home = if h.ends_with("/") { h[0..h.len() - 1u64].clone() } else { h }
+    let src = "${home}/wp-content/uploads/${a.file}"
+    let out = "    <item>\n      <title>${esc(a.title)}</title>\n      <link>${esc(src)}</link>\n      <pubDate>${esc(a.date_utc)}</pubDate>\n      <dc:creator>${esc(if a.author_name.len() > 0u64 { a.author_name.clone() } else { "admin" })}</dc:creator>\n      <guid isPermaLink=\"false\">${esc(src)}</guid>\n      <description></description>\n      <content:encoded></content:encoded>\n      <excerpt:encoded>${esc(a.caption)}</excerpt:encoded>\n      <wp:post_id>${a.id}</wp:post_id>\n      <wp:post_date>${esc(a.date_utc)}</wp:post_date>\n      <wp:post_date_gmt>${esc(a.date_utc)}</wp:post_date_gmt>\n      <wp:post_modified>${esc(a.modified_utc)}</wp:post_modified>\n      <wp:post_modified_gmt>${esc(a.modified_utc)}</wp:post_modified_gmt>\n      <wp:comment_status>closed</wp:comment_status>\n      <wp:ping_status>closed</wp:ping_status>\n      <wp:post_name>${esc(a.slug)}</wp:post_name>\n      <wp:status>inherit</wp:status>\n      <wp:post_parent>${a.parent_id}</wp:post_parent>\n      <wp:menu_order>0</wp:menu_order>\n      <wp:post_type>attachment</wp:post_type>\n      <wp:post_password></wp:post_password>\n      <wp:is_sticky>0</wp:is_sticky>\n      <category domain=\"category\" nicename=\"uncategorized\">Uncategorized</category>\n      <wp:postmeta><wp:meta_key>_wp_attached_file</wp:meta_key><wp:meta_value>${esc(a.file)}</wp:meta_value></wp:postmeta>\n      <wp:postmeta><wp:meta_key>_wp_attachment_image_alt</wp:meta_key><wp:meta_value>${esc(a.alt)}</wp:meta_value></wp:postmeta>\n      <wp:postmeta><wp:meta_key>_wp_attachment_metadata</wp:meta_key><wp:meta_value>${esc(a.meta)}</wp:meta_value></wp:postmeta>\n    </item>\n"
+    out
+}
+
+fn build_wxr(mut db: bsqlite.Database, content: str, cat_f: i64, post_author: i64, post_start: str, post_end: str, post_status: str, page_author: i64, page_start: str, page_end: str, page_status: str, att_start: str, att_end: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let site = site_title(mut db)?
+    let h = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let home = if h.ends_with("/") { h[0..h.len() - 1u64].clone() } else { h }
+    let now = now_utc()
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"\n\txmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\"\n\txmlns:content=\"http://purl.org/rss/1.0/modules/content/\"\n\txmlns:wfw=\"http://wellformedweb.org/CommentAPI/\"\n\txmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\txmlns:wp=\"http://wordpress.org/export/1.2/\"\n>\n<channel>\n  <title>${esc(site)}</title>\n  <link>${esc(home)}</link>\n  <description>${esc(home)}</description>\n  <pubDate>${esc(now)}</pubDate>\n  <language>en-US</language>\n  <wp:wxr_version>1.2</wp:wxr_version>\n  <wp:base_site_url>${esc(home)}</wp:base_site_url>\n  <wp:base_blog_url>${esc(home)}</wp:base_blog_url>\n  <generator>WordPress/7.2</generator>\n"
+    let users = list_users(mut db, "")?
+    for i in 0..users.len() {
+        match users.get_view(i) {
+            .Some(ur) => out.push("  <wp:author><wp:author_id>${ur.user.id}</wp:author_id><wp:author_login>${esc(ur.user.login)}</wp:author_login><wp:author_email>${esc(ur.user.email)}</wp:author_email><wp:author_display_name>${esc(ur.user.display_name)}</wp:author_display_name></wp:author>\n"),
+            .None => {}
+        }
+    }
+    let cats = list_categories(mut db)?
+    for i in 0..cats.len() {
+        match cats.get_view(i) {
+            .Some(c) => out.push("  <wp:category><wp:term_id>${c.id}</wp:term_id><wp:category_nicename>${esc(c.slug)}</wp:category_nicename><wp:category_parent></wp:category_parent><wp:cat_name>${esc(c.name)}</wp:cat_name></wp:category>\n"),
+            .None => {}
+        }
+    }
+    let tags = list_tags(mut db)?
+    for i in 0..tags.len() {
+        match tags.get_view(i) {
+            .Some(t) => out.push("  <wp:tag><wp:term_id>${t.id}</wp:term_id><wp:tag_slug>${esc(t.slug)}</wp:tag_slug><wp:tag_name>${esc(t.name)}</wp:tag_name></wp:tag>\n"),
+            .None => {}
+        }
+    }
+    let atts = list_attachments(mut db, "", "", 0i64, false, "")?
+    let matched_ids: Vec<i64> = Vec.new()
+    let att_ids: Vec<i64> = Vec.new()
+    if content == "all" {
+        let allp = list_export_posts(mut db)?
+        for i in 0..allp.len() {
+            match allp.get_view(i) {
+                .Some(p) => out.push(wxr_item_post(mut db, p.to_owned())?),
+                .None => {}
+            }
+        }
+        for i in 0..atts.len() {
+            match atts.get_view(i) {
+                .Some(a) => out.push(wxr_item_attachment(mut db, a.to_owned())?),
+                .None => {}
+            }
+        }
+    } else if content == "posts" {
+        let allp = list_admin_posts(mut db, "post", "")?
+        for i in 0..allp.len() {
+            match allp.get_view(i) {
+                .Some(p) => {
+                    let mut_ok = true
+                    if cat_f > 0i64 && p.category_id != cat_f { mut_ok = false }
+                    if post_author > 0i64 && p.author_id != post_author { mut_ok = false }
+                    if !wxr_month_ok(p.date_utc, post_start) { mut_ok = false }
+                    if !wxr_month_ok(p.date_utc, post_end) { mut_ok = false }
+                    if post_status.len() > 0u64 && post_status != "0" && p.status != post_status { mut_ok = false }
+                    if mut_ok {
+                        matched_ids.push(p.id)
+                        if p.featured_media > 0i64 { att_ids.push(p.featured_media) }
+                        out.push(wxr_item_post(mut db, p.to_owned())?)
+                    }
+                }
+                .None => {}
+            }
+        }
+        for i in 0..atts.len() {
+            match atts.get_view(i) {
+                .Some(a) => {
+                    let mut_inc = a.parent_id > 0i64
+                    if mut_inc {
+                        let mut_found = false
+                        for j in 0..matched_ids.len() { if matched_ids[j] == a.parent_id { mut_found = true } }
+                        if !mut_found { mut_inc = false }
+                    }
+                    for j in 0..att_ids.len() { if att_ids[j] == a.id { mut_inc = true } }
+                    if mut_inc && wxr_month_ok(a.date_utc, post_start) && wxr_month_ok(a.date_utc, post_end) {
+                        out.push(wxr_item_attachment(mut db, a.to_owned())?)
+                    }
+                }
+                .None => {}
+            }
+        }
+    } else if content == "pages" {
+        let allp = list_admin_posts(mut db, "page", "")?
+        for i in 0..allp.len() {
+            match allp.get_view(i) {
+                .Some(p) => {
+                    let mut_ok = true
+                    if page_author > 0i64 && p.author_id != page_author { mut_ok = false }
+                    if !wxr_month_ok(p.date_utc, page_start) { mut_ok = false }
+                    if !wxr_month_ok(p.date_utc, page_end) { mut_ok = false }
+                    if page_status.len() > 0u64 && page_status != "0" && p.status != page_status { mut_ok = false }
+                    if mut_ok { out.push(wxr_item_post(mut db, p.to_owned())?) }
+                }
+                .None => {}
+            }
+        }
+    } else {
+        for i in 0..atts.len() {
+            match atts.get_view(i) {
+                .Some(a) => {
+                    if wxr_month_ok(a.date_utc, att_start) && wxr_month_ok(a.date_utc, att_end) {
+                        out.push(wxr_item_attachment(mut db, a.to_owned())?)
+                    }
+                }
+                .None => {}
+            }
+        }
+    }
+    out.push("</channel>\n</rss>\n")
+    out
+}
+
+fn handle_export(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "export") { return forbidden() }
+    let site = site_title(mut db)?
+    if form_get(pairs, "download") == "true" {
+        let content = form_get(pairs, "content")
+        let mode = if content == "posts" || content == "pages" || content == "attachment" { content.clone() } else { "all" }
+        let cat_f = parse_uint(form_get(pairs, "cat"))
+        let pa = parse_uint(form_get(pairs, "post_author"))
+        let pst = form_get(pairs, "post_start_date")
+        let pen = form_get(pairs, "post_end_date")
+        let pstatus = form_get(pairs, "post_status")
+        let pga = parse_uint(form_get(pairs, "page_author"))
+        let pgs = form_get(pairs, "page_start_date")
+        let pge = form_get(pairs, "page_end_date")
+        let pgstatus = form_get(pairs, "page_status")
+        let ats = form_get(pairs, "attachment_start_date")
+        let ate = form_get(pairs, "attachment_end_date")
+        let xml = build_wxr(mut db, mode, cat_f, pa, pst, pen, pstatus, pga, pgs, pge, pgstatus, ats, ate)?
+        let now = now_utc()
+        let day = if now.len() >= 10u64 { now[0..10].clone() } else { "2026-01-01" }
+        let slug: str = ""
+        for i in 0..site.len() {
+            let b = site.byte(i)
+            if (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) {
+                let ch = std.text.from_utf8_slice([b]) ?? ""
+                slug.push(std.text.ascii_lower_str(ch))
+            }
+        }
+        let base = if slug.len() > 0u64 { slug } else { "site" }
+        let filename = "${base}.WordPress.${day}.xml"
+        return http.Response.text(200, xml).with_content_type("text/xml; charset=UTF-8").with_added_header("Content-Disposition", "attachment; filename=${filename}")
+    }
+    let months = export_months(mut db)?
+    let cats = list_categories(mut db)?
+    let users = list_users(mut db, "")?
+    html_response(200, render_export(site, user, months, cats, users))
+}
+
+fn lookup_user_email(mut db: bsqlite.Database, target: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let users = list_users(mut db, "")?
+    for i in 0..users.len() {
+        match users.get_view(i) {
+            .Some(ur) => {
+                if ur.user.login == target || ur.user.email == target { return ur.user.email.clone() }
+            }
+            .None => {}
+        }
+    }
+    target.clone()
+}
+
+fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, kind: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let site = site_title(mut db)?
+    let method = http.Request.method(req)
+    let notice = ""
+    let error = ""
+    if method is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        let nv = nonce("privacy_request", user.id)
+        let given = form_get(bpairs, "_wpnonce")
+        if given.len() > 0u64 && given != nv {
+            return forbidden()
+        }
+        let target = form_get(bpairs, "username_or_email_for_privacy_request").trim().clone()
+        if target.len() == 0u64 {
+            error = "Please enter a username or email address."
+        } else {
+            let email = if target.contains("@") { target.clone() } else { lookup_user_email(mut db, target.clone())? }
+            let _ = create_privacy_request(mut db, email, kind)?
+            notice = "Confirmation request initiated successfully."
+        }
+    }
+    let filter = form_get(pairs, "filter")
+    let all_req = list_privacy_requests(mut db)?
+    let rows: Vec<PrivacyRequestRow> = Vec.new()
+    for i in 0..all_req.len() {
+        match all_req.get_view(i) {
+            .Some(r) => {
+                if filter.len() == 0u64 || filter == "all" || r.status == filter { rows.push(r.to_owned()) }
+            }
+            .None => {}
+        }
+    }
+    let nv = nonce("privacy_request", user.id)
+    if kind == "remove_personal_data" {
+        html_response(200, render_privacy_erase(site, user, rows, filter, notice, error, nv))
+    } else {
+        html_response(200, render_privacy_export(site, user, rows, filter, notice, error, nv))
+    }
+}
+
+fn handle_privacy_export(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    handle_privacy_request(req, pairs, mut db, "export_personal_data")?
+}
+
+fn handle_privacy_erase(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    handle_privacy_request(req, pairs, mut db, "remove_personal_data")?
+}
+
 fn handle_site_editor(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
@@ -2203,6 +2718,36 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     }
     if path == "/wp-admin/options-reading.php" {
         return handle_reading_get(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/options-writing.php" {
+        return handle_writing_get(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/options-permalink.php" {
+        if method is .Post {
+            return handle_permalink_post(req, mut db)?
+        }
+        return handle_permalink_get(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/options-privacy.php" {
+        return handle_privacy_settings(req, mut db)?
+    }
+    if path == "/wp-admin/options-connectors.php" {
+        return handle_connectors(req, mut db)?
+    }
+    if path == "/wp-admin/tools.php" {
+        return handle_tools(req, mut db)?
+    }
+    if path == "/wp-admin/import.php" {
+        return handle_import(req, mut db)?
+    }
+    if path == "/wp-admin/export.php" {
+        return handle_export(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/export-personal-data.php" {
+        return handle_privacy_export(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/erase-personal-data.php" {
+        return handle_privacy_erase(req, pairs, mut db)?
     }
     if path == "/wp-admin/options.php" {
         if method is .Post {

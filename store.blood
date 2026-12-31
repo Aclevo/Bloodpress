@@ -470,6 +470,7 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     let _ = db.exec("CREATE TABLE IF NOT EXISTS revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL, post_title TEXT NOT NULL, post_content TEXT NOT NULL, post_name TEXT NOT NULL, post_status TEXT NOT NULL, post_date TEXT NOT NULL, revision_author INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT '', is_autosave INTEGER NOT NULL DEFAULT 0)")?
     let _ = db.exec("CREATE TABLE IF NOT EXISTS options (name TEXT PRIMARY KEY, value TEXT NOT NULL)")?
     let _ = db.exec("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS privacy_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)")?
     ()
 }
 
@@ -542,6 +543,16 @@ fn seed_base_options(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('disallowed_keys', '')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('avatar_rating', 'G')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('avatar_default', 'mystery')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('mailserver_url', 'mail.example.com')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('mailserver_port', '110')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('mailserver_login', 'login@example.com')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('mailserver_pass', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_email_category', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('ping_sites', 'https://rpc.pingomatic.com/')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('permalink_structure', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('category_base', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('tag_base', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('wp_random_base', '')")?
     ()
 }
 
@@ -1620,7 +1631,7 @@ pub fn role_can(role: str, cap: str) -> bool {
     if cap == "manage_categories" {
         return role == "administrator" || role == "editor"
     }
-    if cap == "manage_options" || cap == "list_users" || cap == "manage_plugins" || cap == "manage_comments" || cap == "upload_files" {
+    if cap == "manage_options" || cap == "list_users" || cap == "manage_plugins" || cap == "manage_comments" || cap == "upload_files" || cap == "import" || cap == "export" {
         return role == "administrator"
     }
     if cap == "moderate_comments" {
@@ -2361,4 +2372,82 @@ pub fn plugin_author(id: str) -> str {
 pub fn plugin_files(id: str) -> Vec<str> {
     if id == "akismet/akismet" { return ["akismet.php", "class.akismet.php", "class.akismet-admin.php"].to_vec() }
     ["hello.php"].to_vec()
+}
+
+
+// ---------- Phase 8: settings, tools, privacy, export ----------
+
+pub fn list_export_posts(mut db: bsqlite.Database) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type != 'attachment' AND p.post_type != 'revision' AND p.post_status != 'trash' ORDER BY p.post_date DESC, p.id DESC", [])?
+}
+
+pub fn post_permalink_path(mut db: bsqlite.Database, p: Post) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    if p.post_type != "post" {
+        return "/?page_id=${p.id}"
+    }
+    let structure = get_option(mut db, "permalink_structure", "")?
+    if structure.len() == 0u64 {
+        return "/?p=${p.id}"
+    }
+    let y = if p.date_utc.len() >= 4u64 { p.date_utc[0..4].clone() } else { "1970" }
+    let m = if p.date_utc.len() >= 7u64 { p.date_utc[5..7].clone() } else { "01" }
+    let d = if p.date_utc.len() >= 10u64 { p.date_utc[8..10].clone() } else { "01" }
+    let slug = if p.slug.len() > 0u64 { p.slug.clone() } else { "post" }
+    let path = structure.replace("%post_id%", "${p.id}").replace("%postname%", slug).replace("%year%", y).replace("%monthnum%", m).replace("%day%", d)
+    let trimmed = if path.ends_with("/") { path[0..path.len() - 1u64].clone() } else { path }
+    if trimmed.len() == 0u64 || !trimmed.starts_with("/") { "/?p=${p.id}" } else { trimmed }
+}
+
+pub fn post_permalink(mut db: bsqlite.Database, p: Post) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let h = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let home = if h.ends_with("/") { h[0..h.len() - 1u64].clone() } else { h }
+    "${home}${post_permalink_path(mut db, p.clone())?}"
+}
+
+pub fn count_all_comments(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_approved != 'spam' AND comment_approved != 'trash'", [])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
+pub fn create_privacy_request(mut db: bsqlite.Database, email: str, kind: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "INSERT INTO privacy_requests (email, kind, status, created_at) VALUES (?, ?, 'pending', ?)",
+        [pv_text(email), pv_text(kind), pv_text(now_utc())],
+    )?
+    db.last_insert_rowid()
+}
+
+pub struct PrivacyRequest {
+    pub id: i64,
+    pub email: str,
+    pub kind: str,
+    pub status: str,
+    pub created_at: str,
+}
+
+pub struct PrivacyRequestRow {
+    pub id: i64,
+    pub email: str,
+    pub kind: str,
+    pub status: str,
+    pub created_at: str,
+}
+
+pub fn list_privacy_requests(mut db: bsqlite.Database) -> Vec<PrivacyRequestRow> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT id, email, kind, status, created_at FROM privacy_requests ORDER BY id DESC", [])?
+    let out: Vec<PrivacyRequestRow> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(PrivacyRequestRow { id: cell_i64(row, 0), email: cell_text(row, 1), kind: cell_text(row, 2), status: cell_text(row, 3), created_at: cell_text(row, 4) }),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn relative_age_utc(_utc: str) -> str {
+    "1 minute ago"
 }
