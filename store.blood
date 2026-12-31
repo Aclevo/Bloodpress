@@ -1,17 +1,31 @@
 namespace bloodpress
 
 pub const SITE_TITLE_DEFAULT: str = "Bloodpress Lab"
-pub const SESSION_COOKIE: str = "wordpress_logged_in_bloodpress"
 pub const TEST_COOKIE: str = "wordpress_test_cookie"
 pub const ADMIN_LOGIN: str = "admin"
 pub const ADMIN_PASSWORD: str = "admin123"
 pub const ADMIN_EMAIL: str = "admin@example.test"
 pub const SESSION_LIFETIME: i64 = 172800
 pub const REMEMBER_LIFETIME: i64 = 1209600
-pub const AUTH_COOKIE: str = "wordpress_bloodpress"
 pub const AUTH_COOKIE_PLUGINS_PATH: str = "/wp-content/plugins"
 pub const DEFAULT_SITEURL: str = "http://127.0.0.1:8080"
-pub const POSTPASS_COOKIE: str = "wp-postpass_bloodpress"
+
+pub fn cookie_hash(site_url: str) -> str {
+    let digest = std.crypto.blake2b_512(std.bytes.of_str(site_url))
+    std.enc.hex_str(digest[0..16])
+}
+
+pub fn session_cookie_name(site_url: str) -> str {
+    "wordpress_logged_in_${cookie_hash(site_url)}"
+}
+
+pub fn auth_cookie_name(site_url: str) -> str {
+    "wordpress_${cookie_hash(site_url)}"
+}
+
+pub fn postpass_cookie_name(site_url: str) -> str {
+    "wp-postpass_${cookie_hash(site_url)}"
+}
 
 pub struct User {
     pub id: i64,
@@ -721,6 +735,7 @@ pub fn install_site(
     email: str,
     password: str,
     blog_public: str,
+    site_url: str,
 ) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     if count_users(mut db)? > 0i64 {
         return false
@@ -734,6 +749,9 @@ pub fn install_site(
     set_option(mut db, "blogname", title)?
     set_option(mut db, "new_admin_email", email)?
     set_option(mut db, "blog_public", blog_public)?
+    let origin = if site_url.len() > 0u64 { site_url.clone() } else { DEFAULT_SITEURL.clone() }
+    set_option(mut db, "siteurl", origin.clone())?
+    set_option(mut db, "home", origin)?
     seed_default_content(mut db)?
     true
 }

@@ -73,12 +73,12 @@ fn p7_cookie(headers: str, name: str) -> str {
 fn p7_login() -> str needs { http.App } {
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p7_form([("log", "admin"), ("pwd", "admin123")]))
     assert r.status == 302
-    p7_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    p7_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn p7_rest(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
     let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else { .Get }
-    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
+    let hdrs = if token.len() > 0u64 { "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
     http.call(m, "/index.php?rest_route=${route}", hdrs, body)
 }
 
@@ -108,7 +108,7 @@ fn p7_upload(path: str, field: str, filename: str, token: str) -> http.TestRes n
     data.push(0u8)
     let body = p7_multipart(field, filename, data)
     let req = http.TestReq.post(path)
-        .header("Cookie", "wordpress_logged_in_bloodpress=${token}")
+        .header("Cookie", "${session_cookie_name(DEFAULT_SITEURL)}=${token}")
         .header("Content-Type", "multipart/form-data; boundary=BP7BOUND")
         .body_bytes(body.view_of())
     http.call_req(req, http.Config { max_body: 4194304u64 })
@@ -122,7 +122,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
         p7_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p7_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 
             // Themes screen and active Ipsum badge.
             let th = http.call(.Get, "/wp-admin/themes.php", cookie.clone())
@@ -300,10 +300,10 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(teb, "minified stylesheet")
             assert p7_contains(teb, "Errors in this file")
             assert !p7_contains(teb, "PHP errors")
-            let te_trav = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "../../wp-config.php"), ("newcontent", "x"), ("submit", "Update File")]))
+            let te_trav = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "../../wp-config.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert te_trav.status == 403
             assert p7_contains(p7_body(te_trav), "Bloodpress › Error")
-            let te_save = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("submit", "Update File")]))
+            let te_save = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("submit", "Update File")]))
             assert te_save.status == 403
             assert p7_contains(p7_body(te_save), "File saving is disabled")
 
@@ -320,10 +320,10 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(peb, "Documentation")
             assert p7_contains(peb, "Errors in this file")
             assert !p7_contains(peb, "PHP errors")
-            let pe_trav = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "../../evil.php"), ("newcontent", "x"), ("submit", "Update File")]))
+            let pe_trav = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "../../evil.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert pe_trav.status == 403
             assert p7_contains(p7_body(pe_trav), "Bloodpress › Error")
-            let pe_save = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "x"), ("submit", "Update File")]))
+            let pe_save = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert pe_save.status == 403
             assert p7_contains(p7_body(pe_save), "File saving is disabled")
 

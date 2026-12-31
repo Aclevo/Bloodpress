@@ -83,11 +83,11 @@ fn p4_token() -> str needs { http.App } {
     let body = p4_form([("log", "admin"), ("pwd", "admin123")])
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", body)
     assert r.status == 302
-    p4_extract_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    p4_extract_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn p4_auth_headers(token: str) -> str {
-    "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n"
+    "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n"
 }
 
 fn p4_rest_get(token: str, route: str) -> http.Response needs { http.App } {
@@ -142,7 +142,7 @@ fn p4_multipart(field: str, filename: str, ctype: str, data: Vec<u8>) -> Vec<u8>
 fn p4_upload(token: str, filename: str, ctype: str, data: Vec<u8>) -> http.TestRes needs { http.App } {
     let body = p4_multipart("file", filename, ctype, data)
     let req = http.TestReq.post("/index.php?rest_route=/wp/v2/media")
-        .header("Cookie", "wordpress_logged_in_bloodpress=${token}")
+        .header("Cookie", "${session_cookie_name(DEFAULT_SITEURL)}=${token}")
         .header("X-WP-Nonce", nonce("wp_rest", 1i64))
         .header("Content-Type", "multipart/form-data; boundary=BP4BOUND")
         .body_bytes(body.view_of())
@@ -185,7 +185,7 @@ test "phase4 REST index, options, errors and public access matrix" {
             assert opts_s.status == 200
             assert p4_index(p4_body(opts_s), "\"posts_per_page\"") >= 0i64
             // Error contract: bad nonce with valid cookie
-            let bad = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: badnonce\r\n")
+            let bad = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: badnonce\r\n")
             assert bad.status == 403
             assert p4_index(p4_body(bad), "\"code\":\"rest_cookie_invalid_nonce\"") >= 0i64
             assert p4_index(p4_body(bad), "Cookie check failed") >= 0i64
@@ -408,9 +408,9 @@ test "phase4 REST users validation and application passwords" {
             assert p4_index(p4_body(admin_list), "restsub@example.test") >= 0i64
             // subscriber cannot list private or create users: log in as restsub
             let sub_login = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", p4_form([("log", "restsub"), ("pwd", "secret123")]))
-            let sub_token = p4_extract_cookie(sub_login.headers, "wordpress_logged_in_bloodpress")
+            let sub_token = p4_extract_cookie(sub_login.headers, session_cookie_name(DEFAULT_SITEURL))
             assert sub_token.len() > 0u64
-            let sub_create = http.call(.Post, "/index.php?rest_route=/wp/v2/users", "Cookie: wordpress_logged_in_bloodpress=${sub_token}\r\nX-WP-Nonce: ${nonce("wp_rest", sub_id)}\r\nContent-Type: application/json\r\n", "{\"username\":\"x\",\"email\":\"x@example.test\"}")
+            let sub_create = http.call(.Post, "/index.php?rest_route=/wp/v2/users", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${sub_token}\r\nX-WP-Nonce: ${nonce("wp_rest", sub_id)}\r\nContent-Type: application/json\r\n", "{\"username\":\"x\",\"email\":\"x@example.test\"}")
             assert sub_create.status == 403
             // delete user 200
             let del = p4_rest_json(token.clone(), "DELETE", "/wp/v2/users/${sub_id}", "")
@@ -546,7 +546,7 @@ test "phase4 media upload metadata validation library and settings" {
             assert p4_index(pb, "\"alt_text\":\"Alt text\"") >= 0i64
             assert p4_index(pb, "\"caption\":{\"rendered\":\"Cap\"}") >= 0i64
             // Media Library grid and list views show the item
-            let grid = http.call(.Get, "/wp-admin/upload.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            let grid = http.call(.Get, "/wp-admin/upload.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert grid.status == 200
             let gb = p4_body(grid)
             assert p4_index(gb, "Media Library") >= 0i64
@@ -559,7 +559,7 @@ test "phase4 media upload metadata validation library and settings" {
             assert p4_index(gb, "All dates") >= 0i64
             assert p4_index(gb, "Bulk select") >= 0i64
             assert p4_index(gb, "Search media") >= 0i64
-            let listv = http.call(.Get, "/wp-admin/upload.php?mode=list", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            let listv = http.call(.Get, "/wp-admin/upload.php?mode=list", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert listv.status == 200
             let lb = p4_body(listv)
             assert p4_index(lb, "Spec Pixel") >= 0i64
@@ -570,7 +570,7 @@ test "phase4 media upload metadata validation library and settings" {
             assert p4_index(lb, "Copy URL") >= 0i64
             assert p4_index(lb, "Download file") >= 0i64
             // Upload screen
-            let newp = http.call(.Get, "/wp-admin/media-new.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            let newp = http.call(.Get, "/wp-admin/media-new.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert newp.status == 200
             let nb = p4_body(newp)
             assert p4_index(nb, "Upload Media") >= 0i64
@@ -579,7 +579,7 @@ test "phase4 media upload metadata validation library and settings" {
             assert p4_index(nb, "name=\"html-upload\"") >= 0i64
             assert p4_index(nb, "Maximum upload file size: 2 MB.") >= 0i64
             // Media Settings defaults and save
-            let ms = http.call(.Get, "/wp-admin/options-media.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            let ms = http.call(.Get, "/wp-admin/options-media.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert ms.status == 200
             let mb = p4_body(ms)
             assert p4_index(mb, "Media Settings") >= 0i64
@@ -599,27 +599,27 @@ test "phase4 media upload metadata validation library and settings" {
                 ("medium_size_w", "250"), ("medium_size_h", "250"),
                 ("large_size_w", "800"), ("large_size_h", "800"),
             ])
-            let save = http.call(.Post, "/wp-admin/options.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", save_body)
+            let save = http.call(.Post, "/wp-admin/options.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", save_body)
             assert save.status == 302
-            let after = p4_body(http.call(.Get, "/wp-admin/options-media.php?settings-updated=true", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"))
+            let after = p4_body(http.call(.Get, "/wp-admin/options-media.php?settings-updated=true", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"))
             assert p4_index(after, "Settings saved.") >= 0i64
             assert p4_index(after, "name=\"thumbnail_size_w\" id=\"thumbnail_size_w\" value=\"120\"") >= 0i64
             assert p4_index(after, "name=\"large_size_h\" id=\"large_size_h\" value=\"800\"") >= 0i64
             assert p4_index(after, "name=\"thumbnail_crop\" value=\"1\" checked") < 0i64
             assert p4_index(after, "name=\"uploads_use_yearmonth_folders\" value=\"1\" checked") < 0i64
             // Attachment details edit screen with clear error on empty title
-            let edit = http.call(.Get, "/wp-admin/post.php?post=${aid}&action=edit", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            let edit = http.call(.Get, "/wp-admin/post.php?post=${aid}&action=edit", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert edit.status == 200
             let eb = p4_body(edit)
             assert p4_index(eb, "Edit Media") >= 0i64
             assert p4_index(eb, "name=\"attachment_alt\"") >= 0i64
-            let form_hdrs = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let form_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
             let empty_save = http.call(.Post, "/wp-admin/post.php", form_hdrs.clone(), p4_form([("action", "editattachment"), ("post_ID", "${aid}"), ("_wpnonce", nonce("update_post", 1i64)), ("post_title", ""), ("attachment_alt", "A"), ("post_excerpt", ""), ("post_parent", "0")]))
             assert empty_save.status == 200
             assert p4_index(p4_body(empty_save), "Title is required.") >= 0i64
             let good_save = http.call(.Post, "/wp-admin/post.php", form_hdrs, p4_form([("action", "editattachment"), ("post_ID", "${aid}"), ("_wpnonce", nonce("update_post", 1i64)), ("post_title", "Edited Pixel"), ("attachment_alt", "Edited alt"), ("post_excerpt", "Edited caption"), ("post_parent", "1")]))
             assert good_save.status == 302
-            let after_edit = p4_body(http.call(.Get, "/wp-admin/post.php?post=${aid}&action=edit&updated=true", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"))
+            let after_edit = p4_body(http.call(.Get, "/wp-admin/post.php?post=${aid}&action=edit&updated=true", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"))
             assert p4_index(after_edit, "Media details updated.") >= 0i64
             assert p4_index(after_edit, "value=\"Edited Pixel\"") >= 0i64
             // delete via REST removes it

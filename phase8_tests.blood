@@ -78,7 +78,7 @@ fn p8_cookie(headers: str, name: str) -> str {
 fn p8_login() -> str needs { http.App } {
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p8_form([("log", "admin"), ("pwd", "admin123")]))
     assert r.status == 302
-    p8_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    p8_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn p8_contains(hay: str, needle: str) -> bool {
@@ -99,7 +99,7 @@ fn p8_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails 
 }
 
 fn p8_admin_post(token: str, path: str, fields: Vec<(str, str)>) -> http.Response needs { http.App } {
-    http.call(.Post, path, "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p8_form(fields))
+    http.call(.Post, path, "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p8_form(fields))
 }
 
 test "phase8 settings tools privacy export and import" {
@@ -110,7 +110,7 @@ test "phase8 settings tools privacy export and import" {
         p8_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p8_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 
             // Writing Settings defaults and save.
             let wr = http.call(.Get, "/wp-admin/options-writing.php", cookie.clone())
@@ -273,7 +273,7 @@ test "phase8 admin shell dashboard posts list and front admin bar" {
         p8_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p8_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 
             // Dashboard and complete admin shell.
             let da = http.call(.Get, "/wp-admin/", cookie.clone())

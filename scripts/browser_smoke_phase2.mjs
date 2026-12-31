@@ -119,14 +119,21 @@ async function main() {
     assert((await evaluate('document.title')) === 'Bloodpress › Installation', 'installer title');
     assert(await evaluate(`!!document.querySelector('form[action="?step=1"] select[name=language]')`), 'language form present');
     assert((await evaluate(`document.querySelectorAll('select[name=language] option').length`)) >= 140, '140+ locales');
+    assert((await evaluate(`document.querySelector('label[for=language]').textContent`)) === 'Select a default language', 'language label');
 
     // 2. Installer details step
     await submitAndWait('form[action="?step=1"] button[type=submit]', 'language submit');
     assert((await evaluate('document.title')) === 'Bloodpress › Installation', 'installer step 2 title');
     assert(await evaluate(`!!document.querySelector('form[action="install.php?step=2"]')`), 'details form present');
+    assert((await evaluate(`document.querySelector('h1').textContent`)) === 'Welcome', 'welcome heading');
+    assert(await evaluate(`!!document.querySelector('input[name=blog_public][value="0"]')`), 'visibility checkbox present');
+    assert((await evaluate(`document.querySelector('input[name=blog_public]').checked`)) === false, 'visibility unchecked by default');
+    assert(await evaluate(`!!document.querySelector('#user_login[name=user_name]')`), 'username id');
+    assert((await evaluate(`document.querySelector('label[for=admin_password2]').textContent`)) === 'Repeat Password', 'repeat password label');
+    assert(await evaluate(`document.querySelector('#admin_password').getAttribute('autocomplete') === 'new-password' && document.querySelector('#admin_password').getAttribute('spellcheck') === 'false'`), 'password attributes');
     await evaluate(`
       document.querySelector('#weblog_title').value = 'Browser Site';
-      document.querySelector('#user_name').value = 'browseradmin';
+      document.querySelector('#user_login').value = 'browseradmin';
       document.querySelector('#admin_password').value = 'pass12345';
       document.querySelector('#admin_password2').value = 'pass12345';
       document.querySelector('#admin_email').value = 'browser@example.test';
@@ -140,6 +147,7 @@ async function main() {
     assert(successText.includes('Bloodpress has been installed. Thank you, and enjoy!'), 'success text');
     assert(successText.includes('browseradmin'), 'success username');
     assert(successText.includes('Your chosen password.'), 'success password text');
+    assert(!successText.includes('pass12345'), 'success hides chosen password');
     assert(await evaluate(`!!document.querySelector('a[href="/wp-login.php"]')`), 'login link');
 
     // 4. Login as installed admin
@@ -173,7 +181,22 @@ async function main() {
 
     await navigate(`${base}/wp-login.php?action=register`);
     assert((await evaluate('document.title')) === 'Registration Form ‹ Browser Site — Bloodpress', 'registration form title');
-    assert((await evaluate('document.body.textContent')).includes('Registration confirmation will be emailed to you.'), 'registration text');
+    body = await evaluate('document.body.textContent');
+    assert(body.includes('Register For This Site'), 'registration notice');
+    assert(body.includes('Registration confirmation will be emailed to you.'), 'registration text');
+    assert(body.includes('← Go to Browser Site'), 'registration back link');
+    assert(await evaluate(`document.querySelector('#user_login').getAttribute('autocomplete') === 'username' && document.querySelector('#user_login').getAttribute('autocapitalize') === 'off' && document.querySelector('#user_login').getAttribute('required') === 'required'`), 'username attributes');
+    assert(await evaluate(`document.querySelector('#user_email').getAttribute('autocomplete') === 'email' && document.querySelector('#user_email').getAttribute('required') === 'required'`), 'email attributes');
+    assert(await evaluate(`!!document.querySelector('#registerform input[name=redirect_to]')`), 'redirect_to field');
+    await evaluate(`
+      document.querySelector('#user_login').value = 'browser-reg';
+      document.querySelector('#user_email').value = 'browser-reg@example.test';
+      document.querySelector('#wp-submit').click();
+      true;
+    `);
+    await waitFor(`location.search.includes('checkemail=registered') && document.readyState === 'complete'`, 'registration submit redirect');
+    body = await evaluate('document.body.textContent');
+    assert(body.includes('Registration complete. Please check your email, then visit the'), 'registration complete notice');
 
     // 6. Disable registration again
     await navigate(`${base}/wp-admin/options-general.php`);

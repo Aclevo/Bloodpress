@@ -371,7 +371,9 @@ enum RestAuth {
 }
 
 fn rest_auth(mut db: bsqlite.Database, req: http.Request) -> RestAuth needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), SESSION_COOKIE) ?? ""
+    let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+    let name = session_cookie_name(site_url)
+    let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), name) ?? ""
     if token.len() == 0u64 {
         return RestAuth.Anon
     }

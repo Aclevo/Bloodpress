@@ -140,8 +140,9 @@ async function main() {
 
     // 5. Post editor
     await navigate(`${base}/wp-admin/post-new.php`);
-    assert((await evaluate('document.title')) === 'Add New Post ‹ Bloodpress Lab — Bloodpress', 'editor title');
+    assert((await evaluate('document.title')) === 'Add Post ‹ Bloodpress Lab — Bloodpress', 'editor title');
     assert(await evaluate(`!!document.querySelector('#post') && !!document.querySelector('textarea[name=post_content]')`), 'editor form present');
+    assert(await evaluate(`document.querySelector('h1').textContent`) === 'Add New Post', 'editor heading');
 
     if (errors.length > 0) {
       throw new Error(`JavaScript errors:\n${errors.join('\n')}`);

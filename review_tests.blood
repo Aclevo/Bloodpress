@@ -45,9 +45,9 @@ fn rv_cookie(headers: str) -> str {
         let l = line.trim()
         if l.starts_with("Set-Cookie:") {
             let v = l["Set-Cookie:".len()..].trim()
-            if v.starts_with("wordpress_logged_in_bloodpress=") {
+            if v.starts_with("${session_cookie_name(DEFAULT_SITEURL)}=") {
                 let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
-                return v["wordpress_logged_in_bloodpress=".len()..end].clone()
+                return v["${session_cookie_name(DEFAULT_SITEURL)}=".len()..end].clone()
             }
         }
     }
@@ -132,9 +132,9 @@ test "review regressions security validation and rest edge cases" {
             let lr = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", rv_form([("log", "admin"), ("pwd", "admin123")]))
             assert lr.status == 302
             let token = rv_cookie(lr.headers)
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
             let rn = nonce("wp_rest", 1i64)
-            let rh = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${rn}\r\nContent-Type: application/json\r\n"
+            let rh = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${rn}\r\nContent-Type: application/json\r\n"
 
             // Huge page value must not crash.
             let huge = http.call(.Get, "/index.php?rest_route=/wp/v2/posts&page=99999999999999999999999999", "")
@@ -151,7 +151,7 @@ test "review regressions security validation and rest edge cases" {
             // status=any includes drafts for editors.
             let draftp = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", rh.clone(), "{\"title\":\"Any Status Draft\",\"content\":\"x\",\"status\":\"draft\"}")
             assert draftp.status == 201
-            let anyp = http.call(.Get, "/index.php?rest_route=/wp/v2/posts&status=any", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${rn}\r\n")
+            let anyp = http.call(.Get, "/index.php?rest_route=/wp/v2/posts&status=any", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${rn}\r\n")
             assert anyp.status == 200 && rv_has(rv_body(anyp), "Any Status Draft")
 
             // Private and password posts do not leak through embed.

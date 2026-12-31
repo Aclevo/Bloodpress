@@ -99,7 +99,7 @@ fn p9_cookie(headers: str, name: str) -> str {
 fn p9_login() -> str needs { http.App } {
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p9_form([("log", "admin"), ("pwd", "admin123")]))
     assert r.status == 302
-    p9_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    p9_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn p9_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
@@ -125,7 +125,7 @@ test "phase9 site health updates about and abilities" {
         p9_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p9_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 
             // Site Health screen, tabs, initial no-JS text.
             let sr = http.call(.Get, "/wp-admin/site-health.php", cookie.clone())
@@ -146,7 +146,7 @@ test "phase9 site health updates about and abilities" {
             let unauth = http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/https-status", "")
             assert unauth.status == 401 && p9_contains(p9_body(unauth), "rest_forbidden")
             let rn = nonce("wp_rest", 1i64)
-            let rh = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${rn}\r\n"
+            let rh = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${rn}\r\n"
             let checks = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", rh.clone()))
             assert p9_count(checks, "\"status\":\"critical\"") == 0i64
             assert p9_count(checks, "\"status\":\"recommended\"") == 1i64
@@ -185,7 +185,7 @@ test "phase9 site health updates about and abilities" {
             assert p9_contains(ub, "<h2>Plugins</h2>") && p9_contains(ub, "<h2>Themes</h2>")
             assert p9_contains(ub, "action=\"update-core.php?action=do-core-reinstall\"")
             assert p9_contains(ub, "name=\"version\" value=\"7.2\"") && p9_contains(ub, "name=\"locale\" value=\"en_US\"") && p9_contains(ub, "name=\"upgrade\"")
-            let upost = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p9_form([("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            let upost = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p9_form([("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
             assert upost.status == 200
             assert p9_contains(p9_body(upost), "Re-install is not available in this phase.")
             let uagain = p9_body(http.call(.Get, "/wp-admin/update-core.php", cookie.clone()))
@@ -258,8 +258,10 @@ test "phase9 protocol surfaces xmlrpc front routes rest extras and headers" {
             let emb = http.call(.Get, "/?p=1&embed=1", "")
             assert emb.status == 200 && p9_contains(p9_body(emb), "<html")
             assert p9_contains(p9_body(emb), "Hello world!")
+            assert p9_header(emb.headers, "X-WP-Embed") == "true"
             let emb2 = http.call(.Get, "/?embed=true", "")
             assert emb2.status == 200 && p9_contains(p9_body(emb2), "Bloodpress Lab")
+            assert p9_header(emb2.headers, "X-WP-Embed") == "true"
 
             // REST oEmbed, batch, OPTIONS/CORS, public access.
             let oe = http.call(.Get, "/index.php?rest_route=/oembed/1.0/embed&url=http://127.0.0.1:8080/?p=1", "")
@@ -310,7 +312,7 @@ test "phase9 protocol surfaces xmlrpc front routes rest extras and headers" {
             assert p9_contains(unknown, "<fault>")
 
             // Malformed REST nonce still rejected.
-            let badnonce = http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: bad\r\n")
+            let badnonce = http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: bad\r\n")
             assert badnonce.status == 403 && p9_contains(p9_body(badnonce), "rest_cookie_invalid_nonce")
         }
     }

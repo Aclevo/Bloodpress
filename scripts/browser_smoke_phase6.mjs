@@ -271,7 +271,7 @@ async function main() {
 
     // New page via block editor.
     await navigate(`${base}/wp-admin/post-new.php?post_type=page`);
-    assert((await evaluate('document.title')).startsWith('Add New Page'), 'new page title');
+    assert((await evaluate('document.title')).startsWith('Add Page'), 'new page title');
     await waitFor(`!!document.querySelector('#editor-blocks .editor-block')`, 'page editor ready');
     await evaluate(`
       document.querySelector('#editor-title').value = 'Browser Phase6 Page';
@@ -298,7 +298,7 @@ async function main() {
 
     // 6. Site Editor loads with left navigation, counts, part editing and global styles.
     await navigate(`${base}/wp-admin/site-editor.php`);
-    assert((await evaluate('document.title')) === 'Index ‹ Template ‹ Bloodpress Lab ‹ Editor — Bloodpress', 'site editor title: ' + (await evaluate('document.title')));
+    assert((await evaluate('document.title')) === 'Editor ‹ Bloodpress Lab — Bloodpress', 'site editor title: ' + (await evaluate('document.title')));
     const seClasses = await evaluate('document.body.className');
     assert(seClasses.includes('site-editor-php') && seClasses.includes('block-editor-page') && seClasses.includes('wp-theme-ipsum'), 'site editor body classes: ' + seClasses);
     body = await evaluate('document.body.textContent');

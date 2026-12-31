@@ -65,7 +65,7 @@ fn login_cookie() -> str needs { http.App } {
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", body)
     assert r.status == 302
     let headers = r.headers
-    let marker = "wordpress_logged_in_bloodpress="
+    let marker = "${session_cookie_name(DEFAULT_SITEURL)}="
     let idx = match try headers.find(marker) {
         .Ok(i) => i
         .Err(_) => return ""
@@ -88,7 +88,7 @@ fn login_cookie() -> str needs { http.App } {
 }
 
 fn cookie_header(token: str) -> str {
-    "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+    "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 }
 
 fn find_post_in_db(path: str, slug: str) -> Option<Post> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -173,7 +173,7 @@ test "phase1 login, cookie, admin guard and logout" {
             }
             match ok.header("Set-Cookie") {
                 .Some(c) => {
-                    assert index_of(c, "wordpress_logged_in_bloodpress=") >= 0i64
+                    assert index_of(c, "${session_cookie_name(DEFAULT_SITEURL)}=") >= 0i64
                     assert index_of(c, "HttpOnly") >= 0i64
                 }
                 .None => assert false
