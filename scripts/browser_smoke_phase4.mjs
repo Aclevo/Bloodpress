@@ -258,17 +258,42 @@ async function main() {
     assert(r.status === 200 && r.text.includes('spec-pixel') && r.text.includes('"mime_type":"image/png"'), 'REST media list');
     const mediaItem = JSON.parse(r.text).find((m) => m.slug.startsWith('spec-pixel'));
     assert(!!mediaItem && mediaItem.source_url.includes('/uploads/'), 'media source URL has uploads path');
-    const uploadForm = async (name, type, bytesLen) => evaluate(`
+    const uploadForm = async (name, type, payload) => evaluate(`
       (async () => {
         const fd = new FormData();
-        fd.append('file', new File([new Uint8Array(${bytesLen})], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
+        fd.append('file', new File([${payload}], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
         const r = await fetch('/index.php?rest_route=/wp/v2/media', { method: 'POST', headers: { 'X-WP-Nonce': ${JSON.stringify(nonce)} }, body: fd });
-        return { status: r.status, text: await r.text() };
+        return { status: r.status, headers: Object.fromEntries(r.headers.entries()), text: await r.text() };
       })()
     `);
-    let up = await uploadForm('spec-bad.php', 'application/x-httpd-php', 10);
+    const restUpload = await uploadForm('smoke-rest.png', 'image/png', `new Uint8Array(${JSON.stringify(Array.from(tinyPng))})`);
+    assert(restUpload.status === 201, 'REST media upload 201');
+    const restHeaders = Object.fromEntries(Object.entries(restUpload.headers).map(([k, v]) => [k.toLowerCase(), v]));
+    const restJson = JSON.parse(restUpload.text);
+    assert(restHeaders['x-wp-upload-attachment-id'] === String(restJson.id), 'upload attachment id header');
+    assert(restHeaders['x-wp-nonce'] === nonce, 'upload nonce header');
+    assert(restHeaders['allow'] === 'GET, POST', 'upload Allow header');
+    const siteOrigin = new URL(restJson.source_url).origin;
+    assert(restHeaders['location'] === `${siteOrigin}/index.php?rest_route=/wp/v2/media/${restJson.id}`, 'upload origin Location header');
+    assert(restJson.slug === 'smoke-rest' && restJson.generated_slug === 'smoke-rest', 'upload slug without extension');
+    assert(restJson.title.raw === 'smoke-rest' && restJson.title.rendered === 'smoke-rest', 'upload title base name');
+    assert(restJson.link === `${siteOrigin}/?attachment_id=${restJson.id}` && restJson.permalink_template === restJson.link, 'upload attachment link');
+    assert(restJson.description.raw === '' && restJson.description.rendered.includes('<p class="attachment"><a href=\'' + siteOrigin + '/wp-content/uploads/') && restJson.description.rendered.includes('<img loading="lazy" decoding="async" width="1" height="1"'), 'upload description HTML');
+    assert(restJson.caption.raw === '' && restJson.caption.rendered === '' && restJson.alt_text === '', 'upload caption and alt');
+    assert(restJson.media_type === 'image' && restJson.mime_type === 'image/png', 'upload media type');
+    const md = restJson.media_details;
+    assert(md.width === 1 && md.height === 1 && md.filesize === tinyPng.length && md.file.endsWith('/smoke-rest.png') && md.sizes && typeof md.sizes === 'object', 'upload media details: ' + JSON.stringify(md));
+    assert(md.image_meta && md.image_meta.orientation === '0' && Array.isArray(md.image_meta.keywords) && md.image_meta.alt === '', 'upload image meta');
+    assert(restJson.filename === 'smoke-rest.png' && restJson.filesize === tinyPng.length && restJson.exif_orientation === 1 && restJson.image_output_format === null && restJson.image_save_progressive === false && restJson.image_quality.default === 82 && Array.isArray(restJson.missing_image_sizes), 'upload file fields');
+    assert(restJson.post === null && restJson.edit_root === 0 && restJson.featured_media === 0 && restJson.comment_status === 'open' && restJson.ping_status === 'closed' && restJson.template === '', 'upload post fields');
+    assert(Array.isArray(restJson.class_list) && restJson.class_list.includes('attachment') && restJson.class_list.includes('type-attachment'), 'upload class list');
+    assert(Array.isArray(restJson._links.self) && restJson._links.self[0].targetHints.allow.join(',') === 'GET,POST,PUT,PATCH,DELETE', 'upload self link targetHints');
+    assert(restJson._links.collection && restJson._links.about && restJson._links.author && restJson._links.replies && restJson._links.curies, 'upload links');
+    const restDel = await rest('DELETE', `/wp/v2/media/${restJson.id}?force=true`, null);
+    assert(restDel.status === 200 && restDel.text.includes('"deleted":true'), 'REST uploaded media delete');
+    let up = await uploadForm('spec-bad.php', 'application/x-httpd-php', 'new Uint8Array(10)');
     assert(up.status === 500 && up.text.includes('rest_upload_sideload_error') && up.text.includes('Sorry, you are not allowed to upload this file type.'), 'disallowed upload 500 sideload error');
-    up = await uploadForm('huge.png', 'image/png', 2097153);
+    up = await uploadForm('huge.png', 'image/png', 'new Uint8Array(2097153)');
     assert(up.status === 413 && up.text.includes('maximum upload size of 2 MB'), '2 MB upload limit enforced');
 
     // 9. Attachment details edit via admin screen (empty title shows clear error, then save)

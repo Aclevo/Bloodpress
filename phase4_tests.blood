@@ -498,21 +498,57 @@ test "phase4 media upload metadata validation library and settings" {
             let up = p4_upload(token.clone(), "spec-pixel.png", "image/png", png.view_of().to_vec())
             assert up.status == 201
             let ub = p4_res_text(up)
-            assert p4_index(ub, "\"slug\":\"spec-pixel.png\"") >= 0i64
+            let aid = p4_int_field(ub, "\"id\":")
+            let home = "http://127.0.0.1:8080"
+            let ym = p4_timestamp()
+            assert p4_index(ub, "\"slug\":\"spec-pixel\"") >= 0i64
+            assert p4_index(ub, "\"generated_slug\":\"spec-pixel\"") >= 0i64
+            assert p4_index(ub, "\"title\":{\"raw\":\"spec-pixel\",\"rendered\":\"spec-pixel\"}") >= 0i64
+            assert p4_index(ub, "\"link\":\"${home}/?attachment_id=${aid}\"") >= 0i64
+            assert p4_index(ub, "\"permalink_template\":\"${home}/?attachment_id=${aid}\"") >= 0i64
+            assert p4_index(ub, "\"guid\":{\"rendered\":\"${home}/wp-content/uploads/${ym}/spec-pixel.png\",\"raw\":\"${home}/wp-content/uploads/${ym}/spec-pixel.png\"}") >= 0i64
             assert p4_index(ub, "\"type\":\"attachment\"") >= 0i64
             assert p4_index(ub, "\"status\":\"inherit\"") >= 0i64
             assert p4_index(ub, "\"mime_type\":\"image/png\"") >= 0i64
             assert p4_index(ub, "\"media_type\":\"image\"") >= 0i64
+            assert p4_index(ub, "\"author\":1,\"featured_media\":0,\"comment_status\":\"open\",\"ping_status\":\"closed\",\"template\":\"\",\"meta\":[]") >= 0i64
+            assert p4_index(ub, "\"description\":{\"raw\":\"\",\"rendered\":\"<p class=") >= 0i64
+            assert p4_index(ub, "<a href='${home}/wp-content/uploads/${ym}/spec-pixel.png'><img loading=") >= 0i64
+            assert p4_index(ub, "attachment-medium size-medium") >= 0i64
+            assert p4_index(ub, "\"caption\":{\"raw\":\"\",\"rendered\":\"\"}") >= 0i64
+            assert p4_index(ub, "\"alt_text\":\"\"") >= 0i64
             assert p4_index(ub, "\"width\":1") >= 0i64
             assert p4_index(ub, "\"height\":1") >= 0i64
-            assert p4_index(ub, "\"media_details\":{\"width\":1,\"height\":1,") >= 0i64
-            assert p4_index(ub, "\"source_url\":") >= 0i64
+            assert p4_index(ub, "\"media_details\":{\"width\":1,\"height\":1,\"file\":\"${ym}/spec-pixel.png\",\"filesize\":${png.len()},\"sizes\":{},\"image_meta\":{") >= 0i64
+            assert p4_index(ub, "\"image_meta\":{\"aperture\":\"0\",\"credit\":\"\",\"camera\":\"\",\"caption\":\"\",\"created_timestamp\":\"0\",\"copyright\":\"\",\"focal_length\":\"0\",\"iso\":\"0\",\"shutter_speed\":\"0\",\"title\":\"\",\"orientation\":\"0\",\"keywords\":[],\"alt\":\"\"}") >= 0i64
+            assert p4_index(ub, "\"post\":null,\"edit_root\":0") >= 0i64
+            assert p4_index(ub, "\"source_url\":\"${home}/wp-content/uploads/${ym}/spec-pixel.png\"") >= 0i64
+            assert p4_index(ub, "\"missing_image_sizes\":[]") >= 0i64
+            assert p4_index(ub, "\"filename\":\"spec-pixel.png\"") >= 0i64
+            assert p4_index(ub, "\"filesize\":${png.len()},\"exif_orientation\":1,\"image_output_format\":null,\"image_save_progressive\":false,\"image_quality\":{\"default\":82,\"sizes\":[]}") >= 0i64
+            assert p4_index(ub, "\"class_list\":[\"post-${aid}\",\"attachment\",\"type-attachment\",\"status-inherit\",\"hentry\"]") >= 0i64
+            assert p4_index(ub, "\"_links\":{\"self\":[{\"href\":\"${home}/index.php?rest_route=/wp/v2/media/${aid}\",\"targetHints\":{\"allow\":[\"GET\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]}}]") >= 0i64
+            assert p4_index(ub, "\"collection\":[{\"href\":\"${home}/index.php?rest_route=/wp/v2/media\"}]") >= 0i64
+            assert p4_index(ub, "\"about\":[{\"href\":\"${home}/index.php?rest_route=/wp/v2/types/attachment\"}]") >= 0i64
+            assert p4_index(ub, "\"author\":[{\"embeddable\":true,\"href\":\"${home}/index.php?rest_route=/wp/v2/users/1\"}]") >= 0i64
+            assert p4_index(ub, "\"replies\":[{\"embeddable\":true,\"href\":\"${home}/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&post=${aid}\"}]") >= 0i64
+            assert p4_index(ub, "\"wp:action-unfiltered-html\":[{\"href\":\"${home}/index.php?rest_route=/wp/v2/media/${aid}\"}]" ) >= 0i64
+            // anonymous upload is rejected with 401
+            let anon_body = p4_multipart("file", "anon.png", "image/png", png.view_of().to_vec())
+            let anon_req = http.TestReq.post("/index.php?rest_route=/wp/v2/media")
+                .header("Content-Type", "multipart/form-data; boundary=BP4BOUND")
+                .body_bytes(anon_body.view_of())
+            let anon_up = http.call_req(anon_req, http.Config { max_body: 4194304u64 })
+            assert anon_up.status == 401
+            assert p4_index(p4_res_text(anon_up), "\"code\":\"rest_cannot_create\"") >= 0i64
+            assert p4_index(ub, "\"curies\":[{\"name\":\"wp\",\"href\":\"https://api.w.org/{rel}\",\"templated\":true}]") >= 0i64
             assert p4_index(ub, "wp-content/uploads/") >= 0i64
+            assert p4_header(up.headers, "X-WP-Upload-Attachment-ID") == "${aid}"
+            assert p4_header(up.headers, "Allow") == "GET, POST"
+            assert p4_header(up.headers, "X-WP-Nonce") == nonce("wp_rest", 1i64)
             let loc = p4_header(up.headers, "Location")
-            assert p4_index(loc, "/wp/v2/media/") >= 0i64
-            let aid = p4_int_field(ub, "\"id\":")
+            assert loc == "${home}/index.php?rest_route=/wp/v2/media/${aid}"
             // stored path uses year/month
-            let ym = p4_timestamp()
             let stored = std.path.join(tmp.path(), "uploads")
             let full = std.path.join(stored, ym.clone())
             assert std.sys.Fs.exists(full)?
@@ -544,7 +580,7 @@ test "phase4 media upload metadata validation library and settings" {
             assert patch.status == 200
             let pb = p4_body(patch)
             assert p4_index(pb, "\"alt_text\":\"Alt text\"") >= 0i64
-            assert p4_index(pb, "\"caption\":{\"rendered\":\"Cap\"}") >= 0i64
+            assert p4_index(pb, "\"caption\":{\"raw\":\"Cap\",\"rendered\":\"Cap\"}") >= 0i64
             // Media Library grid and list views show the item
             let grid = http.call(.Get, "/wp-admin/upload.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert grid.status == 200

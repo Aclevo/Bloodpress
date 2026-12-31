@@ -544,9 +544,11 @@ pub fn upload_file(
         sizeparts.push("\"${sz.0}\":{\"file\":\"${sz.1}\",\"width\":${sz.2},\"height\":${sz.3},\"mime_type\":\"image/png\"}")
     }
     meta_parts.push("\"sizes\":{${std.text.join(sizeparts, ",")}}")
+    meta_parts.push("\"image_meta\":{\"aperture\":\"0\",\"credit\":\"\",\"camera\":\"\",\"caption\":\"\",\"created_timestamp\":\"0\",\"copyright\":\"\",\"focal_length\":\"0\",\"iso\":\"0\",\"shutter_speed\":\"0\",\"title\":\"\",\"orientation\":\"0\",\"keywords\":[],\"alt\":\"\"}")
     mut_meta = "{${std.text.join(meta_parts, ",")}}"
-    let title = if title_override.len() > 0u64 { title_override.clone() } else { final_stem.clone() }
-    let id = create_attachment(mut db, title, fname.clone(), mime, rel, mut_w, mut_h, data.len().to_i64(), "", "", parent_id, mut_meta, author_id)?
+    let slug_clean = if ext.len() > 0u64 { fname[0..fname.len() - ext.len() - 1u64].clone() } else { fname.clone() }
+    let title = if title_override.len() > 0u64 { title_override.clone() } else { slug_clean.clone() }
+    let id = create_attachment(mut db, title, slug_clean.clone(), mime, rel, mut_w, mut_h, data.len().to_i64(), "", "", parent_id, mut_meta, author_id)?
     UploadResult.Ok { id: id }
 }
 
