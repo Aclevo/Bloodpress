@@ -25,6 +25,14 @@ fn m12_cookie(token: str) -> str {
     "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 }
 
+fn m12_hdr_count(headers: Vec<(str, str)>, name: str) -> i64 {
+    let n = 0i64
+    for i in 0..headers.len() {
+        if headers[i].0 == name { n = n + 1i64 }
+    }
+    n
+}
+
 test "m12 REST headers, route index, OPTIONS and oEmbed validation" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bp12")?
@@ -55,7 +63,9 @@ test "m12 REST headers, route index, OPTIONS and oEmbed validation" {
             let up = p4_upload(token.clone(), "m12-pixel.png", "image/png", png)
             assert up.status == 201
             assert p4_header(up.headers, "X-WP-Nonce") == nonce("wp_rest", 1i64)
+            assert m12_hdr_count(up.headers.clone(), "X-WP-Nonce") == 1i64
             assert p4_header(up.headers, "Allow") == "GET, POST"
+            assert m12_hdr_count(up.headers, "Allow") == 1i64
             // Site Health checks response includes X-WP-Nonce.
             let health = p4_rest_get(token.clone(), "/wp-site-health/v1/checks")
             assert health.status == 200

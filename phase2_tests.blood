@@ -16,6 +16,14 @@ fn p2_index(hay: str, needle: str) -> i64 {
     }
 }
 
+fn p2_header_count(headers: Vec<(str, str)>, name: str) -> i64 {
+    let n = 0i64
+    for i in 0..headers.len() {
+        if headers[i].0 == name { n = n + 1i64 }
+    }
+    n
+}
+
 fn p2_count(hay: str, needle: str) -> i64 {
     let n = 0i64
     let parts = hay.split(needle)
@@ -274,6 +282,27 @@ test "phase2 install stores request origin and default visibility" {
                 .Some(loc) => assert loc.starts_with("${origin}/index.php?rest_route=/wp/v2/posts/"),
                 .None => assert false,
             }
+            // Media upload on a fresh install uses the request origin and one nonce header.
+            let up_body = p4_multipart("file", "origin-pixel.png", "image/png", p4_hex_bytes(TINY_PNG_HEX))
+            let up_req = http.TestReq.post("/index.php?rest_route=/wp/v2/media")
+                .header("Cookie", "${session_cookie_name(origin.clone())}=${token}")
+                .header("X-WP-Nonce", nonce("wp_rest", 1i64))
+                .header("Content-Type", "multipart/form-data; boundary=BP4BOUND")
+                .body_bytes(up_body.view_of())
+            let up = http.call_req(up_req, http.Config { max_body: 4194304u64 })
+            assert up.status == 201
+            let up_html = p4_res_text(up)
+            let up_id = p4_int_field(up_html, "\"id\":")
+            assert p4_index(up_html, "\"link\":\"${origin}/?attachment_id=${up_id}\"") >= 0i64
+            assert p4_index(up_html, "\"permalink_template\":\"${origin}/?attachment_id=${up_id}\"") >= 0i64
+            assert p4_index(up_html, "\"source_url\":\"${origin}/wp-content/uploads/") >= 0i64
+            match up.header("Location") {
+                .Some(loc) => assert loc == "${origin}/index.php?rest_route=/wp/v2/media/${up_id}",
+                .None => assert false,
+            }
+            assert p4_header(up.headers.clone(), "X-WP-Upload-Attachment-ID") == "${up_id}"
+            assert p2_header_count(up.headers.clone(), "X-WP-Nonce") == 1i64
+            assert p2_header_count(up.headers, "Allow") == 1i64
             let feed = http.call(.Get, "/?feed=rss2", "")
             assert feed.status == 200
             assert p2_index(p2_body(feed), "<link>${origin}/</link>") >= 0i64

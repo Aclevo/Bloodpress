@@ -1481,30 +1481,17 @@ fn rest_media(
             match res {
                 UploadResult.Ok { id } => {
                     let home = home_url(mut db)?
-                    let rn = nonce("wp_rest", u.id)
                     match get_attachment(mut db, id)? {
                         .Some(a) => return rest_json(201u16, attachment_json(mut db, a)?)
                             .with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/media/${id}")
-                            .with_added_header("X-WP-Upload-Attachment-ID", "${id}")
-                            .with_added_header("Allow", "GET, POST")
-                            .with_added_header("X-WP-Nonce", rn),
-                        .None => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", "")
-                            .with_added_header("Allow", "GET, POST")
-                            .with_added_header("X-WP-Nonce", rn),
+                            .with_added_header("X-WP-Upload-Attachment-ID", "${id}"),
+                        .None => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", ""),
                     }
                 }
-                UploadResult.BadType => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", "")
-                    .with_added_header("Allow", "GET, POST")
-                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
-                UploadResult.TooBig => return rest_error(413u16, "rest_upload_file_too_big", "The uploaded file exceeds the maximum upload size of 2 MB.", "")
-                    .with_added_header("Allow", "GET, POST")
-                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
-                UploadResult.BadName => return rest_error(400u16, "rest_upload_sideload_error", "Invalid file name.", "")
-                    .with_added_header("Allow", "GET, POST")
-                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
-                UploadResult.WriteFail { message } => return rest_error(500u16, "rest_upload_sideload_error", message, "")
-                    .with_added_header("Allow", "GET, POST")
-                    .with_added_header("X-WP-Nonce", nonce("wp_rest", u.id)),
+                UploadResult.BadType => return rest_error(500u16, "rest_upload_sideload_error", "Sorry, you are not allowed to upload this file type.", ""),
+                UploadResult.TooBig => return rest_error(413u16, "rest_upload_file_too_big", "The uploaded file exceeds the maximum upload size of 2 MB.", ""),
+                UploadResult.BadName => return rest_error(400u16, "rest_upload_sideload_error", "Invalid file name.", ""),
+                UploadResult.WriteFail { message } => return rest_error(500u16, "rest_upload_sideload_error", message, ""),
             }
         }
         return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")

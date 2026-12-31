@@ -110,6 +110,14 @@ fn p4_header(headers: Vec<(str, str)>, name: str) -> str {
     ""
 }
 
+fn p4_header_count(headers: Vec<(str, str)>, name: str) -> i64 {
+    let n = 0i64
+    for i in 0..headers.len() {
+        if headers[i].0 == name { n = n + 1i64 }
+    }
+    n
+}
+
 fn p4_hex_bytes(hex: str) -> Vec<u8> {
     let out: Vec<u8> = Vec.new()
     let i = 0u64
@@ -545,7 +553,9 @@ test "phase4 media upload metadata validation library and settings" {
             assert p4_index(ub, "wp-content/uploads/") >= 0i64
             assert p4_header(up.headers, "X-WP-Upload-Attachment-ID") == "${aid}"
             assert p4_header(up.headers, "Allow") == "GET, POST"
+            assert p4_header_count(up.headers.clone(), "Allow") == 1i64
             assert p4_header(up.headers, "X-WP-Nonce") == nonce("wp_rest", 1i64)
+            assert p4_header_count(up.headers, "X-WP-Nonce") == 1i64
             let loc = p4_header(up.headers, "Location")
             assert loc == "${home}/index.php?rest_route=/wp/v2/media/${aid}"
             // stored path uses year/month
