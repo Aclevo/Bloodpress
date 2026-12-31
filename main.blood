@@ -1751,8 +1751,257 @@ fn theme_apply(mut db: bsqlite.Database, page: str) -> str needs { std.sys.Fs } 
     let fhtml = if fcontent.len() > 0u64 { "<div class=\"wp-block-template-part\" data-part=\"footer\">${render_post_content(fcontent)}</div>" } else { "" }
     out = out.replace("<!--bp-theme-header-->", hhtml)
     out = out.replace("<!--bp-theme-footer-->", fhtml)
+    let active = active_theme(mut db)?
+    out = out.replace("wp-theme-ipsum", "wp-theme-${active}")
     out
 }
+
+fn theme_file_allowed(file: str) -> bool {
+    let files = ["style.css", "functions.php", "index.php", "theme.json", "header.php", "footer.php"].to_vec()
+    for i in 0..files.len() {
+        if files[i] == file { return true }
+    }
+    false
+}
+
+fn editor_path_unsafe(value: str) -> bool {
+    if value.len() == 0u64 { return true }
+    if value.contains("..") || value.contains("/") || value.contains("\\") { return true }
+    false
+}
+
+fn theme_default_file(file: str) -> str {
+    if file == "style.css" {
+        "/*\nTheme Name: Ipsum\nAuthor: Bloodpress\nVersion: 1.0\n*/\nbody { margin: 0; }\n"
+    } else if file == "functions.php" {
+        "<?php\n// Ipsum theme functions.\n"
+    } else if file == "theme.json" {
+        "{\"version\":2,\"settings\":{\"layout\":{\"contentSize\":\"680px\"}}}\n"
+    } else if file == "index.php" {
+        "<?php\n// Ipsum index template.\n"
+    } else if file == "header.php" {
+        "<?php\n// Ipsum header.\n"
+    } else {
+        "<?php\n// Ipsum footer.\n"
+    }
+}
+
+fn handle_themes_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let action = form_get(pairs, "action")
+    if action == "activate" {
+        let slug = form_get(pairs, "stylesheet")
+        if set_active_theme(mut db, slug.clone())? {
+            return redirect_response("/wp-admin/themes.php?activated=true")
+        }
+        return not_found(req, mut db)?
+    }
+    let site = site_title(mut db)?
+    let active = active_theme(mut db)?
+    let notice = if form_get(pairs, "activated") == "true" { "New theme activated." } else { "" }
+    let query = form_get(pairs, "s")
+    html_response(200, render_themes(site, user, active, notice, query))
+}
+
+fn handle_theme_install(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    html_response(200, render_theme_install(site, user, form_get(pairs, "s"), ""))
+}
+
+fn handle_theme_editor(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let active = active_theme(mut db)?
+    let active_name = theme_name(active.clone())
+    if http.Request.method(req) is .Post {
+        let body_pairs = http.Form.parse(std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? "")
+        let file = form_get(body_pairs, "file")
+        let theme_file = form_get(body_pairs, "theme")
+        if editor_path_unsafe(file.clone()) || editor_path_unsafe(theme_file.clone()) || !theme_file_allowed(file.clone()) {
+            return html_response(403, render_wp_error("Sorry, you are not allowed to edit this file."))
+        }
+        return html_response(403, render_wp_error("File saving is disabled in this phase."))
+    }
+    let selected = form_get(pairs, "file")
+    if selected.len() == 0u64 { selected = "style.css" }
+    if editor_path_unsafe(selected.clone()) || !theme_file_allowed(selected.clone()) {
+        return html_response(400, render_wp_error("Invalid theme file."))
+    }
+    html_response(200, render_theme_editor(site, user, active_name, "active", selected.clone(), theme_default_file(selected), "", ""))
+}
+
+fn handle_plugins_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_plugins") {
+        return forbidden()
+    }
+    let action = form_get(pairs, "action")
+    if action == "activate" || action == "deactivate" {
+        let plugin = plugin_canonical(form_get(pairs, "plugin"))
+        if plugin.len() == 0u64 {
+            return not_found(req, mut db)?
+        }
+        let _ = set_plugin_active(mut db, plugin, action == "activate")?
+        if action == "activate" {
+            return redirect_response("/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=")
+        }
+        return redirect_response("/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=")
+    }
+    let site = site_title(mut db)?
+    let ids = plugin_ids()
+    let active_ids: Vec<str> = Vec.new()
+    for i in 0..ids.len() {
+        if plugin_is_active(mut db, ids[i].clone())? {
+            active_ids.push(ids[i].clone())
+        }
+    }
+    let filter = form_get(pairs, "plugin_status")
+    if filter.len() == 0u64 { filter = "all" }
+    let query = form_get(pairs, "s")
+    if query.len() > 0u64 { filter = "search" }
+    let notice = if form_get(pairs, "activate") == "true" { "Plugin activated." } else if form_get(pairs, "deactivate") == "true" { "Plugin deactivated." } else { "" }
+    html_response(200, render_plugins(site, user, active_ids, filter, query, notice))
+}
+
+fn handle_plugin_install(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_plugins") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    html_response(200, render_plugin_install(site, user, form_get(pairs, "s"), ""))
+}
+
+fn handle_plugin_editor(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_plugins") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    if http.Request.method(req) is .Post {
+        let body_pairs = http.Form.parse(std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? "")
+        let plugin = plugin_canonical(form_get(body_pairs, "plugin"))
+        let file = form_get(body_pairs, "file")
+        let files = plugin_files(plugin.clone())
+        let allowed = false
+        for i in 0..files.len() {
+            if files[i] == file { allowed = true }
+        }
+        if plugin.len() == 0u64 || editor_path_unsafe(file.clone()) || !allowed {
+            return html_response(403, render_wp_error("Sorry, you are not allowed to edit this file."))
+        }
+        return html_response(403, render_wp_error("File saving is disabled in this phase."))
+    }
+    let plugin = plugin_canonical(form_get(pairs, "plugin"))
+    if plugin.len() == 0u64 { plugin = "akismet/akismet" }
+    let files = plugin_files(plugin.clone())
+    let selected = form_get(pairs, "file")
+    if selected.len() == 0u64 { selected = files[0].clone() }
+    let allowed = false
+    for i in 0..files.len() {
+        if files[i] == selected { allowed = true }
+    }
+    if !allowed || editor_path_unsafe(selected.clone()) {
+        selected = files[0].clone()
+    }
+    let status = if plugin_is_active(mut db, plugin.clone())? { "active" } else { "inactive" }
+    let label = plugin_name(plugin.clone())
+    let code = if selected.ends_with(".php") { "<?php\n// ${label} plugin file: ${selected}\n" } else { "/* ${label} ${selected} */\n" }
+    html_response(200, render_plugin_editor(site, user, plugin, label, status, selected, code, "", ""))
+}
+
+fn handle_fonts(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    html_response(200, render_fonts(site, user))
+}
+
+fn handle_legacy_widgets(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(_) = user_opt else { return login_redirect() }
+    html_response(500, render_wp_error("The theme you are currently using is not widget-aware, meaning that it has no sidebars that you are able to change. For information on making your theme widget-aware, please follow these instructions ."))
+}
+
+fn handle_legacy_menus(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(_) = user_opt else { return login_redirect() }
+    html_response(500, render_wp_error("Your theme does not support navigation menus or widgets."))
+}
+
+fn handle_update_upload(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let action = form_get(pairs, "action")
+    let is_theme = action == "upload-theme"
+    let field = if is_theme { "themezip" } else { "pluginzip" }
+    let ct = req.header("Content-Type") ?? ""
+    let body_bytes = http.Request.body_bytes(req)
+    let body_vec: Vec<u8> = Vec.new()
+    for i in 0..body_bytes.len() { body_vec.push(body_bytes[i]) }
+    let parts = parse_multipart(body_vec.view_of(), ct)
+    let found = false
+    let filename = ""
+    let file_len = 0u64
+    let first_ok = false
+    for i in 0..parts.len() {
+        match parts.get_view(i) {
+            .Some(part) => {
+                if part.name == field && part.filename.len() > 0u64 {
+                    found = true
+                    filename = part.filename.clone()
+                    file_len = part.data.len()
+                    let slice = part.data.view_of()
+                    if slice.len() >= 2u64 && slice[0] == 80u8 && slice[1] == 75u8 { first_ok = true }
+                }
+            }
+            .None => {}
+        }
+    }
+    let error = ""
+    if !found {
+        error = "No file was uploaded. Please select a file."
+    } else {
+        let lower = std.text.ascii_lower_str(filename.clone())
+        if filename.contains("..") || filename.contains("/") || filename.contains("\\") || !lower.ends_with(".zip") || file_len == 0u64 {
+            error = "The package could not be installed. Please upload a safe .zip file with a valid name."
+        } else if file_len > 2097152u64 {
+            error = "The uploaded file exceeds the maximum upload size of 2 MB."
+        } else if !first_ok {
+            error = "The package could not be installed. The file is not a valid .zip archive."
+        } else {
+            error = if is_theme { "Installing themes from uploads is not available in this phase." } else { "Installing plugins from uploads is not available in this phase." }
+        }
+    }
+    if is_theme {
+        return html_response(200, render_theme_install(site, user, "", error))
+    }
+    html_response(200, render_plugin_install(site, user, "", error))
+}
+
 
 fn handle_site_editor(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
@@ -1966,8 +2215,35 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         }
         return redirect_response("/wp-admin/options-general.php")
     }
+    if path == "/wp-admin/themes.php" {
+        return handle_themes_screen(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/theme-install.php" {
+        return handle_theme_install(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/theme-editor.php" {
+        return handle_theme_editor(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/font-library.php" {
+        return handle_fonts(req, mut db)?
+    }
+    if path == "/wp-admin/widgets.php" {
+        return handle_legacy_widgets(req, mut db)?
+    }
+    if path == "/wp-admin/nav-menus.php" {
+        return handle_legacy_menus(req, mut db)?
+    }
     if path == "/wp-admin/plugins.php" {
-        return handle_placeholder(req, mut db, "manage_plugins", "plugins", "Plugins", "The Plugins screen is not available in this phase.")?
+        return handle_plugins_screen(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/plugin-install.php" {
+        return handle_plugin_install(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/plugin-editor.php" {
+        return handle_plugin_editor(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/update.php" {
+        return handle_update_upload(req, pairs, mut db)?
     }
     if path == "/wp-admin/edit-comments.php" {
         return handle_comments_admin(req, pairs, mut db)?

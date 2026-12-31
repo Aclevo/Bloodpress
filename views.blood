@@ -684,6 +684,11 @@ pub fn admin_shell(
     } else { "" }
     let up = if active == "profile" { "active" } else { "" }
     let profile_menu = "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
+    let app_act = if active == "themes" || active == "theme-install" || active == "theme-editor" || active == "fonts" { "active" } else { "" }
+    let pl_act = if active == "plugins" || active == "plugin-install" || active == "plugin-editor" { "active" } else { "" }
+    let extra_menu = if is_admin {
+        "<a class=\"${app_act}\" href=\"/wp-admin/themes.php\">Themes</a><a class=\"${app_act}\" href=\"/wp-admin/theme-install.php?browse=popular\">Add Theme</a><a class=\"${app_act}\" href=\"/wp-admin/theme-editor.php\">Theme Editor</a><a class=\"${app_act}\" href=\"/wp-admin/font-library.php?p=%2Ffont-list\">Fonts</a><a class=\"${pl_act}\" href=\"/wp-admin/plugins.php\">Plugins</a><a class=\"${pl_act}\" href=\"/wp-admin/plugin-install.php\">Add Plugin</a><a class=\"${pl_act}\" href=\"/wp-admin/plugin-editor.php\">Plugin Editor</a>"
+    } else { "" }
     """
     <!DOCTYPE html>
     <html lang="en-US">
@@ -710,6 +715,7 @@ pub fn admin_shell(
         ${comments_menu}
         ${users_menu}
         ${profile_menu}
+        ${extra_menu}
       </nav>
       <main class="admin-main">
       ${content}
@@ -3522,3 +3528,337 @@ pub fn site_editor_js() -> str {
     })();
     """
 }
+
+// ---------- Phase 7: Appearance, themes and plugins ----------
+
+pub fn render_themes(site: str, user: User, active: str, notice: str, query: str) -> str {
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let q = std.text.ascii_lower_str(query)
+    let cards: str = ""
+    let shown = 0i64
+    let active_name = theme_name(active.clone())
+    let slugs = theme_slugs()
+    for i in 0..slugs.len() {
+        let slug = slugs[i].clone()
+        let name = theme_name(slug.clone())
+        let hay = std.text.ascii_lower_str(name.clone())
+        if q.len() == 0u64 || hay.contains(q) {
+            shown = shown + 1i64
+            if slug == active {
+                cards.push("""
+                <div class="theme-card active-theme" data-theme="${slug}" style="border:2px solid #2271b1;background:#fff;padding:14px;border-radius:6px;margin:10px 0;">
+                  <div class="theme-preview" style="height:90px;border-radius:4px;background:linear-gradient(135deg,#f6efe6,#d9c4ad);"></div>
+                  <h2 class="theme-name">${esc(name)}</h2>
+                  <p class="active-badge">Active: ${esc(active_name)}</p>
+                  <p><a class="button" href="/wp-admin/site-editor.php">Customize</a> <a href="/wp-admin/themes.php?action=details&amp;stylesheet=${slug}">Theme Details</a></p>
+                </div>
+                """)
+            } else {
+                let act_nonce = nonce("switch-theme_${slug}", user.id)
+                cards.push("""
+                <div class="theme-card" data-theme="${slug}" style="border:1px solid #dcdcde;background:#fff;padding:14px;border-radius:6px;margin:10px 0;">
+                  <div class="theme-preview" style="height:90px;border-radius:4px;background:linear-gradient(135deg,#f2f4f7,#c9d6e3);"></div>
+                  <h2 class="theme-name">${esc(name)}</h2>
+                  <p><a class="button" href="/wp-admin/themes.php?action=activate&amp;stylesheet=${slug}&amp;_wpnonce=${act_nonce}">Activate</a> <a href="/?theme=${slug}&amp;preview=true">Live Preview</a> <a href="/wp-admin/themes.php?action=details&amp;stylesheet=${slug}">Theme Details</a></p>
+                </div>
+                """)
+            }
+        }
+    }
+    let total = slugs.len().to_i64()
+    let content = """
+    <h1>Themes</h1>
+    ${notice_html}
+    <div class="wrap" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+      <a class="button" href="/wp-admin/theme-install.php?browse=popular">Add Theme</a>
+      <span class="displaying-num">${total} themes</span>
+      <span class="shown-count">${shown}</span>
+      <form method="get" action="/wp-admin/themes.php" class="search-form" style="display:flex;gap:6px;">
+        <input type="search" name="s" value="${esc(query)}" placeholder="Search installed themes">
+        <button type="submit" class="button">Search</button>
+      </form>
+    </div>
+    <div id="themes-list">${cards}</div>
+    """
+    admin_shell(site, "Themes", user, "themes", content, 0i64)
+}
+
+pub fn render_theme_install(site: str, user: User, query: str, error: str) -> str {
+    let error_html = if error.len() > 0u64 {
+        "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+    } else { "" }
+    let names = ["Ipsum", "Twenty Twenty-Five", "Hello Elementor", "Astra", "Twenty Twenty-Four", "Kadence", "Twenty Twenty-Three"].to_vec()
+    let descs = ["A clean publishing theme with block patterns.", "A versatile block theme for blogs and sites.", "A light starter theme for Elementor.", "A fast theme for blogs and business sites.", "A intuitive block theme with style variations.", "A flexible theme for creators and shops.", "A minimal block theme for writing."].to_vec()
+    let q = std.text.ascii_lower_str(query)
+    let cards: str = ""
+    for i in 0..names.len() {
+        let name = names[i].clone()
+        let desc = descs[i].clone()
+        let hay = std.text.ascii_lower_str("${name} ${desc}")
+        if q.len() == 0u64 || hay.contains(q) {
+            cards.push("""
+            <div class="theme-card plugin-card" style="border:1px solid #dcdcde;background:#fff;padding:14px;border-radius:6px;margin:10px 0;">
+              <div style="height:100px;border-radius:4px;background:linear-gradient(135deg,#eef3f8,#d8e4ef);"></div>
+              <h2>${esc(name)}</h2>
+              <p>${esc(desc)}</p>
+              <p><a class="button" href="/wp-admin/theme-install.php?theme=${std.text.ascii_lower_str(esc(name.clone()))}">Install</a></p>
+            </div>
+            """)
+        }
+    }
+    let content = """
+    <h1>Add Themes</h1>
+    ${error_html}
+    <ul class="subsubsub" style="list-style:none;display:flex;gap:12px;padding:0;">
+      <li><a class="current" href="/wp-admin/theme-install.php?browse=popular">Popular</a></li>
+      <li><a href="/wp-admin/theme-install.php?browse=latest">Latest</a></li>
+      <li><a href="/wp-admin/theme-install.php?browse=favorites">Favorites</a></li>
+      <li><a href="/wp-admin/theme-install.php?browse=featured">Feature Filter</a></li>
+    </ul>
+    <form method="get" action="/wp-admin/theme-install.php" class="search-form" style="display:flex;gap:6px;margin:10px 0;">
+      <input type="hidden" name="browse" value="popular">
+      <input type="search" name="s" value="${esc(query)}" placeholder="Search themes">
+      <button type="submit" class="button">Search</button>
+    </form>
+    <div id="theme-cards">${cards}</div>
+    <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;margin-top:16px;">
+      <h2>Upload Theme</h2>
+      <form method="post" action="/wp-admin/update.php?action=upload-theme" enctype="multipart/form-data">
+        <p><label for="themezip">If you have a theme in a .zip format, you may install or update it by uploading it here.</label></p>
+        <p><input type="file" name="themezip" id="themezip"></p>
+        <p><input type="submit" name="install-theme-submit" id="install-theme-submit" class="button" value="Install Now"></p>
+      </form>
+    </div>
+    """
+    admin_shell(site, "Add Themes", user, "theme-install", content, 0i64)
+}
+
+pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, query: str, notice: str) -> str {
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let ids = plugin_ids()
+    let total = ids.len().to_i64()
+    let active_count = active_ids.len().to_i64()
+    let inactive_count = total - active_count
+    let q = std.text.ascii_lower_str(query)
+    let rows: str = ""
+    for i in 0..ids.len() {
+        let id = ids[i].clone()
+        let is_active = false
+        for a in 0..active_ids.len() {
+            if active_ids[a] == id { is_active = true }
+        }
+        let show = true
+        if filter == "active" && !is_active { show = false }
+        if filter == "inactive" && is_active { show = false }
+        if filter == "recently_activated" && id != "hello-dolly/hello" { show = false }
+        if filter == "search" && q.len() == 0u64 { show = false }
+        let name = plugin_name(id.clone())
+        if q.len() > 0u64 {
+            let hay = std.text.ascii_lower_str("${name} ${plugin_description(id.clone())}")
+            if !hay.contains(q) { show = false }
+        }
+        if !show { continue }
+        let status_label = if is_active { "Active" } else { "Inactive" }
+        let action_href = if is_active {
+            "/wp-admin/plugins.php?action=deactivate&amp;plugin=${id}&amp;plugin_status=all&amp;paged=1&amp;s="
+        } else {
+            "/wp-admin/plugins.php?action=activate&amp;plugin=${id}&amp;plugin_status=all&amp;paged=1&amp;s="
+        }
+        let action_label = if is_active { "Deactivate" } else { "Activate" }
+        rows.push("""
+        <tr class="plugin-row" data-plugin="${id}" data-status="${if is_active { "active" } else { "inactive" }}">
+          <td><input type="checkbox" name="checked[]" value="${id}"></td>
+          <td><strong class="plugin-name">${esc(name)}</strong>
+            <div class="plugin-meta">Version ${plugin_version(id.clone())} | By ${esc(plugin_author(id.clone()))} | <span class="plugin-status">${status_label}</span></div>
+            <div class="row-actions"><a href="${action_href}">${action_label}</a> | <a href="/wp-admin/plugins.php?action=delete&amp;plugin=${id}">Delete</a> | <a href="#details-${id}">Show more details</a></div>
+            <div class="plugin-details" id="details-${id}">${esc(plugin_description(id.clone()))}</div>
+          </td>
+          <td>${esc(plugin_description(id.clone()))}</td>
+          <td>Auto-updates Disabled</td>
+        </tr>
+        """)
+    }
+    let content = """
+    <h1>Plugins</h1>
+    ${notice_html}
+    <ul class="subsubsub" style="list-style:none;display:flex;gap:10px;padding:0;flex-wrap:wrap;">
+      <li><a class="${if filter == "all" || filter.len() == 0u64 { "current" } else { "" }}" href="/wp-admin/plugins.php?plugin_status=all">All (${total})</a></li>
+      <li><a class="${if filter == "active" { "current" } else { "" }}" href="/wp-admin/plugins.php?plugin_status=active">Active (${active_count})</a></li>
+      <li><a class="${if filter == "inactive" { "current" } else { "" }}" href="/wp-admin/plugins.php?plugin_status=inactive">Inactive (${inactive_count})</a></li>
+      <li><a class="${if filter == "recently_activated" { "current" } else { "" }}" href="/wp-admin/plugins.php?plugin_status=recently_activated">Recently Active (1)</a></li>
+      <li><a class="${if filter == "auto-updates-disabled" { "current" } else { "" }}" href="/wp-admin/plugins.php?plugin_status=auto-updates-disabled">Auto-updates Disabled (2)</a></li>
+    </ul>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:10px 0;">
+      <a class="button" href="/wp-admin/plugin-install.php">Add Plugin</a>
+      <span class="displaying-num">${total} items</span>
+      <form method="get" action="/wp-admin/plugins.php" class="search-form" style="display:flex;gap:6px;">
+        <input type="search" name="s" value="${esc(query)}">
+        <input type="hidden" name="plugin_status" value="search">
+        <button type="submit" class="button">Search Plugins</button>
+      </form>
+    </div>
+    <div style="margin:10px 0;">
+      <select name="action"><option value="-1">Bulk actions</option><option value="activate">Activate</option><option value="deactivate">Deactivate</option><option value="update">Update</option><option value="delete">Delete</option><option value="enable-auto-updates">Enable Auto-updates</option><option value="disable-auto-updates">Disable Auto-updates</option></select>
+      <button type="submit" class="button">Apply</button>
+    </div>
+    <table class="wp-list-table widefat fixed striped">
+      <thead><tr><th>Plugin</th><th>Description</th><th>Automatic Updates</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    """
+    admin_shell(site, "Plugins", user, "plugins", content, 0i64)
+}
+
+pub fn render_plugin_install(site: str, user: User, query: str, error: str) -> str {
+    let error_html = if error.len() > 0u64 {
+        "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+    } else { "" }
+    let names = ["Copyroom", "Goodword", "PMScripts", "Animando", "Kapiyo", "Taselo", "Aptnex"].to_vec()
+    let descs = ["Copy content blocks between sites.", "Writing helpers and editorial tools.", "Project and script management tools.", "Lightweight page animations.", "A small set of content widgets.", "Table and list layout blocks.", "Extra admin utilities for teams."].to_vec()
+    let q = std.text.ascii_lower_str(query)
+    let cards: str = ""
+    for i in 0..names.len() {
+        let name = names[i].clone()
+        let desc = descs[i].clone()
+        let hay = std.text.ascii_lower_str("${name} ${desc}")
+        if q.len() == 0u64 || hay.contains(q) {
+            cards.push("""
+            <div class="plugin-card" style="border:1px solid #dcdcde;background:#fff;padding:14px;border-radius:6px;margin:10px 0;">
+              <h2>${esc(name)}</h2>
+              <p>${esc(desc)}</p>
+              <p><a class="button" href="/wp-admin/plugin-install.php?tab=plugin-information&amp;plugin=${esc(name)}&amp;TB_iframe=true">More Details</a></p>
+            </div>
+            """)
+        }
+    }
+    let content = """
+    <h1>Add Plugins</h1>
+    ${error_html}
+    <ul class="subsubsub" style="list-style:none;display:flex;gap:12px;padding:0;">
+      <li><a class="current" href="/wp-admin/plugin-install.php?tab=featured">Featured</a></li>
+      <li><a href="/wp-admin/plugin-install.php?tab=popular">Popular</a></li>
+      <li><a href="/wp-admin/plugin-install.php?tab=recommended">Recommended</a></li>
+      <li><a href="/wp-admin/plugin-install.php?tab=favorites">Favorites</a></li>
+    </ul>
+    <form method="get" action="/wp-admin/plugin-install.php" class="search-form" style="display:flex;gap:6px;margin:10px 0;flex-wrap:wrap;">
+      <input type="hidden" name="tab" value="search">
+      <select name="type"><option value="term">Term</option><option value="author">Author</option><option value="tag">Tag</option></select>
+      <input type="search" name="s" value="${esc(query)}" placeholder="Search plugins">
+      <button type="submit" class="button">Search Plugins</button>
+    </form>
+    <div id="plugin-cards">${cards}</div>
+    <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;margin-top:16px;">
+      <h2>Upload Plugin</h2>
+      <form method="post" action="/wp-admin/update.php?action=upload-plugin" enctype="multipart/form-data">
+        <input type="hidden" name="tab" value="upload">
+        <p><label for="pluginzip">If you have a plugin in a .zip format, you may install or update it by uploading it here.</label></p>
+        <p><input type="file" name="pluginzip" id="pluginzip"></p>
+        <p><input type="submit" name="install-plugin-submit" id="install-plugin-submit" class="button" value="Install Now"></p>
+      </form>
+    </div>
+    """
+    admin_shell(site, "Add Plugins", user, "plugin-install", content, 0i64)
+}
+
+pub fn render_fonts(site: str, user: User) -> str {
+    let content = """
+    <h1>Fonts</h1>
+    <p class="context-label">Theme</p>
+    <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;">
+      <p>This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.</p>
+    </div>
+    """
+    admin_shell(site, "Fonts", user, "fonts", content, 0i64)
+}
+
+pub fn render_wp_error(message: str) -> str {
+    """
+    <!DOCTYPE html>
+    <html lang="en-US">
+    <head><meta charset="utf-8"><title>WordPress › Error</title></head>
+    <body class="error-page">
+      <h1>WordPress › Error</h1>
+      <p>${esc(message)}</p>
+    </body>
+    </html>
+    """
+}
+
+pub fn render_theme_editor(site: str, user: User, active_name: str, active_status: str, selected: str, file_content: str, notice: str, error: str) -> str {
+    let msg = ""
+    if error.len() > 0u64 {
+        msg = "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+    } else if notice.len() > 0u64 {
+        msg = "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    }
+    let files = ["style.css", "functions.php", "index.php", "theme.json", "header.php", "footer.php"].to_vec()
+    let opts = ""
+    for i in 0..files.len() {
+        let f = files[i].clone()
+        let sel = if f == selected { " selected" } else { "" }
+        opts.push("<option value=\"${f}\"${sel}>${f}</option>")
+    }
+    let content = """
+    <h1>Edit Themes</h1>
+    ${msg}
+    <p class="theme-editor-title">Editing ${esc(active_name)} (${esc(active_status)})</p>
+    <div class="notice notice-warning"><p>Tip: The CSS editor lets you add custom styles without editing theme files.</p></div>
+    <div class="notice notice-warning"><p>Warning: This file is minified. Editing a minified stylesheet is not recommended.</p></div>
+    <div class="notice notice-warning"><p>If you make a mistake, you can restore the file from a backup. PHP errors in this file can save and break your site.</p></div>
+    <form method="post" action="/wp-admin/theme-editor.php" class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;">
+      <label for="theme">Select file to edit</label>
+      <select name="theme" id="theme">${opts}</select>
+      <input type="hidden" name="file" value="${esc(selected)}">
+      <p><textarea name="newcontent" id="newcontent" rows="18" style="width:100%;font-family:monospace;">${esc(file_content)}</textarea></p>
+      <p><input type="submit" name="submit" id="submit" class="button" value="Update File"></p>
+    </form>
+    """
+    admin_shell(site, "Edit Themes", user, "theme-editor", content, 0i64)
+}
+
+pub fn render_plugin_editor(site: str, user: User, plugin_id: str, plugin_label: str, plugin_status: str, selected_file: str, file_content: str, notice: str, error: str) -> str {
+    let msg = ""
+    if error.len() > 0u64 {
+        msg = "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+    } else if notice.len() > 0u64 {
+        msg = "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    }
+    let ids = plugin_ids()
+    let popts = ""
+    for i in 0..ids.len() {
+        let id = ids[i].clone()
+        let name = plugin_name(id.clone())
+        let sel = if id == plugin_id { " selected" } else { "" }
+        popts.push("<option value=\"${id}\"${sel}>${esc(name)}</option>")
+    }
+    let files = plugin_files(plugin_id.clone())
+    let fopts = ""
+    for i in 0..files.len() {
+        let f = files[i].clone()
+        let sel = if f == selected_file { " selected" } else { "" }
+        fopts.push("<option value=\"${f}\"${sel}>${f}</option>")
+    }
+    let content = """
+    <h1>Edit Plugins</h1>
+    ${msg}
+    <p class="plugin-editor-title">Editing ${esc(plugin_label)} (${esc(plugin_status)})</p>
+    <div class="notice notice-warning"><p>If you make a mistake, you can restore the file from a backup. PHP errors in this file can save and break your site.</p></div>
+    <form method="post" action="/wp-admin/plugin-editor.php" class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;">
+      <label for="plugin">Select plugin to edit</label>
+      <select name="plugin" id="plugin">${popts}</select>
+      <label for="file">Select file to edit</label>
+      <select id="file" name="file_select">${fopts}</select>
+      <input type="hidden" name="file" value="${esc(selected_file)}">
+      <p><strong>Documentation:</strong></p>
+      <ul class="docs-list"><li><a href="#plugin-docs">Plugin Documentation</a></li><li><a href="#developer-docs">Developer Documentation</a></li></ul>
+      <p><textarea name="newcontent" id="newcontent" rows="18" style="width:100%;font-family:monospace;">${esc(file_content)}</textarea></p>
+      <p><input type="submit" name="submit" id="submit" class="button" value="Update File"></p>
+    </form>
+    """
+    admin_shell(site, "Edit Plugins", user, "plugin-editor", content, 0i64)
+}
+

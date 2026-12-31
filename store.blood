@@ -2253,3 +2253,112 @@ pub fn theme_global_css(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fa
     let size = theme_style_value(mut db, "font_size", "17px")?
     "<style id=\"global-styles-inline-css\">:root{--accent:${accent};--bg:${bg};--text:${text};}body{background:${bg};color:${text};font-size:${size};}</style>"
 }
+
+// ---------- Phase 7: themes and plugins state ----------
+
+pub fn theme_slugs() -> Vec<str> {
+    ["ipsum", "twentytwentyfive", "twentytwentyfour", "twentytwentythree"].to_vec()
+}
+
+pub fn theme_name(slug: str) -> str {
+    match slug {
+        "ipsum" => "Ipsum"
+        "twentytwentyfive" => "Twenty Twenty-Five"
+        "twentytwentyfour" => "Twenty Twenty-Four"
+        "twentytwentythree" => "Twenty Twenty-Three"
+        _ => "Theme"
+    }
+}
+
+pub fn theme_is_known(slug: str) -> bool {
+    let slugs = theme_slugs()
+    for i in 0..slugs.len() {
+        if slugs[i] == slug { return true }
+    }
+    false
+}
+
+pub fn active_theme(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let raw = get_option(mut db, "stylesheet", "ipsum")?
+    if theme_is_known(raw.clone()) { raw } else { "ipsum" }
+}
+
+pub fn set_active_theme(mut db: bsqlite.Database, slug: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !theme_is_known(slug.clone()) { return false }
+    set_option(mut db, "stylesheet", slug.clone())?
+    set_option(mut db, "template", slug)?
+    true
+}
+
+pub fn plugin_ids() -> Vec<str> {
+    ["akismet/akismet", "hello-dolly/hello"].to_vec()
+}
+
+pub fn plugin_canonical(name: str) -> str {
+    if name == "akismet" || name == "akismet.php" || name == "akismet/akismet" { return "akismet/akismet" }
+    if name == "hello" || name == "hello.php" || name == "hello-dolly/hello" { return "hello-dolly/hello" }
+    ""
+}
+
+pub fn plugin_name(id: str) -> str {
+    if id == "akismet/akismet" { return "Akismet Anti-spam: Spam Protection" }
+    if id == "hello-dolly/hello" { return "Hello Dolly" }
+    "Plugin"
+}
+
+pub fn plugin_is_active(mut db: bsqlite.Database, id: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let raw = get_option(mut db, "active_plugins", "")?
+    let want = plugin_canonical(id.clone())
+    if want.len() == 0u64 { return false }
+    for part in raw.split(",") {
+        if part.trim() == want { return true }
+    }
+    false
+}
+
+pub fn set_plugin_active(mut db: bsqlite.Database, id: str, active: bool) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let target = plugin_canonical(id)
+    if target.len() == 0u64 { return false }
+    let raw = get_option(mut db, "active_plugins", "")?
+    let out: Vec<str> = Vec.new()
+    let existed = false
+    for part in raw.split(",") {
+        let t = part.trim().clone()
+        if t.len() == 0u64 { continue }
+        if t == target {
+            existed = true
+            if !active { continue }
+        }
+        out.push(t)
+    }
+    if active && !existed {
+        out.push(target.clone())
+    }
+    let joined = std.text.join(out, ",")
+    set_option(mut db, "active_plugins", joined)?
+    set_option(mut db, "recently_activated", if active { target.clone() } else { "" })?
+    true
+}
+
+pub fn plugin_description(id: str) -> str {
+    if id == "akismet/akismet" { return "Akismet Anti-spam: Spam Protection checks comments and form submissions for spam." }
+    if id == "hello-dolly/hello" { return "Hello Dolly shows a random line from a song in the admin dashboard." }
+    ""
+}
+
+pub fn plugin_version(id: str) -> str {
+    if id == "akismet/akismet" { return "5.3.2" }
+    if id == "hello-dolly/hello" { return "1.7.2" }
+    "1.0.0"
+}
+
+pub fn plugin_author(id: str) -> str {
+    if id == "akismet/akismet" { return "Automattic" }
+    if id == "hello-dolly/hello" { return "Matt Mullenweg" }
+    ""
+}
+
+pub fn plugin_files(id: str) -> Vec<str> {
+    if id == "akismet/akismet" { return ["akismet.php", "class.akismet.php", "class.akismet-admin.php"].to_vec() }
+    ["hello.php"].to_vec()
+}

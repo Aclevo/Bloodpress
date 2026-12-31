@@ -1,0 +1,336 @@
+namespace bloodpress
+
+fn p7_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn p7_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn p7_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p7_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p7_enc(kv.0))
+                out.push("=")
+                out.push(p7_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p7_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn p7_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn p7_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p7_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    p7_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn p7_rest(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
+    let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else { .Get }
+    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
+    http.call(m, "/index.php?rest_route=${route}", hdrs, body)
+}
+
+fn p7_contains(hay: str, needle: str) -> bool {
+    p7_index(hay, needle) >= 0i64
+}
+
+fn p7_multipart(field: str, filename: str, data: Vec<u8>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("--BP7BOUND\r\nContent-Disposition: form-data; name=\"${field}\"; filename=\"${filename}\"\r\nContent-Type: application/zip\r\n\r\n")
+    out.push_bytes(data.view_of())
+    out.push_str("\r\n--BP7BOUND--\r\n")
+    out.into_vec()
+}
+
+fn p7_test_body(res: http.TestRes) -> str {
+    std.text.from_utf8_slice(res.body.view_of()) ?? ""
+}
+
+fn p7_upload(path: str, field: str, filename: str, token: str) -> http.TestRes needs { http.App } {
+    let data: Vec<u8> = Vec.new()
+    data.push(80u8)
+    data.push(75u8)
+    data.push(3u8)
+    data.push(4u8)
+    data.push(20u8)
+    data.push(0u8)
+    let body = p7_multipart(field, filename, data)
+    let req = http.TestReq.post(path)
+        .header("Cookie", "wordpress_logged_in_bloodpress=${token}")
+        .header("Content-Type", "multipart/form-data; boundary=BP7BOUND")
+        .body_bytes(body.view_of())
+    http.call_req(req, http.Config { max_body: 4194304u64 })
+}
+
+test "phase7 themes plugins appearance editors fonts and legacy routes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp7")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p7_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p7_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+
+            // Themes screen and active Ipsum badge.
+            let th = http.call(.Get, "/wp-admin/themes.php", cookie.clone())
+            assert th.status == 200
+            let thb = p7_body(th)
+            assert p7_contains(thb, "<title>Themes ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(thb, "Active: Ipsum")
+            assert p7_contains(thb, "Customize")
+            assert p7_contains(thb, "Twenty Twenty-Five")
+            assert p7_contains(thb, "Twenty Twenty-Four")
+            assert p7_contains(thb, "Twenty Twenty-Three")
+            assert p7_contains(thb, "Activate")
+            assert p7_contains(thb, "Live Preview")
+            assert p7_contains(thb, "Theme Details")
+            assert p7_contains(thb, "Add Theme")
+            assert p7_contains(thb, "4 themes")
+            let th_rest = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/themes", ""))
+            assert p7_contains(th_rest, "\"stylesheet\":\"ipsum\"")
+            assert p7_contains(th_rest, "\"status\":\"active\"")
+            assert p7_contains(th_rest, "\"stylesheet\":\"twentytwentyfive\"")
+
+            // Switch to Twenty Twenty-Five and back via admin links.
+            let act = http.call(.Get, "/wp-admin/themes.php?action=activate&stylesheet=twentytwentyfive", cookie.clone())
+            assert act.status == 302
+            assert p7_index(act.headers, "/wp-admin/themes.php?activated=true") >= 0i64
+            let front_tt5 = http.call(.Get, "/", "")
+            assert front_tt5.status == 200
+            let f5 = p7_body(front_tt5)
+            assert p7_contains(f5, "wp-theme-twentytwentyfive")
+            assert p7_index(f5, "wp-theme-ipsum") < 0i64
+            let th5 = p7_body(http.call(.Get, "/wp-admin/themes.php?activated=true", cookie.clone()))
+            assert p7_contains(th5, "New theme activated.")
+            assert p7_contains(th5, "Active: Twenty Twenty-Five")
+            let rest5 = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/themes", ""))
+            assert p7_contains(rest5, "{\"stylesheet\":\"twentytwentyfive\",\"template\":\"twentytwentyfive\",\"name\":{\"rendered\":\"Twenty Twenty-Five\"},\"status\":\"active\"}")
+            let back = http.call(.Get, "/wp-admin/themes.php?action=activate&stylesheet=ipsum", cookie.clone())
+            assert back.status == 302
+            assert p7_index(back.headers, "/wp-admin/themes.php?activated=true") >= 0i64
+            let front_ipsum = p7_body(http.call(.Get, "/", ""))
+            assert p7_contains(front_ipsum, "wp-theme-ipsum")
+            assert p7_contains(p7_body(http.call(.Get, "/wp-admin/themes.php", cookie.clone())), "Active: Ipsum")
+
+            // Add Themes screen and safe upload handling.
+            let ti = http.call(.Get, "/wp-admin/theme-install.php?browse=popular", cookie.clone())
+            assert ti.status == 200
+            let tib = p7_body(ti)
+            assert p7_contains(tib, "<title>Add Themes ‹ Bloodpress Lab — WordPress</title>")
+            let theme_names = ["Ipsum", "Twenty Twenty-Five", "Hello Elementor", "Astra", "Twenty Twenty-Four", "Kadence", "Twenty Twenty-Three"]
+            for i in 0..theme_names.len() {
+                assert p7_contains(tib, theme_names[i])
+            }
+            assert p7_contains(tib, "action=\"/wp-admin/update.php?action=upload-theme\"")
+            assert p7_contains(tib, "name=\"themezip\"")
+            assert p7_contains(tib, "name=\"install-theme-submit\"")
+            assert p7_contains(tib, "Popular")
+            let bad_theme = p7_upload("/wp-admin/update.php?action=upload-theme", "themezip", "../../evil.zip", token.clone())
+            assert bad_theme.status == 200
+            assert p7_contains(p7_test_body(bad_theme), "safe .zip")
+            let bad_theme2 = p7_upload("/wp-admin/update.php?action=upload-theme", "themezip", "evil.php", token.clone())
+            assert bad_theme2.status == 200
+            assert p7_contains(p7_test_body(bad_theme2), "safe .zip")
+            let guarded_theme = p7_upload("/wp-admin/update.php?action=upload-theme", "themezip", "good-theme.zip", token.clone())
+            assert guarded_theme.status == 200
+            assert p7_contains(p7_test_body(guarded_theme), "not available in this phase")
+
+            // Plugins list, filters, activation and REST status.
+            let pl = http.call(.Get, "/wp-admin/plugins.php", cookie.clone())
+            assert pl.status == 200
+            let plb = p7_body(pl)
+            assert p7_contains(plb, "<title>Plugins ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(plb, "Akismet Anti-spam: Spam Protection")
+            assert p7_contains(plb, "Hello Dolly")
+            assert p7_contains(plb, "All (2)")
+            assert p7_contains(plb, "Inactive (2)")
+            assert p7_contains(plb, "Recently Active (1)")
+            assert p7_contains(plb, "Auto-updates Disabled (2)")
+            assert p7_contains(plb, "Plugin")
+            assert p7_contains(plb, "Description")
+            assert p7_contains(plb, "Automatic Updates")
+            assert p7_contains(plb, "Activate")
+            assert p7_contains(plb, "Show more details")
+            let bulk_opts = ["Bulk actions", "Activate", "Deactivate", "Update", "Delete", "Enable Auto-updates", "Disable Auto-updates"].to_vec()
+            for bi in 0..bulk_opts.len() {
+                assert p7_contains(plb, ">${bulk_opts[bi]}<")
+            }
+            let plugins0 = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", ""))
+            assert p7_contains(plugins0, "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+            let act_h = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello-dolly/hello&plugin_status=all&paged=1&s=", cookie.clone())
+            assert act_h.status == 302
+            assert p7_index(act_h.headers, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=") >= 0i64
+            let plist_on = p7_body(http.call(.Get, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=", cookie.clone()))
+            assert p7_contains(plist_on, "Plugin activated.")
+            assert p7_contains(plist_on, "Active (1)")
+            assert p7_contains(plist_on, "Inactive (1)")
+            let plugins_on = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", ""))
+            assert p7_contains(plugins_on, "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"active\"")
+            assert p7_contains(plugins_on, "\"plugin\":\"akismet/akismet\",\"name\":\"Akismet Anti-spam: Spam Protection\",\"status\":\"inactive\"")
+            let active_filter = p7_body(http.call(.Get, "/wp-admin/plugins.php?plugin_status=active", cookie.clone()))
+            assert p7_contains(active_filter, "Hello Dolly")
+            assert p7_index(active_filter, "Akismet Anti-spam: Spam Protection") < 0i64
+            let inactive_filter = p7_body(http.call(.Get, "/wp-admin/plugins.php?plugin_status=inactive", cookie.clone()))
+            assert p7_contains(inactive_filter, "Akismet Anti-spam: Spam Protection")
+            assert p7_index(inactive_filter, "Hello Dolly") < 0i64
+            let deact_h = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello-dolly/hello&plugin_status=all&paged=1&s=", cookie.clone())
+            assert deact_h.status == 302
+            assert p7_index(deact_h.headers, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=") >= 0i64
+            assert p7_contains(p7_body(http.call(.Get, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=", cookie.clone())), "Plugin deactivated.")
+            let plugins_off = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", ""))
+            assert p7_contains(plugins_off, "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+            assert p7_contains(plugins_off, "\"plugin\":\"akismet/akismet\",\"name\":\"Akismet Anti-spam: Spam Protection\",\"status\":\"inactive\"")
+            // REST plugin activation attempt is guarded and documented as a failure.
+            let rest_act = p7_rest(token.clone(), "POST", "/wp/v2/plugins/hello", "{\"status\":\"active\"}")
+            assert rest_act.status == 404
+            assert p7_contains(p7_body(rest_act), "\"code\":\"plugins_api_failed\"")
+            let rest_bad = p7_rest(token.clone(), "POST", "/wp/v2/plugins/hello", "{\"status\":\"bogus\"}")
+            assert rest_bad.status == 400
+            assert p7_contains(p7_body(rest_bad), "rest_invalid_param")
+            // REST attempt did not change plugin state.
+            assert p7_contains(p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", "")), "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+
+            // Add Plugins screen and safe upload handling.
+            let pi = http.call(.Get, "/wp-admin/plugin-install.php", cookie.clone())
+            assert pi.status == 200
+            let pib = p7_body(pi)
+            assert p7_contains(pib, "<title>Add Plugins ‹ Bloodpress Lab — WordPress</title>")
+            let plugin_cards = ["Copyroom", "Goodword", "PMScripts", "Animando", "Kapiyo", "Taselo", "Aptnex"]
+            for i in 0..plugin_cards.len() {
+                assert p7_contains(pib, plugin_cards[i])
+            }
+            assert p7_contains(pib, "action=\"/wp-admin/update.php?action=upload-plugin\"")
+            assert p7_contains(pib, "name=\"pluginzip\"")
+            assert p7_contains(pib, "name=\"install-plugin-submit\"")
+            assert p7_contains(pib, "name=\"tab\"")
+            assert p7_contains(pib, "name=\"s\"")
+            assert p7_contains(pib, "name=\"type\"")
+            let bad_plugin = p7_upload("/wp-admin/update.php?action=upload-plugin", "pluginzip", "../evil.zip", token.clone())
+            assert bad_plugin.status == 200
+            assert p7_contains(p7_test_body(bad_plugin), "safe .zip")
+            let guarded_plugin = p7_upload("/wp-admin/update.php?action=upload-plugin", "pluginzip", "good-plugin.zip", token.clone())
+            assert guarded_plugin.status == 200
+            assert p7_contains(p7_test_body(guarded_plugin), "not available in this phase")
+
+            // Fonts screen.
+            let fonts = http.call(.Get, "/wp-admin/font-library.php?p=%2Ffont-list", cookie.clone())
+            assert fonts.status == 200
+            let fb = p7_body(fonts)
+            assert p7_contains(fb, "<title>Fonts ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(fb, "<h1>Fonts</h1>")
+            assert p7_contains(fb, "Theme")
+            assert p7_contains(fb, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
+
+            // Legacy block-theme routes show exact error title and text.
+            let wg = http.call(.Get, "/wp-admin/widgets.php", cookie.clone())
+            assert wg.status == 500
+            let wgb = p7_body(wg)
+            assert p7_contains(wgb, "<title>WordPress › Error</title>")
+            assert p7_contains(wgb, "The theme you are currently using is not widget-aware, meaning that it has no sidebars that you are able to change. For information on making your theme widget-aware, please follow these instructions .")
+            let nm = http.call(.Get, "/wp-admin/nav-menus.php", cookie.clone())
+            assert nm.status == 500
+            let nmb = p7_body(nm)
+            assert p7_contains(nmb, "<title>WordPress › Error</title>")
+            assert p7_contains(nmb, "Your theme does not support navigation menus or widgets.")
+
+            // Theme File Editor screen, warnings and blocked writes.
+            let te = http.call(.Get, "/wp-admin/theme-editor.php", cookie.clone())
+            assert te.status == 200
+            let teb = p7_body(te)
+            assert p7_contains(teb, "<title>Edit Themes ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(teb, "Editing Ipsum (active)")
+            assert p7_contains(teb, "name=\"theme\"")
+            assert p7_contains(teb, "name=\"newcontent\"")
+            assert p7_contains(teb, "name=\"file\"")
+            assert p7_contains(teb, "name=\"submit\"")
+            assert p7_contains(teb, "CSS editor")
+            assert p7_contains(teb, "minified stylesheet")
+            assert p7_contains(teb, "PHP errors")
+            let te_trav = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "../../wp-config.php"), ("newcontent", "x"), ("submit", "Update File")]))
+            assert te_trav.status == 403
+            assert p7_contains(p7_body(te_trav), "WordPress › Error")
+            let te_save = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("submit", "Update File")]))
+            assert te_save.status == 403
+            assert p7_contains(p7_body(te_save), "File saving is disabled")
+
+            // Plugin File Editor screen, docs, warnings and blocked writes.
+            let pe = http.call(.Get, "/wp-admin/plugin-editor.php", cookie.clone())
+            assert pe.status == 200
+            let peb = p7_body(pe)
+            assert p7_contains(peb, "<title>Edit Plugins ‹ Bloodpress Lab — WordPress</title>")
+            assert p7_contains(peb, "Editing Akismet Anti-spam: Spam Protection (inactive)")
+            assert p7_contains(peb, "name=\"plugin\"")
+            assert p7_contains(peb, "name=\"newcontent\"")
+            assert p7_contains(peb, "name=\"file\"")
+            assert p7_contains(peb, "name=\"submit\"")
+            assert p7_contains(peb, "Documentation")
+            assert p7_contains(peb, "PHP errors")
+            let pe_trav = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "../../evil.php"), ("newcontent", "x"), ("submit", "Update File")]))
+            assert pe_trav.status == 403
+            assert p7_contains(p7_body(pe_trav), "WordPress › Error")
+            let pe_save = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "x"), ("submit", "Update File")]))
+            assert pe_save.status == 403
+            assert p7_contains(p7_body(pe_save), "File saving is disabled")
+
+            // Active hello plugin shows active status in plugin editor.
+            let _ = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello-dolly/hello", cookie.clone())
+            let pe_hello = p7_body(http.call(.Get, "/wp-admin/plugin-editor.php?plugin=hello-dolly/hello", cookie.clone()))
+            assert p7_contains(pe_hello, "Editing Hello Dolly (active)")
+            let _ = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello-dolly/hello", cookie.clone())
+            assert p7_contains(p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", "")), "\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
+        }
+    }
+}

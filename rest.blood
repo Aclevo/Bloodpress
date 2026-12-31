@@ -1588,6 +1588,34 @@ fn patterns_collection_json() -> str {
     "[${std.text.join(items, ",")}]"
 }
 
+fn themes_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let active = active_theme(mut db)?
+    let items: Vec<str> = Vec.new()
+    let slugs = theme_slugs()
+    for i in 0..slugs.len() {
+        let slug = slugs[i].clone()
+        let name = theme_name(slug.clone())
+        let status = if slug == active { "active" } else { "inactive" }
+        items.push("{\"stylesheet\":\"${slug}\",\"template\":\"${slug}\",\"name\":{\"rendered\":\"${json_esc(name)}\"},\"status\":\"${status}\"}")
+    }
+    "[${std.text.join(items, ",")}]"
+}
+
+fn plugins_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let items: Vec<str> = Vec.new()
+    let ids = plugin_ids()
+    for i in 0..ids.len() {
+        let id = ids[i].clone()
+        let name = plugin_name(id.clone())
+        let status = if plugin_is_active(mut db, id.clone())? { "active" } else { "inactive" }
+        let desc = plugin_description(id.clone())
+        let ver = plugin_version(id.clone())
+        let auth = plugin_author(id.clone())
+        items.push("{\"plugin\":\"${id}\",\"name\":\"${json_esc(name)}\",\"status\":\"${status}\",\"version\":\"${ver}\",\"author\":\"${json_esc(auth)}\",\"description\":\"${json_esc(desc)}\"}")
+    }
+    "[${std.text.join(items, ",")}]"
+}
+
 fn rest_protected_response(
     mut db: bsqlite.Database,
     req: http.Request,
@@ -1601,10 +1629,19 @@ fn rest_protected_response(
     let is_item = segs.len() > 3u64
     if method is .Get || method is .Options {
         if res == "themes" {
-            return rest_json(200u16, "[{\"stylesheet\":\"ipsum\",\"template\":\"ipsum\",\"name\":{\"rendered\":\"Ipsum\"},\"status\":\"active\"}]")
+            return rest_json(200u16, themes_collection_json(mut db)?)
         }
         if res == "plugins" {
-            return rest_json(200u16, "[{\"plugin\":\"akismet/akismet\",\"name\":\"Akismet Anti-spam: Spam Protection\",\"status\":\"inactive\"},{\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"}]")
+            if is_item {
+                let wanted = plugin_canonical(segs[segs.len() - 1u64].clone())
+                if wanted.len() == 0u64 {
+                    return rest_error(404u16, "plugins_api_failed", "Plugin not found.", "")
+                }
+                let name = plugin_name(wanted.clone())
+                let status = if plugin_is_active(mut db, wanted.clone())? { "active" } else { "inactive" }
+                return rest_json(200u16, "{\"plugin\":\"${wanted}\",\"name\":\"${json_esc(name)}\",\"status\":\"${status}\",\"version\":\"${plugin_version(wanted.clone())}\",\"author\":\"${json_esc(plugin_author(wanted.clone()))}\",\"description\":\"${json_esc(plugin_description(wanted.clone()))}\"}")
+            }
+            return rest_json(200u16, plugins_collection_json(mut db)?)
         }
         if res == "templates" {
             if !is_item { return rest_json(200u16, templates_collection_json(mut db)?) }
@@ -1648,6 +1685,22 @@ fn rest_protected_response(
         return rest_json(200u16, "[]")
     }
     if method is .Post || method is .Put || method is .Patch {
+        if res == "plugins" {
+            if !is_item {
+                return rest_error(404u16, "plugins_api_failed", "Plugin not found.", "")
+            }
+            let wanted = plugin_canonical(segs[segs.len() - 1u64].clone())
+            if wanted.len() == 0u64 {
+                return rest_error(404u16, "plugins_api_failed", "Plugin not found.", "")
+            }
+            if param_has(body, pairs, is_json, "status") {
+                let st = param_str(body, pairs, is_json, "status", "")
+                if st != "active" && st != "inactive" {
+                    return rest_invalid_param("status", "rest_invalid_param", "status is not one of active, and inactive.", 400u16)
+                }
+            }
+            return rest_error(404u16, "plugins_api_failed", "Could not update plugin.", "")
+        }
         if res == "template-parts" {
             let slug = ""
             let content_in = ""
