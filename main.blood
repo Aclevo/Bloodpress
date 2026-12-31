@@ -2837,12 +2837,12 @@ fn render_install_step(language: str, mut db: bsqlite.Database) -> http.Response
 
 fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let step = form_get(pairs, "step")
-    if step == "1" {
-        let language = form_get(pairs, "language")
-        return render_install_step(language, mut db)?
-    }
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let bpairs = http.Form.parse(body)
+    if step == "1" {
+        let language = form_get(bpairs, "language")
+        return render_install_step(language, mut db)?
+    }
     let language = form_get(bpairs, "language")
     let title = form_get(bpairs, "weblog_title")
     let user_name = form_get(bpairs, "user_name")

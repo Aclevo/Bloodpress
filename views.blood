@@ -3011,15 +3011,9 @@ pub fn block_editor_js() -> str {
       function escHtml(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       }
-      function decodeHtml(s) {
-        var ta = document.createElement('textarea');
-        ta.innerHTML = s;
-        return ta.value;
-      }
       function stripTags(html) {
-        var d = document.createElement('div');
-        d.innerHTML = html;
-        return d.textContent || '';
+        var doc = new DOMParser().parseFromString(String(html == null ? '' : html), 'text/html');
+        return doc.body ? (doc.body.textContent || '') : '';
       }
       function blocksFromHtml(html) {
         var out = [];
