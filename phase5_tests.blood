@@ -379,7 +379,7 @@ test "phase5 flood ignores admin comments and pending detail shows comment text"
         p5_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p5_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
             // Admin REST comments from localhost must not fill the anonymous flood window.
             let r1 = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Admin REST just before anon\"}")
             assert r1.status == 201

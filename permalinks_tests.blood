@@ -78,7 +78,7 @@ fn m20_cookie(headers: str, name: str) -> str {
 fn m20_login() -> str needs { http.App } {
     let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", m20_form([("log", "admin"), ("pwd", "admin123")]))
     assert r.status == 302
-    m20_cookie(r.headers, "wordpress_logged_in_bloodpress")
+    m20_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
 }
 
 fn m20_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
@@ -96,7 +96,7 @@ fn m20_set_option(path: str, name: str, value: str) needs { std.sys.Fs } fails {
 }
 
 fn m20_admin_post(token: str, path: str, fields: Vec<(str, str)>) -> http.Response needs { http.App } {
-    http.call(.Post, path, "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", m20_form(fields))
+    http.call(.Post, path, "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", m20_form(fields))
 }
 
 test "m20 permalinks canonical redirect rewrite routing and plain restore" {
@@ -118,7 +118,7 @@ test "m20 permalinks canonical redirect rewrite routing and plain restore" {
             ].to_vec())
             assert saved.status == 302
             assert m20_header(saved.headers, "Location") == "/wp-admin/options-permalink.php?settings-updated=true"
-            let settings = http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            let settings = http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert settings.status == 200
             let sh = m20_body(settings)
             assert m20_has(sh, "Permalink structure updated.")

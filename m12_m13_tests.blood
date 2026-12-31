@@ -22,7 +22,7 @@ fn m12_hdr(res: http.Response, name: str) -> str {
 }
 
 fn m12_cookie(token: str) -> str {
-    "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+    "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
 }
 
 test "m12 REST headers, route index, OPTIONS and oEmbed validation" {
@@ -131,7 +131,7 @@ test "m12 REST headers, route index, OPTIONS and oEmbed validation" {
             assert p4_index(search_res, "Hello world!") >= 0i64
 
             // Existing auth, error and application password contracts stay intact.
-            let bad = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: badnonce\r\n")
+            let bad = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: badnonce\r\n")
             assert bad.status == 403
             assert p4_index(p4_body(bad), "rest_cookie_invalid_nonce") >= 0i64
             let badr = http.call(.Get, "/index.php?rest_route=/wp/v2/nope", "")

@@ -313,7 +313,7 @@ test "phase8 privacy requests split by kind headings bulk actions and completion
         p8_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
             let token = p8_login()
-            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
             let nonce_v = nonce("privacy_request", 1i64)
             // Two export requests and one erase request with distinct emails.
             let e1 = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "export1@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
