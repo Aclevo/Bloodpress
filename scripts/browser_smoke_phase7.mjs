@@ -180,7 +180,7 @@ async function main() {
     assert(body.includes('All (2)') && body.includes('Inactive (2)') && body.includes('Recently Active (1)') && body.includes('Auto-updates Disabled (2)'), 'plugin filters');
     assert(body.includes('Automatic Updates') && body.includes('Show more details'), 'plugin columns and details');
     await evaluate(`
-      const row = document.querySelector('.plugin-row[data-plugin="hello-dolly/hello"]');
+      const row = document.querySelector('.plugin-row[data-plugin="hello"]');
       [...row.querySelectorAll('a')].find(a => a.textContent.trim() === 'Activate').click();
       true;
     `);
@@ -188,20 +188,20 @@ async function main() {
     body = await evaluate('document.body.textContent');
     assert(body.includes('Plugin activated.') && body.includes('Active (1)') && body.includes('Inactive (1)'), 'plugin activated notice and counts');
     let rest = await evaluate(`fetch('/index.php?rest_route=/wp/v2/plugins', {headers: {'X-WP-Nonce': document.querySelector('meta[name="wp-api-nonce"]').content}}).then(r => r.text())`);
-    assert(rest.includes('"plugin":"hello-dolly/hello","name":"Hello Dolly","status":"active"'), 'REST hello active');
+    assert(rest.includes('"plugin":"hello","name":"Hello Dolly","status":"active"'), 'REST hello active');
     await evaluate(`document.querySelector('a[href*="plugin_status=active"]').click(); true;`);
     await waitFor(`location.search.includes('plugin_status=active') && document.readyState === 'complete'`, 'active filter');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Hello Dolly') && !body.includes('Akismet Anti-spam: Spam Protection'), 'active filter shows only Hello Dolly');
     await evaluate(`
-      const row = document.querySelector('.plugin-row[data-plugin="hello-dolly/hello"]');
+      const row = document.querySelector('.plugin-row[data-plugin="hello"]');
       [...row.querySelectorAll('a')].find(a => a.textContent.trim() === 'Deactivate').click();
       true;
     `);
     await waitFor(`location.pathname === '/wp-admin/plugins.php' && location.search === '?deactivate=true&plugin_status=all&paged=1&s=' && document.readyState === 'complete'`, 'hello dolly deactivated');
     assert((await evaluate('document.body.textContent')).includes('Plugin deactivated.'), 'plugin deactivated notice');
     rest = await evaluate(`fetch('/index.php?rest_route=/wp/v2/plugins', {headers: {'X-WP-Nonce': document.querySelector('meta[name="wp-api-nonce"]').content}}).then(r => r.text())`);
-    assert(rest.includes('"plugin":"hello-dolly/hello","name":"Hello Dolly","status":"inactive"') && rest.includes('"plugin":"akismet/akismet","name":"Akismet Anti-spam: Spam Protection","status":"inactive"'), 'REST plugins restored inactive');
+    assert(rest.includes('"plugin":"hello","name":"Hello Dolly","status":"inactive"') && rest.includes('"plugin":"akismet/akismet","name":"Akismet Anti-spam: Spam Protection","status":"inactive"'), 'REST plugins restored inactive');
 
     // 4. Add Plugins: cards, fields, unsafe upload rejected, valid guarded.
     await navigate(`${base}/wp-admin/plugin-install.php`);

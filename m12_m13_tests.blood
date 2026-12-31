@@ -1,0 +1,269 @@
+namespace bloodpress
+
+fn m12_count(hay: str, needle: str) -> i64 {
+    let n = 0i64
+    let at = 0u64
+    let step = if needle.len() == 0u64 { 1u64 } else { needle.len() }
+    while at < hay.len() {
+        let sub = hay[at..].clone()
+        match try sub.find(needle) {
+            .Ok(k) => {
+                n = n + 1i64
+                at = at + k + step
+            }
+            .Err(_) => { break }
+        }
+    }
+    n
+}
+
+fn m12_hdr(res: http.Response, name: str) -> str {
+    res.header(name) ?? ""
+}
+
+fn m12_cookie(token: str) -> str {
+    "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+}
+
+test "m12 REST headers, route index, OPTIONS and oEmbed validation" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp12")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p4_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p4_token()
+            // Authenticated settings response carries nonce, Allow and standard REST headers.
+            let settings = p4_rest_get(token.clone(), "/wp/v2/settings")
+            assert settings.status == 200
+            assert m12_hdr(settings.clone(), "X-WP-Nonce") == nonce("wp_rest", 1i64)
+            assert m12_hdr(settings.clone(), "Allow") == "GET, POST, PUT, PATCH"
+            assert m12_hdr(settings.clone(), "X-Robots-Tag") == "noindex"
+            let acah = m12_hdr(settings.clone(), "Access-Control-Allow-Headers")
+            assert p4_index(acah, "X-WP-Nonce") >= 0i64
+            assert p4_index(acah, "Content-Disposition") >= 0i64
+            assert p4_index(acah, "Content-MD5") >= 0i64
+            let expose = m12_hdr(settings, "Access-Control-Expose-Headers")
+            assert p4_index(expose, "X-WP-Total") >= 0i64
+            assert p4_index(expose, "Link") >= 0i64
+            // Anonymous private request stays 401 and does not get a nonce.
+            let anon_settings = p4_rest_get("", "/wp/v2/settings")
+            assert anon_settings.status == 401
+            assert m12_hdr(anon_settings, "X-WP-Nonce") == ""
+            // Media upload response includes X-WP-Nonce.
+            let png = p4_hex_bytes(TINY_PNG_HEX)
+            let up = p4_upload(token.clone(), "m12-pixel.png", "image/png", png)
+            assert up.status == 201
+            assert p4_header(up.headers, "X-WP-Nonce") == nonce("wp_rest", 1i64)
+            assert p4_header(up.headers, "Allow") == "GET, POST"
+            // Site Health checks response includes X-WP-Nonce.
+            let health = p4_rest_get(token.clone(), "/wp-site-health/v1/checks")
+            assert health.status == 200
+            assert m12_hdr(health, "X-WP-Nonce") == nonce("wp_rest", 1i64)
+
+            // Route index has captured namespace list and all 135 captured routes.
+            let root = http.call(.Get, "/index.php?rest_route=/", "")
+            assert root.status == 200
+            let rb = p4_body(root)
+            assert p4_index(rb, "\"namespaces\":[\"oembed/1.0\",\"wp/v2\",\"wp-site-health/v1\",\"wp-block-editor/v1\",\"wp-abilities/v1\"]") >= 0i64
+            assert m12_count(rb, "\"namespace\":") == 135i64
+            for needle in ["\"/batch/v1\":{\"namespace\":\"\",\"methods\":[\"POST\"]", "\"/oembed/1.0/embed\"", "\"/oembed/1.0/proxy\"", "\"/wp-block-editor/v1/url-details\"", "\"/wp-abilities/v1/categories\"", "\"/wp-abilities/v1/abilities/(?P<name>", "\"/wp/v2/search\"", "\"/wp/v2/view-config\"", "\"/wp/v2/pattern-directory/patterns\"", "\"/wp/v2/widget-types\"", "\"/wp/v2/menu-items\"", "\"/wp/v2/blocks\"", "\"/wp/v2/navigation\"", "\"/wp/v2/templates/lookup\"", "\"/wp/v2/template-parts/lookup\""].to_vec() {
+                assert p4_index(rb, needle.clone()) >= 0i64
+            }
+            for needle in ["/application-passwords/introspect", "/font-families/(?P<font_family_id>", "/global-styles/themes/", "/users/me", "/menu-locations", "/font-collections", "/icons", "/icon-collections", "/entity-actions", "/entity-fields"].to_vec() {
+                assert p4_index(rb, needle.clone()) >= 0i64
+            }
+
+            // Captured OPTIONS documents for core resources.
+            for opt_route in ["/wp/v2/posts", "/wp/v2/pages", "/wp/v2/media", "/wp/v2/comments", "/wp/v2/users", "/wp/v2/settings", "/wp/v2/plugins", "/wp/v2/themes", "/wp/v2/templates"].to_vec() {
+                let o = http.call(.Options, "/index.php?rest_route=${opt_route}", "")
+                assert o.status == 200
+                let ob = p4_body(o.clone())
+                assert p4_index(ob.clone(), "\"namespace\":\"wp/v2\"") >= 0i64
+                assert p4_index(ob.clone(), "\"methods\":") >= 0i64
+                assert p4_index(ob.clone(), "\"endpoints\":") >= 0i64
+                assert p4_index(ob, "\"args\":") >= 0i64
+                assert m12_hdr(o, "Allow").len() > 0u64
+            }
+            let opt_posts = p4_body(http.call(.Options, "/index.php?rest_route=/wp/v2/posts", ""))
+            assert p4_index(opt_posts.clone(), "\"per_page\"") >= 0i64
+            assert p4_index(opt_posts.clone(), "\"enum\":[\"view\",\"embed\",\"edit\"]") >= 0i64
+            assert p4_index(opt_posts.clone(), "\"search\"") >= 0i64
+            assert p4_index(opt_posts, "\"status\"") >= 0i64
+            let opt_settings = p4_body(http.call(.Options, "/index.php?rest_route=/wp/v2/settings", ""))
+            assert p4_index(opt_settings.clone(), "\"posts_per_page\"") >= 0i64
+            assert p4_index(opt_settings, "\"schema\"") >= 0i64
+            let opt_templates = p4_body(http.call(.Options, "/index.php?rest_route=/wp/v2/templates", ""))
+            assert p4_index(opt_templates, "\"slug\"") >= 0i64
+
+            // oEmbed validation.
+            let prox = http.call(.Get, "/index.php?rest_route=/oembed/1.0/proxy", "")
+            assert prox.status == 400
+            let pb = p4_body(prox)
+            assert p4_index(pb.clone(), "\"code\":\"rest_missing_callback_param\"") >= 0i64
+            assert p4_index(pb.clone(), "\"message\":\"Missing parameter(s): url\"") >= 0i64
+            assert p4_index(pb.clone(), "\"params\":[\"url\"]") >= 0i64
+            let prox_ok = http.call(.Get, "/index.php?rest_route=/oembed/1.0/proxy&url=http://example.test/", "")
+            assert prox_ok.status == 200
+            let emb = http.call(.Get, "/index.php?rest_route=/oembed/1.0/embed", "")
+            assert emb.status == 400
+            assert p4_index(p4_body(emb), "rest_missing_callback_param") >= 0i64
+            // view-config validation matches captured missing-parameter error.
+            let vc = p4_rest_get(token.clone(), "/wp/v2/view-config")
+            assert vc.status == 400
+            let vcb = p4_body(vc)
+            assert p4_index(vcb.clone(), "\"message\":\"Missing parameter(s): kind, name\"") >= 0i64
+            assert p4_index(vcb, "\"params\":[\"kind\",\"name\"]") >= 0i64
+            let vc_ok = p4_rest_get(token.clone(), "/wp/v2/view-config?kind=postType&name=post")
+            assert vc_ok.status == 200
+
+            // Documented new routes return a real REST response, never HTML or rest_no_route.
+            let probe = ["/wp/v2/search?search=Hello", "/wp/v2/pattern-directory/patterns", "/wp/v2/block-patterns/patterns", "/wp/v2/block-patterns/categories", "/wp/v2/block-types", "/wp/v2/menu-items", "/wp/v2/blocks", "/wp/v2/navigation", "/wp/v2/widget-types", "/wp/v2/menu-locations", "/wp/v2/font-collections", "/wp/v2/icons", "/wp/v2/icon-collections", "/wp/v2/entity-actions", "/wp/v2/entity-fields", "/wp/v2/templates/lookup?slug=index", "/wp/v2/template-parts/lookup?slug=header", "/wp/v2/templates/index/revisions", "/wp/v2/templates/index/autosaves", "/wp/v2/template-parts/header/revisions", "/wp/v2/themes/ipsum", "/wp/v2/plugins/hello", "/wp/v2/font-families/1/font-faces", "/wp/v2/global-styles/themes/ipsum/variations", "/wp/v2/users/me", "/wp/v2/users/me/application-passwords", "/wp-block-editor/v1", "/wp-block-editor/v1/url-details?url=http://example.test/", "/wp-abilities/v1/categories", "/wp-abilities/v1/categories/core", "/wp/v2/block-renderer/core/paragraph"].to_vec()
+            for pi in 0..probe.len() {
+                let r = p4_rest_get(token.clone(), probe[pi].clone())
+                assert r.status == 200 || r.status == 404
+                let b = p4_body(r.clone())
+                assert p4_index(b.clone(), "<html") < 0i64
+                assert p4_index(b.clone(), "\"code\":\"rest_no_route\"") < 0i64
+                assert p4_index(b, "\"code\":\"rest_not_implemented\"") < 0i64
+            }
+            let search_res = p4_body(p4_rest_get("", "/wp/v2/search?search=Hello"))
+            assert p4_index(search_res, "Hello world!") >= 0i64
+
+            // Existing auth, error and application password contracts stay intact.
+            let bad = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: badnonce\r\n")
+            assert bad.status == 403
+            assert p4_index(p4_body(bad), "rest_cookie_invalid_nonce") >= 0i64
+            let badr = http.call(.Get, "/index.php?rest_route=/wp/v2/nope", "")
+            assert badr.status == 404
+            assert p4_index(p4_body(badr), "rest_no_route") >= 0i64
+            assert p4_rest_get("", "/wp/v2/plugins").status == 401
+            let badmethod = p4_rest_json(token.clone(), "DELETE", "/wp/v2/posts", "")
+            assert badmethod.status == 404
+            assert p4_index(p4_body(badmethod), "rest_no_route") >= 0i64
+            let app = p4_rest_json(token.clone(), "POST", "/wp/v2/users/1/application-passwords", "{\"name\":\"probe\"}")
+            assert app.status == 501
+            assert p4_index(p4_body(app), "application_passwords_disabled") >= 0i64
+            let app_anon = p4_rest_json("", "POST", "/wp/v2/users/1/application-passwords", "{\"name\":\"probe\"}")
+            assert app_anon.status == 401
+            let me_del = p4_rest_json(token.clone(), "DELETE", "/wp/v2/users/me", "")
+            assert me_del.status == 400
+            assert p4_index(p4_body(me_del), "rest_user_invalid_delete") >= 0i64
+            let lookup_missing = p4_rest_get(token.clone(), "/wp/v2/templates/lookup?slug=nope")
+            assert lookup_missing.status == 404
+            assert p4_index(p4_body(lookup_missing), "rest_template_not_found") >= 0i64
+        }
+    }
+}
+
+test "m13 REST trash lifecycle, plugin ids and template slugs" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp13")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p4_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p4_token()
+            let cookie = m12_cookie(token.clone())
+
+            // Publish -> trash via PUT -> anonymous 404 -> restore -> anonymous 200 -> delete.
+            let created = p4_rest_json(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"Trash Probe\",\"content\":\"Trash body\",\"status\":\"publish\"}")
+            assert created.status == 201
+            let pid = p4_int_field(p4_body(created), "\"id\":")
+            let trashed = p4_rest_json(token.clone(), "PUT", "/wp/v2/posts/${pid}", "{\"status\":\"trash\"}")
+            assert trashed.status == 200
+            assert p4_index(p4_body(trashed), "\"status\":\"trash\"") >= 0i64
+            let anon_trashed = http.call(.Get, "/?p=${pid}", "")
+            assert anon_trashed.status == 404
+            let restored = p4_rest_json(token.clone(), "PUT", "/wp/v2/posts/${pid}", "{\"status\":\"publish\"}")
+            assert restored.status == 200
+            assert p4_index(p4_body(restored), "\"status\":\"publish\"") >= 0i64
+            let anon_live = http.call(.Get, "/?p=${pid}", "")
+            assert anon_live.status == 200
+            assert p4_index(p4_body(anon_live), "Trash body") >= 0i64
+            let trashed2 = p4_rest_json(token.clone(), "POST", "/wp/v2/posts/${pid}", "{\"status\":\"trash\"}")
+            assert trashed2.status == 200
+            assert p4_index(p4_body(trashed2), "\"status\":\"trash\"") >= 0i64
+            let deleted = p4_rest_json(token.clone(), "DELETE", "/wp/v2/posts/${pid}?force=true", "")
+            assert deleted.status == 200
+            assert p4_index(p4_body(deleted), "\"deleted\":true") >= 0i64
+            assert http.call(.Get, "/?p=${pid}", "").status == 404
+            // Creating with trash status stays invalid.
+            let bad_create = p4_rest_json(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"Bad Trash\",\"status\":\"trash\"}")
+            assert bad_create.status == 400
+            assert p4_index(p4_body(bad_create), "rest_invalid_status") >= 0i64
+
+            // Plugin IDs: REST, admin links, editor mapping.
+            let plist = p4_body(p4_rest_get(token.clone(), "/wp/v2/plugins"))
+            assert p4_index(plist.clone(), "\"plugin\":\"hello\"") >= 0i64
+            assert p4_index(plist.clone(), "\"plugin\":\"akismet/akismet\"") >= 0i64
+            assert p4_index(plist, "hello-dolly/hello") < 0i64
+            let plugins_html = p4_body(http.call(.Get, "/wp-admin/plugins.php", cookie.clone()))
+            assert p4_index(plugins_html.clone(), "data-plugin=\"hello\"") >= 0i64
+            assert p4_index(plugins_html.clone(), "plugin=hello") >= 0i64
+            assert p4_index(plugins_html.clone(), "plugin_action_hello") < 0i64
+            assert p4_index(plugins_html, "hello-dolly/hello") < 0i64
+            let act = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
+            assert act.status == 302
+            assert p4_index(act.headers, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=") >= 0i64
+            let plist_on = p4_body(p4_rest_get(token.clone(), "/wp/v2/plugins"))
+            assert p4_index(plist_on, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"active\"") >= 0i64
+            let pe_hello = p4_body(http.call(.Get, "/wp-admin/plugin-editor.php?plugin=hello", cookie.clone()))
+            assert p4_index(pe_hello, "Editing Hello Dolly (active)") >= 0i64
+            let deact = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
+            assert deact.status == 302
+            assert p4_index(deact.headers, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=") >= 0i64
+            let plist_off = p4_body(p4_rest_get(token.clone(), "/wp/v2/plugins"))
+            assert p4_index(plist_off, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"") >= 0i64
+            // Bad nonce on activation still rejected.
+            let badact = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello&_wpnonce=bad", cookie.clone())
+            assert badact.status == 403
+
+            // Captured template and template-part slugs.
+            let tr = p4_rest_get(token.clone(), "/wp/v2/templates?context=edit")
+            assert tr.status == 200
+            let trb = p4_body(tr)
+            assert m12_count(trb.clone(), "\"type\":\"wp_template\"") == 11i64
+            for slug in ["404", "archive", "archive-sidebar", "index", "index-sidebar", "page", "page-no-title", "page-sidebar", "search", "single", "single-sidebar"].to_vec() {
+                assert p4_index(trb.clone(), "\"slug\":\"${slug}\"") >= 0i64
+            }
+            assert p4_index(trb, "\"slug\":\"front-page\"") < 0i64
+            assert p4_index(trb, "\"slug\":\"category\"") < 0i64
+            assert p4_index(trb, "\"slug\":\"home\"") < 0i64
+            let pr = p4_rest_get(token.clone(), "/wp/v2/template-parts?context=edit")
+            assert pr.status == 200
+            let prb = p4_body(pr)
+            assert m12_count(prb.clone(), "\"type\":\"wp_template_part\"") == 8i64
+            for slug in ["footer", "footer-wide", "header", "header-collapsed", "header-sticky", "navigation-overlay", "search-bar", "sidebar"].to_vec() {
+                assert p4_index(prb.clone(), "\"slug\":\"${slug}\"") >= 0i64
+            }
+            assert p4_index(prb, "\"slug\":\"header-minimal\"") < 0i64
+            assert p4_index(prb, "\"slug\":\"post-meta\"") < 0i64
+            let old_tpl = p4_rest_get(token.clone(), "/wp/v2/templates/category")
+            assert old_tpl.status == 404
+            assert p4_index(p4_body(old_tpl), "rest_template_not_found") >= 0i64
+            let old_part = p4_rest_get(token.clone(), "/wp/v2/template-parts/footer-minimal")
+            assert old_part.status == 404
+            assert p4_index(p4_body(old_part), "rest_template_part_not_found") >= 0i64
+            // Template part edit/read and front rendering still work.
+            let sticky = p4_rest_get(token.clone(), "/wp/v2/template-parts/header-sticky?context=edit")
+            assert sticky.status == 200
+            assert p4_index(p4_body(sticky), "\"slug\":\"header-sticky\"") >= 0i64
+            let save_sticky = p4_rest_json(token.clone(), "POST", "/wp/v2/template-parts/header-sticky", "{\"content\":\"<!-- wp:paragraph --><p>M13 Sticky Marker</p><!-- /wp:paragraph -->\"}")
+            assert save_sticky.status == 200
+            assert p4_index(p4_body(p4_rest_get(token.clone(), "/wp/v2/template-parts/header-sticky?context=edit")), "M13 Sticky Marker") >= 0i64
+            let save_header = p4_rest_json(token.clone(), "POST", "/wp/v2/template-parts/header", "{\"content\":\"<!-- wp:paragraph --><p>M13 Header Marker</p><!-- /wp:paragraph -->\"}")
+            assert save_header.status == 200
+            let front = http.call(.Get, "/", "")
+            assert front.status == 200
+            let fb = p4_body(front)
+            assert p4_index(fb.clone(), "M13 Header Marker") >= 0i64
+            assert p4_index(fb, "Powered by Ipsum.") >= 0i64
+            let se = http.call(.Get, "/wp-admin/site-editor.php", cookie)
+            assert se.status == 200
+            let seb = p4_body(se)
+            assert p4_index(seb.clone(), "/wp/v2/templates") >= 0i64
+            assert p4_index(seb, "/wp/v2/template-parts") >= 0i64
+        }
+    }
+}

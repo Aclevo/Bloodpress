@@ -3873,7 +3873,7 @@ pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, 
         let show = true
         if filter == "active" && !is_active { show = false }
         if filter == "inactive" && is_active { show = false }
-        if filter == "recently_activated" && id != "hello-dolly/hello" { show = false }
+        if filter == "recently_activated" && id != "hello" { show = false }
         if filter == "search" && q.len() == 0u64 { show = false }
         let name = plugin_name(id.clone())
         if q.len() > 0u64 {

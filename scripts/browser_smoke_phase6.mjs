@@ -309,6 +309,14 @@ async function main() {
     assert((await evaluate(`document.getElementById('template-count').textContent`)) === '11', 'template count 11');
     assert((await evaluate(`document.getElementById('part-count').textContent`)) === '8', 'part count 8');
     assert((await evaluate(`document.getElementById('pattern-count').textContent`)) === '120', 'pattern count 120');
+    const templateText = await evaluate(`document.getElementById('site-templates').textContent`);
+    for (const slug of ['404', 'archive', 'archive-sidebar', 'index', 'index-sidebar', 'page', 'page-no-title', 'page-sidebar', 'search', 'single', 'single-sidebar']) {
+      assert(templateText.includes('(' + slug + ')'), 'site editor template slug ' + slug);
+    }
+    const partText = await evaluate(`document.getElementById('site-parts').textContent`);
+    for (const slug of ['footer', 'footer-wide', 'header', 'header-collapsed', 'header-sticky', 'navigation-overlay', 'search-bar', 'sidebar']) {
+      assert(partText.includes('data-slug="' + slug + '"') || (await evaluate(`!!document.querySelector('.part-edit[data-slug="${slug}"]')`)), 'site editor part slug ' + slug);
+    }
 
     await evaluate(`document.querySelector('.part-edit[data-slug="header"]').click(); true;`);
     await waitFor(`document.getElementById('part-editor').style.display === 'block' && document.getElementById('part-content').value.includes('Ideas, stories, and notes.')`, 'header part loaded');
