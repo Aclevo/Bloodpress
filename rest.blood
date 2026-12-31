@@ -1379,9 +1379,19 @@ fn rest_media(
                 .Some(p) => p,
                 .None => return rest_error(400u16, "rest_upload_no_data", "No data supplied.", ""),
             }
-            let parent = if form_has(pairs, "post") { parse_uint(form_get(pairs, "post")) } else { 0i64 }
-            let title_in = form_get(pairs, "title")
-            let res = upload_file(mut db, db_path, part.filename.clone(), part.data.clone(), u.id, parent, title_in)?
+            let mut_parent = if form_has(pairs, "post") { parse_uint(form_get(pairs, "post")) } else { 0i64 }
+            let mut_title = form_get(pairs, "title")
+            for i in 0..parts.len() {
+                if parts[i].filename.len() == 0u64 {
+                    let val = std.text.from_utf8_slice(parts[i].data.view_of()) ?? ""
+                    if parts[i].name == "post" {
+                        mut_parent = parse_uint(val.trim())
+                    } else if parts[i].name == "title" {
+                        mut_title = val.clone()
+                    }
+                }
+            }
+            let res = upload_file(mut db, db_path, part.filename.clone(), part.data.clone(), u.id, mut_parent, mut_title)?
             match res {
                 UploadResult.Ok { id } => {
                     let home = home_url(mut db)?
