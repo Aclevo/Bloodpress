@@ -1,0 +1,151 @@
+namespace bloodpress
+
+fn rv_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn rv_has(hay: str, needle: str) -> bool {
+    match try hay.find(needle) {
+        .Ok(_) => true
+        .Err(_) => false,
+    }
+}
+
+fn rv_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe { out.push(std.text.from_utf8_slice([b]) ?? "") }
+        else if b == 32u8 { out.push("+") }
+        else { let hex = std.enc.hex_str([b]); out.push("%${hex}") }
+    }
+    out
+}
+
+fn rv_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => { out.push(rv_enc(kv.0)); out.push("="); out.push(rv_enc(kv.1)) }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn rv_cookie(headers: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("wordpress_logged_in_bloodpress=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                return v["wordpress_logged_in_bloodpress=".len()..end].clone()
+            }
+        }
+    }
+    ""
+}
+
+fn rv_cycle_check(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db0 = bsqlite.Database.open_rw(path)?
+    defer db0.close()
+    let parent_cat = create_category(mut db0, "Cycle Parent", "cycle-parent", "", 0i64)?
+    let child_cat = create_category(mut db0, "Cycle Child", "cycle-child", "", parent_cat)?
+    let _ = update_category(mut db0, parent_cat, "Cycle Parent", "cycle-parent", "", child_cat)?
+    match get_category(mut db0, parent_cat)? {
+        .Some(t) => t.parent_id == 0i64,
+        .None => false,
+    }
+}
+
+fn rv_id(body: str) -> i64 {
+    match try body.find("\"id\":") {
+        .Ok(k) => {
+            let rest = body[k + 5u64..].clone()
+            let out: str = ""
+            for i in 0..rest.len() {
+                let b = rest.byte(i)
+                if b >= 48u8 && b <= 57u8 { out.push(std.text.from_utf8_slice([b]) ?? "") } else { break }
+            }
+            parse_uint(out)
+        }
+        .Err(_) => 0i64,
+    }
+}
+
+fn rv_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+test "review regressions security validation and rest edge cases" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp9r")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        rv_seed(db_path.clone())?
+        // Category cycle guard at the domain layer.
+        assert rv_cycle_check(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let lr = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", rv_form([("log", "admin"), ("pwd", "admin123")]))
+            assert lr.status == 302
+            let token = rv_cookie(lr.headers)
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let rn = nonce("wp_rest", 1i64)
+            let rh = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${rn}\r\nContent-Type: application/json\r\n"
+
+            // Huge page value must not crash.
+            let huge = http.call(.Get, "/index.php?rest_route=/wp/v2/posts&page=99999999999999999999999999", "")
+            assert huge.status == 200
+
+            // Malformed JSON is rejected.
+            let badjson = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", rh.clone(), "{bad")
+            assert badjson.status == 400 && rv_has(rv_body(badjson), "rest_invalid_json")
+
+            // Unknown category is accepted with empty categories.
+            let badcat = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", rh.clone(), "{\"title\":\"Unknown Cat Post\",\"content\":\"x\",\"status\":\"publish\",\"categories\":[9999]}")
+            assert badcat.status == 201 && rv_has(rv_body(badcat), "\"categories\":[]")
+
+            // status=any includes drafts for editors.
+            let draftp = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", rh.clone(), "{\"title\":\"Any Status Draft\",\"content\":\"x\",\"status\":\"draft\"}")
+            assert draftp.status == 201
+            let anyp = http.call(.Get, "/index.php?rest_route=/wp/v2/posts&status=any", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${rn}\r\n")
+            assert anyp.status == 200 && rv_has(rv_body(anyp), "Any Status Draft")
+
+            // Private and password posts do not leak through embed.
+            let privp = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", rh.clone(), "{\"title\":\"Private Embed Secret\",\"content\":\"secret body\",\"status\":\"private\"}")
+            let priv_id = rv_id(rv_body(privp))
+            let pem = http.call(.Get, "/?p=${priv_id}&embed=1", "")
+            assert pem.status == 404 && !rv_has(rv_body(pem), "secret body")
+            let pwp = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", rh.clone(), "{\"title\":\"Password Embed Secret\",\"content\":\"pw body\",\"status\":\"publish\",\"password\":\"pw123\"}")
+            let pw_id = rv_id(rv_body(pwp))
+            let pwe = http.call(.Get, "/?p=${pw_id}&embed=1", "")
+            assert pwe.status == 404 && !rv_has(rv_body(pwe), "pw body")
+
+            // Anonymous user search cannot match e-mail.
+            let us = http.call(.Get, "/index.php?rest_route=/wp/v2/users&search=admin@example.test", "")
+            assert us.status == 200 && rv_body(us).trim() == "[]"
+
+            // CSRF checks reject missing nonces.
+            let badopts = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", rv_form([("option_page", "general"), ("blogname", "Hacked")]))
+            assert badopts.status == 403
+            let badpost = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", rv_form([("action", "editpost"), ("post_id", "0"), ("post_title", "No Nonce"), ("post_content", "x"), ("post_status", "draft")]))
+            assert badpost.status == 403
+            let badpriv = http.call(.Post, "/wp-admin/export-personal-data.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", rv_form([("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "admin")]))
+            assert badpriv.status == 403
+            let badtheme = http.call(.Get, "/wp-admin/themes.php?action=activate&stylesheet=twentytwentyfive", cookie.clone())
+            assert badtheme.status == 403
+            let badplugin = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello-dolly/hello", cookie.clone())
+            assert badplugin.status == 403
+        }
+    }
+}

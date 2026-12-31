@@ -518,7 +518,9 @@ fn rest_options(route: str, method: str) -> http.Response {
 fn paginate_params(pairs: Vec<(str, str)>) -> (i64, i64) {
     let page = parse_uint(form_get(pairs, "page"))
     let per = parse_uint(form_get(pairs, "per_page"))
-    let page_v = if page < 1i64 { 1i64 } else { page }
+    let mut_page = if page < 1i64 { 1i64 } else { page }
+    if mut_page > 1000000000i64 { mut_page = 1000000000i64 }
+    let page_v = mut_page
     let per_v = if per < 1i64 { 10i64 } else if per > 100i64 { 100i64 } else { per }
     (page_v, per_v)
 }
