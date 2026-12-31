@@ -273,6 +273,127 @@ test "phase8 settings tools privacy export and import" {
     }
 }
 
+fn p8_int_after(body: str, key: str) -> i64 {
+    let idx = p8_index(body, key)
+    if idx < 0i64 { return 0i64 }
+    let at = (idx + key.len().to_i64()).to_u64()
+    let digits: str = ""
+    while at < body.len() {
+        let b: u8 = body.byte(at)
+        if b >= 48u8 && b <= 57u8 {
+            digits.push(std.text.from_utf8_slice([b]) ?? "")
+            at = at + 1u64
+        } else {
+            break
+        }
+    }
+    parse_uint(digits)
+}
+
+fn p8_count(hay: str, needle: str) -> i64 {
+    let n = 0i64
+    let rest = hay.clone()
+    while true {
+        match try rest.find(needle) {
+            .Ok(i) => {
+                n = n + 1i64
+                rest = rest[i + needle.len()..].clone()
+            }
+            .Err(_) => break
+        }
+    }
+    n
+}
+
+test "phase8 privacy requests split by kind headings bulk actions and completion branches" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp8priv")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p8_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p8_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let nonce_v = nonce("privacy_request", 1i64)
+            // Two export requests and one erase request with distinct emails.
+            let e1 = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "export1@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
+            assert e1.status == 200
+            let e1b = p8_body(e1)
+            assert p8_contains(e1b, "Add Data Export Request") && p8_contains(e1b, "Confirmation request initiated successfully.")
+            assert p8_contains(e1b, "name=\"action\" value=\"add_export_personal_data_request\"") && p8_contains(e1b, "name=\"type_of_action\" value=\"export_personal_data\"") && p8_contains(e1b, "name=\"_wpnonce\"")
+            assert p8_contains(e1b, "<option value=\"resend\">Resend confirmation requests</option>") && p8_contains(e1b, "<option value=\"complete\">Mark requests as completed</option>") && p8_contains(e1b, "<option value=\"delete\">Delete requests</option>")
+            assert p8_contains(e1b, "name=\"request_id[]\"")
+            assert p8_index(e1b, "href=\"#download\"") < 0i64 && p8_index(e1b, "href=\"#complete\"") < 0i64 && p8_index(e1b, "href=\"#details\"") < 0i64
+            assert p8_contains(e1b, "export1@example.test") && p8_contains(e1b, "Pending") && p8_contains(e1b, "Waiting for confirmation")
+            let e2 = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "export2@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
+            assert e2.status == 200
+            let r1 = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "add_remove_personal_data_request"), ("type_of_action", "remove_personal_data"), ("username_or_email_for_privacy_request", "erase1@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
+            assert r1.status == 200
+            let r1b = p8_body(r1)
+            assert p8_contains(r1b, "Add Data Erasure Request") && p8_contains(r1b, "erase1@example.test") && p8_contains(r1b, "Pending")
+            // Each page shows only its own kind.
+            let expage = p8_body(http.call(.Get, "/wp-admin/export-personal-data.php", cookie.clone()))
+            assert p8_contains(expage, "export1@example.test") && p8_contains(expage, "export2@example.test")
+            assert !p8_contains(expage, "erase1@example.test")
+            let erpage = p8_body(http.call(.Get, "/wp-admin/erase-personal-data.php", cookie.clone()))
+            assert p8_contains(erpage, "erase1@example.test")
+            assert !p8_contains(erpage, "export1@example.test") && !p8_contains(erpage, "export2@example.test")
+            assert p8_count(erpage, "name=\"request_id[]\"") == 1i64
+            // Anonymous front comment for the erase requester so erasure has real data.
+            let cpost = http.call(.Post, "/wp-comments-post.php", "Content-Type: application/x-www-form-urlencoded\r\n", p8_form([("comment", "Erase me comment"), ("author", "Erase Person"), ("email", "erase1@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0")]))
+            assert cpost.status == 302
+            // Bulk complete the first export request.
+            let id1 = p8_int_after(expage, "name=\"request_id[]\" id=\"requester_")
+            // The requester id is the checkbox value after id attribute; parse from value.
+            let exid = p8_int_after(expage, "id=\"requester_")
+            let _ = id1
+            assert exid > 0i64
+            let bulk_done = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${exid}")].to_vec())
+            assert bulk_done.status == 200
+            let bdb = p8_body(bulk_done)
+            assert p8_contains(bdb, "Selected requests marked as completed.")
+            assert p8_contains(bdb, "status-request-completed") && p8_contains(bdb, "Completed")
+            // Completion must not create a new request: still two export rows.
+            assert p8_count(bdb, "name=\"request_id[]\"") == 2i64
+            assert p8_contains(bdb, "action=download&amp;request_id=${exid}")
+            // Real download of the completed export request.
+            let dl = http.call(.Get, "/wp-admin/export-personal-data.php?action=download&request_id=${exid}", cookie.clone())
+            assert dl.status == 200
+            assert p8_header(dl.headers, "Content-Disposition") == "attachment; filename=personal-data-request-${exid}.json"
+            let dlb = p8_body(dl)
+            assert p8_contains(dlb, "\"type\":\"export_personal_data\"") && p8_contains(dlb, "@example.test")
+            // Details handler shows the request panel.
+            let det = http.call(.Get, "/wp-admin/export-personal-data.php?action=details&request_id=${exid}", cookie.clone())
+            assert det.status == 200
+            let detb = p8_body(det)
+            assert p8_contains(detb, "privacy-request-details") && p8_contains(detb, "export1@example.test") && p8_contains(detb, "Completed")
+            // Resend stays stubbed with a clear notice and does not change state.
+            let res = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "resend"), ("request_id[]", "${exid}")].to_vec())
+            assert res.status == 200
+            let resb = p8_body(res)
+            assert p8_contains(resb, "cannot be resent")
+            // Bulk complete the erase request: it anonymizes the comment data.
+            let erid = p8_int_after(erpage, "id=\"requester_")
+            let edone = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${erid}")].to_vec())
+            assert edone.status == 200
+            let edb = p8_body(edone)
+            assert p8_contains(edb, "Selected requests marked as completed.") && p8_contains(edb, "status-request-completed")
+            let comments_page = p8_body(http.call(.Get, "/wp-admin/edit-comments.php", cookie.clone()))
+            assert p8_contains(comments_page, "Erase me comment") && p8_contains(comments_page, "Anonymous")
+            assert !p8_contains(comments_page, "erase1@example.test")
+            // Delete removes the selected row.
+            let del = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "delete"), ("request_id[]", "${exid}")].to_vec())
+            assert del.status == 200
+            let delb = p8_body(del)
+            assert p8_contains(delb, "Selected requests deleted.")
+            assert p8_contains(delb, "export1@example.test") && !p8_contains(delb, "export2@example.test")
+            // Invalid nonce on a bulk action is rejected.
+            let bad = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", "badnonce"), ("action", "delete"), ("request_id[]", "1")].to_vec())
+            assert bad.status == 403
+        }
+    }
+}
+
 test "phase8 admin shell dashboard posts list and front admin bar" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bp8b")?

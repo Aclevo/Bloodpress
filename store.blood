@@ -2213,7 +2213,9 @@ pub fn epoch_from_utc(s: str) -> i64 {
 }
 
 pub fn recent_comment_from_ip(mut db: bsqlite.Database, ip: str, seconds: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let rs = db.query_params("SELECT comment_date FROM comments WHERE comment_author_IP = ? ORDER BY id DESC LIMIT 1", [pv_text(ip)])?
+    // Count only anonymous front-end comment submissions. REST, admin, and
+    // logged-in comments store a user_id and must not fill the anonymous window.
+    let rs = db.query_params("SELECT comment_date FROM comments WHERE comment_author_IP = ? AND user_id = 0 ORDER BY id DESC LIMIT 1", [pv_text(ip)])?
     match rs.get(0) {
         .Some(row) => {
             let diff = now_secs() - epoch_from_utc(cell_text(row, 0))
@@ -2549,6 +2551,47 @@ pub fn list_privacy_requests(mut db: bsqlite.Database) -> Vec<PrivacyRequestRow>
         }
     }
     out
+}
+
+pub fn get_privacy_request(mut db: bsqlite.Database, id: i64) -> Option<PrivacyRequestRow> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT id, email, kind, status, created_at FROM privacy_requests WHERE id = ?", [pv_int(id)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some(PrivacyRequestRow { id: cell_i64(row, 0), email: cell_text(row, 1), kind: cell_text(row, 2), status: cell_text(row, 3), created_at: cell_text(row, 4) }),
+        .None => Option.None,
+    }
+}
+
+pub fn update_privacy_request_status(mut db: bsqlite.Database, id: i64, status: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_privacy_request(mut db, id)? {
+        .None => false
+        .Some(_) => {
+            let _ = db.exec_params("UPDATE privacy_requests SET status = ? WHERE id = ?", [pv_text(status), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn delete_privacy_request(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_privacy_request(mut db, id)? {
+        .None => false
+        .Some(_) => {
+            let _ = db.exec_params("DELETE FROM privacy_requests WHERE id = ?", [pv_int(id)])?
+            true
+        }
+    }
+}
+
+// Anonymize the comment personal data known for an e-mail address.
+// WordPress calls registered erasers here; this clone only owns comments.
+pub fn erase_personal_data_for_email(mut db: bsqlite.Database, email: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE lower(comment_author_email) = lower(?)", [pv_text(email)])?
+    let count = match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    let _ = db.exec_params("UPDATE comments SET comment_author = 'Anonymous', comment_author_email = '', comment_author_url = '' WHERE lower(comment_author_email) = lower(?)", [pv_text(email)])?
+    count
+}
+
+pub fn list_comments_by_email(mut db: bsqlite.Database, email: str) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE lower(c.comment_author_email) = lower(?) ORDER BY c.id ASC", [pv_text(email)])?
 }
 
 pub fn relative_age_utc(_utc: str) -> str {

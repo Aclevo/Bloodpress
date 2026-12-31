@@ -144,6 +144,7 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
     let tags = list_post_tags(mut db, post.id)?
     let comments_html = ""
     let form_html = ""
+    let pending_html = ""
     let comment_count = 0i64
     let unapproved = parse_uint(form_get(pairs, "unapproved"))
     if !locked {
@@ -155,6 +156,21 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
             .None => false,
         }
         comments_html = render_comment_list(comments.clone(), post.id, can_mod, order_desc)
+        if can_mod && unapproved > 0i64 {
+            match user.clone() {
+                .Some(u) => {
+                    match get_comment(mut db, unapproved)? {
+                        .Some(pc) => {
+                            if pc.post_id == post.id && pc.approved == "0" {
+                                pending_html = render_pending_comment_detail(pc, post.id, nonce("moderate-comment", u.id))
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+                .None => {}
+            }
+        }
         if comments_open_for(mut db, post.clone())? {
             let show_cookies = get_option(mut db, "show_comments_cookies_opt_in", "1")? == "1"
             let thread_on = get_option(mut db, "thread_comments", "1")? == "1"
@@ -196,7 +212,7 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
         }
     }
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved))?
+    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved, pending_html))?
     html_response(200, page).with_added_header("Link", "<${home}/index.php?rest_route=/wp/v2/posts/${post.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
 }
 
@@ -2614,6 +2630,72 @@ fn lookup_user_email(mut db: bsqlite.Database, target: str) -> str needs { std.s
     target.clone()
 }
 
+fn privacy_ids(bpairs: Vec<(str, str)>) -> Vec<i64> {
+    let out: Vec<i64> = Vec.new()
+    let ids1 = form_all(bpairs, "request_id[]")
+    for i in 0..ids1.len() { out.push(parse_uint(ids1[i])) }
+    let ids2 = form_all(bpairs, "request[]")
+    for i in 0..ids2.len() { out.push(parse_uint(ids2[i])) }
+    let single = form_get(bpairs, "request_id[0]")
+    if single.len() > 0u64 { out.push(parse_uint(single)) }
+    let single2 = form_get(bpairs, "request_id")
+    if single2.len() > 0u64 { out.push(parse_uint(single2)) }
+    out
+}
+
+// Complete one privacy request. An export request becomes downloadable; an
+// erasure request anonymizes the comment data known for its e-mail address.
+// WordPress calls registered erasers here; confirmation e-mail delivery remains
+// UNKNOWN per R-185, and the ZIP layout stays out of scope.
+fn privacy_complete_one(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_privacy_request(mut db, id)? {
+        .None => false
+        .Some(r) => {
+            if r.kind == "remove_personal_data" {
+                let _ = erase_personal_data_for_email(mut db, r.email.clone())?
+            }
+            update_privacy_request_status(mut db, id, "completed")?
+        }
+    }
+}
+
+fn privacy_json_escape(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+}
+
+// Download the personal data known for an export request as a JSON attachment.
+fn privacy_export_response(mut db: bsqlite.Database, r: PrivacyRequestRow) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let users = list_users(mut db, "")?
+    let target_email = r.email.clone()
+    let profile = "null"
+    for i in 0..users.len() {
+        match users.get_view(i) {
+            .Some(ur) => {
+                if std.text.eq_ignore_ascii_case(ur.user.email, target_email) {
+                    profile = "{\"id\":${ur.user.id},\"login\":\"${privacy_json_escape(ur.user.login)}\",\"display_name\":\"${privacy_json_escape(ur.user.display_name)}\",\"email\":\"${privacy_json_escape(ur.user.email)}\"}"
+                }
+            }
+            .None => {}
+        }
+    }
+    let comments = list_comments_by_email(mut db, r.email.clone())?
+    let c_json = "["
+    for i in 0..comments.len() {
+        match comments.get_view(i) {
+            .Some(c) => {
+                if i > 0u64 { c_json.push(",") }
+                c_json.push("{\"id\":${c.id},\"post\":${c.post_id},\"date\":\"${privacy_json_escape(c.date_utc)}\",\"content\":\"${privacy_json_escape(c.content)}\"}")
+            }
+            .None => {}
+        }
+    }
+    c_json.push("]")
+    let body = "{\"request\":{\"id\":${r.id},\"type\":\"export_personal_data\",\"email\":\"${privacy_json_escape(r.email.clone())}\",\"status\":\"${privacy_json_escape(r.status.clone())}\"},\"profile\":${profile},\"comments\":${c_json}}"
+    http.Response.text(200, body.clone())
+        .with_content_type("application/json; charset=UTF-8")
+        .with_added_header("Content-Disposition", "attachment; filename=personal-data-request-${r.id}.json")
+}
+
 fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, kind: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
@@ -2622,21 +2704,91 @@ fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsq
     let method = http.Request.method(req)
     let notice = ""
     let error = ""
+    let details: Option<PrivacyRequestRow> = .None
+    let nv = nonce("privacy_request", user.id)
     if method is .Post {
         let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
         let bpairs = http.Form.parse(body)
-        let nv = nonce("privacy_request", user.id)
         let given = form_get(bpairs, "_wpnonce")
         if given != nv {
             return forbidden()
         }
-        let target = form_get(bpairs, "username_or_email_for_privacy_request").trim().clone()
-        if target.len() == 0u64 {
-            error = "Please enter a username or email address."
-        } else {
-            let email = if target.contains("@") { target.clone() } else { lookup_user_email(mut db, target.clone())? }
-            let _ = create_privacy_request(mut db, email, kind)?
-            notice = "Confirmation request initiated successfully."
+        let action = form_get(bpairs, "action")
+        if action.len() == 0u64 || action == "-1" {
+            action = form_get(bpairs, "action2")
+        }
+        if action == "add_export_personal_data_request" || action == "add_remove_personal_data_request" {
+            let rkind = if action == "add_remove_personal_data_request" { "remove_personal_data" } else { "export_personal_data" }
+            let target = form_get(bpairs, "username_or_email_for_privacy_request").trim().clone()
+            if target.len() == 0u64 {
+                error = "Please enter a username or email address."
+            } else {
+                let email = if target.contains("@") { target.clone() } else { lookup_user_email(mut db, target)? }
+                let _ = create_privacy_request(mut db, email, rkind)?
+                notice = "Confirmation request initiated successfully."
+            }
+        } else if action == "complete" || action == "mark-completed" {
+            let ids = privacy_ids(bpairs)
+            if ids.len() == 0u64 {
+                error = "No requests were selected."
+            } else {
+                for i in 0..ids.len() {
+                    let _ = privacy_complete_one(mut db, ids[i])?
+                }
+                notice = "Selected requests marked as completed."
+            }
+        } else if action == "resend" {
+            notice = "Confirmation requests cannot be resent because mail delivery is not available."
+        } else if action == "delete" {
+            let ids = privacy_ids(bpairs)
+            if ids.len() == 0u64 {
+                error = "No requests were selected."
+            } else {
+                for i in 0..ids.len() {
+                    let _ = delete_privacy_request(mut db, ids[i])?
+                }
+                notice = "Selected requests deleted."
+            }
+        }
+    } else {
+        let action = form_get(pairs, "action")
+        let rid = parse_uint(form_get(pairs, "request_id[0]"))
+        let rid = if rid > 0i64 { rid } else { parse_uint(form_get(pairs, "request_id")) }
+        if action == "details" && rid > 0i64 {
+            match get_privacy_request(mut db, rid)? {
+                .Some(r) => details = Option.Some(r),
+                .None => { error = "Request not found." }
+            }
+        } else if action == "complete" || action == "erase" || action == "resend" || action == "delete" {
+            if form_get(pairs, "_wpnonce") != nv {
+                return forbidden()
+            }
+            if action == "resend" {
+                notice = "Confirmation requests cannot be resent because mail delivery is not available."
+            } else if rid > 0i64 {
+                match get_privacy_request(mut db, rid)? {
+                    .Some(_) => {
+                        if action == "complete" || action == "erase" {
+                            let _ = privacy_complete_one(mut db, rid)?
+                            notice = "Request marked as completed."
+                        } else {
+                            let _ = delete_privacy_request(mut db, rid)?
+                            notice = "Request deleted."
+                        }
+                    }
+                    .None => { error = "Request not found." }
+                }
+            }
+        } else if action == "download" && rid > 0i64 {
+            match get_privacy_request(mut db, rid)? {
+                .Some(r) => {
+                    if r.kind == "export_personal_data" {
+                        return privacy_export_response(mut db, r)?
+                    }
+                    error = "This request is not a data export request."
+                }
+                .None => { error = "Request not found." }
+            }
         }
     }
     let filter = form_get(pairs, "filter")
@@ -2645,16 +2797,17 @@ fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsq
     for i in 0..all_req.len() {
         match all_req.get_view(i) {
             .Some(r) => {
-                if filter.len() == 0u64 || filter == "all" || r.status == filter { rows.push(r.to_owned()) }
+                if r.kind == kind && (filter.len() == 0u64 || filter == "all" || r.status == filter) {
+                    rows.push(r.to_owned())
+                }
             }
             .None => {}
         }
     }
-    let nv = nonce("privacy_request", user.id)
     if kind == "remove_personal_data" {
-        html_response(200, render_privacy_erase(site, user, rows, filter, notice, error, nv))
+        html_response(200, render_privacy_erase(site, user, rows, filter, notice, error, nv, details))
     } else {
-        html_response(200, render_privacy_export(site, user, rows, filter, notice, error, nv))
+        html_response(200, render_privacy_export(site, user, rows, filter, notice, error, nv, details))
     }
 }
 

@@ -272,26 +272,64 @@ async function main() {
     body = await evaluate('document.body.textContent');
     assert(body.includes('Export Personal Data') && body.includes('This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.'), 'privacy export intro');
     assert(await evaluate(`!!document.querySelector('form.wp-privacy-request-form input[name="action"][value="add_export_personal_data_request"]') && !!document.querySelector('form.wp-privacy-request-form input[name="type_of_action"][value="export_personal_data"]') && !!document.querySelector('input[name="send_confirmation_email"][value="1"]:checked')`), 'privacy export form fields');
+    body = await evaluate('document.body.textContent');
+    assert(body.includes('Add Data Export Request'), 'privacy export heading');
+    assert(await evaluate(`!!document.querySelector('select[name="action"] option[value="resend"]') && !!document.querySelector('select[name="action"] option[value="complete"]') && !!document.querySelector('select[name="action"] option[value="delete"]')`), 'privacy export bulk actions');
     await evaluate(`
-      document.querySelector('input[name="username_or_email_for_privacy_request"]').value = 'admin@example.test';
+      document.querySelector('input[name="username_or_email_for_privacy_request"]').value = 'export-smoke@example.test';
       document.querySelector('form.wp-privacy-request-form button[name="submit"]').click();
       true;
     `);
     await waitFor(`document.body.textContent.includes('Confirmation request initiated successfully.')`, 'privacy export notice');
     body = await evaluate('document.body.textContent');
-    assert(body.includes('admin@example.test') && body.includes('Pending') && body.includes('Waiting for confirmation') && body.includes('Download personal data') && body.includes('Complete request') && body.includes('Show more details'), 'privacy export row');
+    assert(body.includes('export-smoke@example.test') && body.includes('Pending') && body.includes('Waiting for confirmation') && body.includes('Download personal data') && body.includes('Complete request') && body.includes('Show more details'), 'privacy export row');
     await navigate(`${base}/wp-admin/erase-personal-data.php`);
     assert((await evaluate('document.title')) === 'Erase Personal Data ‹ Bloodpress Lab — Bloodpress', 'privacy erase title');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Add Data Erasure Request') && await evaluate(`!!document.querySelector('form.wp-privacy-request-form input[name="action"][value="add_remove_personal_data_request"]') && !!document.querySelector('form.wp-privacy-request-form input[name="type_of_action"][value="remove_personal_data"]')`), 'privacy erase form');
+    assert(!body.includes('export-smoke@example.test'), 'erase list excludes export requests');
     await evaluate(`
-      document.querySelector('input[name="username_or_email_for_privacy_request"]').value = 'admin';
+      document.querySelector('input[name="username_or_email_for_privacy_request"]').value = 'erase-smoke@example.test';
       document.querySelector('form.wp-privacy-request-form button[name="submit"]').click();
       true;
     `);
     await waitFor(`document.body.textContent.includes('Confirmation request initiated successfully.')`, 'privacy erase notice');
     body = await evaluate('document.body.textContent');
-    assert(body.includes('admin@example.test') && body.includes('Pending') && body.includes('Waiting for confirmation'), 'privacy erase row');
+    assert(body.includes('erase-smoke@example.test') && body.includes('Pending') && body.includes('Waiting for confirmation'), 'privacy erase row');
+    assert(!body.includes('export-smoke@example.test'), 'erase list still excludes export requests');
+    await navigate(`${base}/wp-admin/export-personal-data.php`);
+    body = await evaluate('document.body.textContent');
+    assert(body.includes('export-smoke@example.test') && !body.includes('erase-smoke@example.test'), 'export list excludes erase requests');
+    // Bulk mark completed, then download the completed export request.
+    await evaluate(`
+      const row = [...document.querySelectorAll('tr')].find(tr => tr.textContent.includes('export-smoke@example.test'));
+      row.querySelector('input[name="request_id[]"]').checked = true;
+      const form = row.closest('form.privacy-requests-form');
+      form.querySelector('select[name="action"]').value = 'complete';
+      form.querySelector('button[name="bulk_action"]').click();
+      true;
+    `);
+    await waitFor(`document.body.textContent.includes('Selected requests marked as completed.')`, 'privacy bulk complete');
+    body = await evaluate('document.body.textContent');
+    assert(body.includes('Completed'), 'privacy completed status');
+    assert(await evaluate(`!!document.querySelector('tr.status-request-completed a[href*="action=download"]')`), 'privacy download link');
+    const privDownload = await evaluate(`
+      fetch(document.querySelector('tr.status-request-completed a[href*="action=download"]').getAttribute('href')).then(async r => ({status: r.status, cd: r.headers.get('Content-Disposition'), text: await r.text()}))
+    `);
+    assert(privDownload.status === 200 && privDownload.cd.startsWith('attachment; filename=personal-data-request-') && privDownload.cd.endsWith('.json'), 'privacy download response ' + JSON.stringify(privDownload).slice(0, 200));
+    assert(privDownload.text.includes('export-smoke@example.test'), 'privacy download has requester');
+    // Bulk delete removes the completed export row.
+    await evaluate(`
+      const row = [...document.querySelectorAll('tr')].find(tr => tr.textContent.includes('export-smoke@example.test'));
+      row.querySelector('input[name="request_id[]"]').checked = true;
+      const form = row.closest('form.privacy-requests-form');
+      form.querySelector('select[name="action"]').value = 'delete';
+      form.querySelector('button[name="bulk_action"]').click();
+      true;
+    `);
+    await waitFor(`document.body.textContent.includes('Selected requests deleted.')`, 'privacy bulk delete');
+    body = await evaluate('document.body.textContent');
+    assert(!body.includes('export-smoke@example.test'), 'privacy deleted row gone');
 
     // 8. Posts list filters, quick edit fields, bulk trash and restore.
     await navigate(`${base}/wp-admin/edit.php`);
