@@ -233,7 +233,14 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
             let ppid = parse_uint(p_in)
             match get_post(mut db, ppid)? {
                 .Some(ep) => {
-                    if ep.status == "publish" || ep.status == "private" { return html_response(200, render_embed_post(site, ep)) }
+                    let embed_user = request_user(mut db, req)?
+                    let embed_admin = is_admin_option(embed_user)
+                    let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), POSTPASS_COOKIE) ?? ""
+                    let unlocked = ep.password.len() == 0u64 || embed_admin || post_password_matches(ep.password.clone(), cookie_val)
+                    if (ep.status == "publish" && unlocked) || (ep.status == "private" && embed_admin) {
+                        return html_response(200, render_embed_post(site, ep))
+                    }
+                    return not_found(req, mut db)?
                 }
                 .None => {}
             }
