@@ -206,7 +206,7 @@ fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> htt
     html_response(200, theme_apply(mut db, render_page(site, page, admin_bar, logged, nav))?)
 }
 
-fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, skip_canonical: bool) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     if form_get(pairs, "feed").len() > 0u64 {
         return handle_feed(pairs, mut db)?
     }
@@ -254,7 +254,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     let p_str = form_get(pairs, "p")
     if p_str.len() > 0u64 {
         let pid = parse_uint(p_str)
-        if pid > 0i64 && form_get(pairs, "preview") != "true" {
+        if pid > 0i64 && form_get(pairs, "preview") != "true" && !skip_canonical {
             match get_post(mut db, pid)? {
                 .Some(pp) => {
                     if pp.post_type == "post" && pp.status == "publish" {
@@ -2855,6 +2855,184 @@ fn handle_install_get(req: http.Request, pairs: Vec<(str, str)>) -> http.Respons
     html_response(200, render_install_language())
 }
 
+fn rewrite_enabled(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let v = get_option(mut db, "rewrite_support", "0")?
+    let low = std.text.ascii_lower_str(v.trim())
+    low == "1" || low == "true" || low == "on" || low == "yes"
+}
+
+fn has_forwarded_original(req: http.Request) -> bool {
+    let fwd = (req.header("X-Forwarded-Uri") ?? "").trim().clone()
+    if fwd.len() > 0u64 && fwd.starts_with("/") {
+        return true
+    }
+    let orig = (req.header("X-Original-URL") ?? "").trim().clone()
+    orig.len() > 0u64 && orig.starts_with("/")
+}
+
+fn normalize_path(p: str) -> str {
+    let t = p.trim()
+    if t.len() == 0u64 { return "/" }
+    let s = if t.starts_with("/") { t.clone() } else { "/${t}" }
+    let end = s.len()
+    while end > 1u64 && s.byte(end - 1u64) == 47u8 {
+        end = end - 1u64
+    }
+    s[0..end].clone()
+}
+
+fn page_pretty_path(mut db: bsqlite.Database, p: Post) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let parts: Vec<str> = Vec.new()
+    if p.slug.len() > 0u64 {
+        parts.push(p.slug.clone())
+    }
+    let cur = p.parent_id
+    let steps = 0i64
+    while cur > 0i64 && steps < 50i64 {
+        match get_post(mut db, cur)? {
+            .Some(parent) => {
+                if parent.post_type != "page" { break }
+                if parent.slug.len() > 0u64 { parts.push(parent.slug.clone()) }
+                cur = parent.parent_id
+            }
+            .None => break,
+        }
+        steps = steps + 1i64
+    }
+    let out = ""
+    let i = parts.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push("/")
+        match parts.get_view(i) {
+            .Some(part) => out.push(part.clone()),
+            .None => {}
+        }
+    }
+    if out.len() == 0u64 { "/" } else { out }
+}
+
+fn pairs_for_feed(base_key: str, base_val: str, feed_kind: str) -> Vec<(str, str)> {
+    let qp: Vec<(str, str)> = Vec.new()
+    if base_key.len() > 0u64 {
+        qp.push((base_key.clone(), base_val.clone()))
+    }
+    qp.push(("feed", feed_kind.clone()))
+    qp
+}
+
+fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -> Option<http.Response> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let norm = normalize_path(path)
+    let none_pairs: Vec<(str, str)> = Vec.new()
+
+    // Root and comment feeds.
+    if norm == "/feed" || norm == "/feed/rss2" {
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "rss2"), mut db, true)?)
+    }
+    if norm == "/feed/atom" {
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "atom"), mut db, true)?)
+    }
+    if norm == "/feed/rdf" {
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "rdf"), mut db, true)?)
+    }
+    if norm == "/comments/feed" || norm == "/comments/feed/rss2" {
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "comments-rss2"), mut db, true)?)
+    }
+
+    // Category archives and feeds.
+    let cb = get_option(mut db, "category_base", "category")?.trim().clone()
+    let cat_base = if cb.len() == 0u64 { "/category" } else { normalize_path("/${cb}") }
+    let cats = list_categories(mut db)?
+    for i in 0..cats.len() {
+        match cats.get_view(i) {
+            .Some(c) => {
+                let base = normalize_path("${cat_base}/${c.slug}")
+                let id_s = "${c.id}"
+                if norm == base {
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, ""), mut db, true)?)
+                }
+                if norm == "${base}/feed" || norm == "${base}/feed/rss2" {
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "rss2"), mut db, true)?)
+                }
+                if norm == "${base}/feed/atom" {
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "atom"), mut db, true)?)
+                }
+                if norm == "${base}/feed/rdf" {
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "rdf"), mut db, true)?)
+                }
+            }
+            .None => {}
+        }
+    }
+
+    // Tag archives and feeds.
+    let tb = get_option(mut db, "tag_base", "tag")?.trim().clone()
+    let tag_base = if tb.len() == 0u64 { "/tag" } else { normalize_path("/${tb}") }
+    let tags = list_tags(mut db)?
+    for i in 0..tags.len() {
+        match tags.get_view(i) {
+            .Some(t) => {
+                let base = normalize_path("${tag_base}/${t.slug}")
+                if norm == base {
+                    return Option.Some(handle_home(req, pairs_for_feed("tag", t.slug.clone(), ""), mut db, true)?)
+                }
+                if norm == "${base}/feed" || norm == "${base}/feed/rss2" {
+                    return Option.Some(handle_home(req, pairs_for_feed("tag", t.slug.clone(), "rss2"), mut db, true)?)
+                }
+            }
+            .None => {}
+        }
+    }
+
+    // Author archives and feeds.
+    let users = list_users(mut db, "")?
+    for i in 0..users.len() {
+        match users.get_view(i) {
+            .Some(row) => {
+                let login_base = normalize_path("/author/${row.user.login}")
+                let id_base = normalize_path("/author/${row.user.id}")
+                let id_s = "${row.user.id}"
+                if norm == login_base || norm == id_base {
+                    return Option.Some(handle_home(req, pairs_for_feed("author", id_s, ""), mut db, true)?)
+                }
+                if norm == "${login_base}/feed" || norm == "${login_base}/feed/rss2" || norm == "${id_base}/feed" || norm == "${id_base}/feed/rss2" {
+                    return Option.Some(handle_home(req, pairs_for_feed("author", id_s, "rss2"), mut db, true)?)
+                }
+            }
+            .None => {}
+        }
+    }
+
+    // Published posts under the configured permalink structure.
+    let posts = list_published(mut db)?
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                let link = normalize_path(post_permalink_path(mut db, p.clone())?)
+                if link == norm {
+                    return Option.Some(handle_single(mut db, req, "${p.id}", none_pairs)?)
+                }
+            }
+            .None => {}
+        }
+    }
+
+    // Published pages by slug (including hierarchical parent paths).
+    let pages = list_published_pages(mut db)?
+    for i in 0..pages.len() {
+        match pages.get_view(i) {
+            .Some(pg) => {
+                let pp = normalize_path(page_pretty_path(mut db, pg.clone())?)
+                if pp == norm {
+                    return Option.Some(handle_page(mut db, req, pg.id)?)
+                }
+            }
+            .None => {}
+        }
+    }
+    Option.None
+}
+
 fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
     let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
@@ -2881,17 +3059,15 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_install_get(req, pairs)
     }
 
-    if path == "/" {
+    if path == "/" || path == "/index.php" {
         if form_has(pairs, "rest_route") {
             return handle_rest(req, pairs, mut db, db_path)?
         }
         if method is .Get {
-            return handle_home(req, pairs, mut db)?
+            let skip = path == "/index.php" || has_forwarded_original(req)
+            return handle_home(req, pairs, mut db, skip)?
         }
         return not_found(req, mut db)?
-    }
-    if path == "/index.php" {
-        return handle_rest(req, pairs, mut db, db_path)?
     }
     if path.starts_with("/wp-content/uploads/") {
         if method is .Get {
@@ -3103,6 +3279,12 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     }
     if path == "/wp-admin/about.php" {
         return handle_about(req, mut db)?
+    }
+    if method is .Get && rewrite_enabled(mut db)? {
+        match rewrite_front_route(req, path, mut db)? {
+            .Some(res) => return res,
+            .None => {}
+        }
     }
     not_found(req, mut db)?
 }
