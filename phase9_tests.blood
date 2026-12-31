@@ -102,7 +102,7 @@ fn p9_login() -> str needs { http.App } {
     p9_cookie(r.headers, "wordpress_logged_in_bloodpress")
 }
 
-fn p9_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn p9_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let db = bsqlite.Database.open_rw(path)?
     defer db.close()
     reset_and_seed(mut db)?

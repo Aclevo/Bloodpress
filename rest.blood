@@ -919,7 +919,7 @@ fn rest_users(
     method: http.Method,
     auth: RestAuth,
     user: Option<User>,
-) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let is_json = is_json_req(req)
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let viewer: Option<User> = match auth {
@@ -1827,7 +1827,7 @@ pub fn handle_rest(
     pairs: Vec<(str, str)>,
     mut db: bsqlite.Database,
     db_path: str,
-) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
+) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let raw_route = form_get(pairs, "rest_route")
     let route = if raw_route.len() == 0u64 { "/" } else { raw_route.clone() }
     let inner_q = ""

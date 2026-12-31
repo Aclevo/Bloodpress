@@ -81,10 +81,43 @@ fn rv_id(body: str) -> i64 {
     }
 }
 
-fn rv_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn rv_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let db = bsqlite.Database.open_rw(path)?
     defer db.close()
     reset_and_seed(mut db)?
+}
+
+fn rv_legacy_hash(password: str) -> str {
+    let salt = "00112233445566778899aabbccddeeff0011223344556677"
+    let digest = std.crypto.blake2b_512(std.bytes.of_str("${salt}:${password}"))
+    "${salt}:${std.enc.hex_str(digest)}"
+}
+
+fn rv_set_admin_hash(path: str, stored: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    let _ = db.exec_params("UPDATE users SET user_pass = ? WHERE user_login = 'admin'", [pv_text(stored)])?
+    true
+}
+
+fn rv_admin_hash(path: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    match find_account(mut db, "admin")? {
+        .Some(acc) => acc.pass_hash.clone(),
+        .None => "",
+    }
+}
+
+fn rv_session_tokens(path: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    let tokens = Vec.new<str>()
+    for _ in 0..5u64 {
+        let token = create_session(mut db, 1i64, 3600i64)?
+        tokens.push(token)
+    }
+    tokens
 }
 
 test "review regressions security validation and rest edge cases" {
@@ -146,6 +179,61 @@ test "review regressions security validation and rest edge cases" {
             assert badtheme.status == 403
             let badplugin = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello-dolly/hello", cookie.clone())
             assert badplugin.status == 403
+        }
+    }
+}
+
+test "password hashing verification upgrade and token randomness" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bppw")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        rv_seed(db_path.clone())?
+
+        // New hashes use Argon2id with a stored cost marker and random salt.
+        let h1 = hash_password("correct horse")?
+        let h2 = hash_password("correct horse")?
+        assert(h1.starts_with("$$bp$$argon2id$$m=19456,t=2,p=1$$"))
+        assert(is_current_password_hash(h1.clone()))
+        assert(h1 != h2)
+        assert(verify_password(h1.clone(), "correct horse"))
+        assert(!verify_password(h1.clone(), "wrong horse"))
+        assert(!verify_password("not-a-hash", "anything"))
+
+        // Old BLAKE2b format still verifies.
+        let legacy = rv_legacy_hash("legacy secret")
+        assert(!is_current_password_hash(legacy.clone()))
+        assert(verify_password(legacy.clone(), "legacy secret"))
+        assert(!verify_password(legacy.clone(), "wrong secret"))
+
+        // Login with an old hash rejects the wrong password, accepts the right one,
+        // and upgrades the stored hash on success.
+        let legacy_admin = rv_legacy_hash("admin123")
+        assert(rv_set_admin_hash(db_path.clone(), legacy_admin.clone())?)
+        provide { Web.Live(db_path.clone()) } {
+            let bad = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", rv_form([("log", "admin"), ("pwd", "wrongpass")]))
+            assert(bad.status == 200 && rv_has(rv_body(bad), "is incorrect"))
+            let still_legacy = rv_admin_hash(db_path.clone())?
+            assert(!is_current_password_hash(still_legacy))
+            let good = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", rv_form([("log", "admin"), ("pwd", "admin123")]))
+            assert(good.status == 302)
+            let upgraded = rv_admin_hash(db_path.clone())?
+            assert(is_current_password_hash(upgraded.clone()))
+            assert(upgraded != legacy_admin)
+            assert(verify_password(upgraded, "admin123"))
+        }
+
+        // Session tokens are long, hex, and different for every call.
+        let tokens = rv_session_tokens(db_path.clone())?
+        assert(tokens.len() == 5u64)
+        for i in 0..tokens.len() {
+            let t = tokens.get_view(i) ?? ""
+            assert(t.len() == 48u64)
+            assert(std.enc.is_lower_hex(t))
+            for j in (i + 1u64)..tokens.len() {
+                let other = tokens.get_view(j) ?? ""
+                assert(t != other)
+            }
         }
     }
 }

@@ -210,21 +210,63 @@ pub fn date_input_value(utc: str) -> str {
     utc.clone()
 }
 
-fn random_token() -> str needs { std.sys.Clock } {
-    let ns = std.time.wall_ns()
-    let seed: u64 = if ns < 0i64 { 0u64 } else { ns.to_u64() }
-    let bytes = std.rand.stream_bytes(seed, 24u64)
+const PASSWORD_PREFIX: str = "$$bp$$argon2id$$m=19456,t=2,p=1$$"
+const PASSWORD_MEM_KIB: u32 = 19456u32
+const PASSWORD_ITERATIONS: u32 = 2u32
+const PASSWORD_PARALLELISM: u32 = 1u32
+const PASSWORD_SALT_LEN: u64 = 16u64
+const PASSWORD_HASH_LEN: u64 = 32u64
+
+fn random_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(24u64)?
     std.enc.hex_str(bytes.view_of())
 }
 
-pub fn hash_password(salt: str, password: str) -> str {
-    let data = "$salt:$password"
-    let digest = std.crypto.blake2b_512(std.bytes.of_str(data))
-    let hex = std.enc.hex_str(digest)
-    "$salt:$hex"
+pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let salt = std.sys.Random.bytes(PASSWORD_SALT_LEN)?
+    let computed = match try std.crypto.argon2id(std.bytes.of_str(password), salt.view_of(), PASSWORD_MEM_KIB, PASSWORD_ITERATIONS, PASSWORD_PARALLELISM, PASSWORD_HASH_LEN) {
+        .Ok(h) => h,
+        .Err(_) => fail std.os.Errno { code: std.os.EIO },
+    }
+    let salt_hex = std.enc.hex_str(salt.view_of())
+    let hash_hex = std.enc.hex_str(computed.view_of())
+    "${PASSWORD_PREFIX}${salt_hex}$$${hash_hex}"
+}
+
+pub fn is_current_password_hash(stored: str) -> bool {
+    stored.starts_with(PASSWORD_PREFIX)
+}
+
+fn verify_argon2id_password(stored: str, password: str) -> bool {
+    let rest = stored[PASSWORD_PREFIX.len()..].clone()
+    let parts = rest.split("$")
+    if parts.len() != 2u64 {
+        return false
+    }
+    let salt_hex = parts.get_view(0) ?? ""
+    let hash_hex = parts.get_view(1) ?? ""
+    if salt_hex.len() != PASSWORD_SALT_LEN * 2u64 || hash_hex.len() != PASSWORD_HASH_LEN * 2u64 {
+        return false
+    }
+    let salt = match try std.enc.hex_decode_vec(salt_hex.clone()) {
+        .Ok(v) => v,
+        .Err(_) => return false,
+    }
+    if salt.len() != PASSWORD_SALT_LEN {
+        return false
+    }
+    let computed = match try std.crypto.argon2id(std.bytes.of_str(password), salt.view_of(), PASSWORD_MEM_KIB, PASSWORD_ITERATIONS, PASSWORD_PARALLELISM, PASSWORD_HASH_LEN) {
+        .Ok(h) => h,
+        .Err(_) => return false,
+    }
+    let computed_hex = std.enc.hex_str(computed.view_of())
+    std.crypto.ct_eq(std.bytes.of_str(computed_hex), std.bytes.of_str(hash_hex.clone()))
 }
 
 pub fn verify_password(stored: str, password: str) -> bool {
+    if is_current_password_hash(stored) {
+        return verify_argon2id_password(stored, password)
+    }
     let parts = stored.split(":")
     if parts.len() != 2u64 {
         return false
@@ -232,7 +274,20 @@ pub fn verify_password(stored: str, password: str) -> bool {
     let salt = parts.get_view(0) ?? ""
     let hash = parts.get_view(1) ?? ""
     let digest = std.crypto.blake2b_512(std.bytes.of_str("${salt}:${password}"))
-    std.enc.hex_str(digest) == hash
+    let computed_hex = std.enc.hex_str(digest)
+    std.crypto.ct_eq(std.bytes.of_str(computed_hex), std.bytes.of_str(hash.clone()))
+}
+
+pub fn upgrade_password_if_needed(mut db: bsqlite.Database, id: i64, stored: str, password: str) -> bool needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    if is_current_password_hash(stored) {
+        return false
+    }
+    let hash = match try hash_password(password) {
+        .Ok(h) => h,
+        .Err(_) => return false,
+    }
+    let _ = db.exec_params("UPDATE users SET user_pass = ? WHERE id = ?", [pv_text(hash), pv_int(id)])?
+    true
 }
 
 pub fn sanitize_slug(input: str) -> str {
@@ -633,12 +688,11 @@ pub fn seed_default_content(mut db: bsqlite.Database) needs { std.sys.Fs, std.sy
     ()
 }
 
-pub fn seed(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+pub fn seed(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     seed_base_options(mut db)?
     let rs = db.query_params("SELECT id FROM users WHERE user_login = ?", [pv_text(ADMIN_LOGIN)])?
     if rs.is_empty() {
-        let salt = random_token()
-        let hash = hash_password(salt, ADMIN_PASSWORD)
+        let hash = hash_password(ADMIN_PASSWORD)?
         let _ = db.exec_params(
             "INSERT INTO users (user_login, user_email, user_pass, display_name, role, nickname) VALUES (?, ?, ?, ?, 'administrator', ?)",
             [pv_text(ADMIN_LOGIN), pv_text(ADMIN_EMAIL), pv_text(hash), pv_text("admin"), pv_text("admin")],
@@ -667,13 +721,12 @@ pub fn install_site(
     email: str,
     password: str,
     blog_public: str,
-) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     if count_users(mut db)? > 0i64 {
         return false
     }
     seed_base_options(mut db)?
-    let salt = random_token()
-    let hash = hash_password(salt, password)
+    let hash = hash_password(password)?
     let _ = db.exec_params(
         "INSERT INTO users (user_login, user_email, user_pass, display_name, role, nickname) VALUES (?, ?, ?, ?, 'administrator', ?)",
         [pv_text(login), pv_text(email), pv_text(hash), pv_text(login), pv_text(login)],
@@ -685,7 +738,7 @@ pub fn install_site(
     true
 }
 
-pub fn reset_and_seed(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+pub fn reset_and_seed(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     drop_schema(mut db)?
     create_schema(mut db)?
     seed(mut db)?
@@ -717,8 +770,8 @@ pub fn find_user(mut db: bsqlite.Database, id: i64) -> Option<User> needs { std.
     }
 }
 
-pub fn create_session(mut db: bsqlite.Database, user_id: i64, lifetime_secs: i64) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let token = random_token()
+pub fn create_session(mut db: bsqlite.Database, user_id: i64, lifetime_secs: i64) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let token = random_token()?
     let expires = now_secs() + lifetime_secs
     let _ = db.exec_params(
         "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
@@ -1539,9 +1592,8 @@ pub fn create_user(
     last_name: str,
     url: str,
     description: str,
-) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
-    let salt = random_token()
-    let hash = hash_password(salt, password)
+) -> i64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let hash = hash_password(password)?
     let _ = db.exec_params(
         "INSERT INTO users (user_login, user_email, user_pass, display_name, role, first_name, last_name, nickname, url, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
@@ -1627,12 +1679,11 @@ pub fn update_profile(
     }
 }
 
-pub fn update_user_password(mut db: bsqlite.Database, id: i64, password: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+pub fn update_user_password(mut db: bsqlite.Database, id: i64, password: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     match find_user(mut db, id)? {
         .None => false
         .Some(_) => {
-            let salt = random_token()
-            let hash = hash_password(salt, password)
+            let hash = hash_password(password)?
             let _ = db.exec_params("UPDATE users SET user_pass = ? WHERE id = ?", [pv_text(hash), pv_int(id)])?
             true
         }
@@ -1898,8 +1949,8 @@ pub fn open_db(path: str) -> Option<bsqlite.Database> needs { std.sys.Fs } {
     }
 }
 
-pub fn random_password() -> str needs { std.sys.Clock } {
-    let tok = random_token()
+pub fn random_password() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let tok = random_token()?
     tok[0..16].clone()
 }
 

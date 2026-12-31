@@ -49,7 +49,7 @@ fn p7_form(fields: Vec<(str, str)>) -> str {
     out
 }
 
-fn p7_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn p7_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let db = bsqlite.Database.open_rw(path)?
     defer db.close()
     reset_and_seed(mut db)?

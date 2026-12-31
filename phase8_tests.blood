@@ -85,7 +85,7 @@ fn p8_contains(hay: str, needle: str) -> bool {
     p8_index(hay, needle) >= 0i64
 }
 
-fn p8_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn p8_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let db = bsqlite.Database.open_rw(path)?
     defer db.close()
     reset_and_seed(mut db)?

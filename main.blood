@@ -381,7 +381,7 @@ fn handle_login_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     html_response(200, render_login_ex(site, "", false, notice, redirect_to, show_reg))
 }
 
-fn handle_login_post(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_login_post(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let site = site_title(mut db)?
     let ident = form_get(pairs, "log")
     if ident.len() == 0u64 {
@@ -403,6 +403,7 @@ fn handle_login_post(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.R
     match account {
         .Some(acc) => {
             if verify_password(acc.pass_hash, pwd) {
+                let _ = upgrade_password_if_needed(mut db, acc.user.id, acc.pass_hash.clone(), pwd.clone())?
                 let remember = form_get(pairs, "rememberme").len() > 0u64
                 let lifetime = if remember { REMEMBER_LIFETIME } else { SESSION_LIFETIME }
                 let token = create_session(mut db, acc.user.id, lifetime)?
@@ -1010,7 +1011,7 @@ fn handle_user_new_get(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     html_response(200, render_user_new(site, user, nv, data, ""))
 }
 
-fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "list_users") {
@@ -1069,7 +1070,7 @@ fn handle_profile_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
     html_response(200, render_profile(site, user, nv, success, errors))
 }
 
-fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "profile") {
@@ -2757,14 +2758,19 @@ fn xmlrpc_methods() -> Vec<str> {
     ].to_vec()
 }
 
-fn xmlrpc_auth_ok(mut db: bsqlite.Database, user: str, pass: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn xmlrpc_auth_ok(mut db: bsqlite.Database, user: str, pass: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error } {
     let users = list_users(mut db, "")?
     for i in 0..users.len() {
         match users.get_view(i) {
             .Some(ur) => {
                 if (ur.user.login == user || ur.user.email == user) {
                     match find_account(mut db, ur.user.login.clone())? {
-                        .Some(acc) => { if verify_password(acc.pass_hash, pass) { return true } }
+                        .Some(acc) => {
+                            if verify_password(acc.pass_hash, pass) {
+                                let _ = upgrade_password_if_needed(mut db, acc.user.id, acc.pass_hash.clone(), pass.clone())?
+                                return true
+                            }
+                        }
                         .None => {}
                     }
                 }
@@ -2775,7 +2781,7 @@ fn xmlrpc_auth_ok(mut db: bsqlite.Database, user: str, pass: str) -> bool needs 
     false
 }
 
-fn handle_xmlrpc(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_xmlrpc(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error } {
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let method = xml_tag(body, "methodName")
     if method == "system.listMethods" {
@@ -2861,7 +2867,7 @@ fn render_install_step(language: str, mut db: bsqlite.Database) -> http.Response
     html_response(200, render_install_details(language, default_title, "", "", ""))
 }
 
-fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let step = form_get(pairs, "step")
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let bpairs = http.Form.parse(body)
@@ -2890,7 +2896,7 @@ fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlit
         return html_response(200, render_install_details(language, title, user_name, email, error))
     }
     let generated = p1.len() == 0u64
-    let password = if generated { random_password() } else { p1.clone() }
+    let password = if generated { random_password()? } else { p1.clone() }
     let public_val = if discourage { "0" } else { "1" }
     let installed = install_site(mut db, title.trim(), user_name.trim(), email.trim(), password.clone(), public_val)?
     if !installed {
@@ -2909,7 +2915,7 @@ fn handle_install_get(req: http.Request, pairs: Vec<(str, str)>) -> http.Respons
     html_response(200, render_install_language())
 }
 
-fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
+fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
     let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
     let pairs = http.Form.parse(query)
@@ -3173,7 +3179,7 @@ fn add_common_headers(move res: http.Response, host: str) -> http.Response {
         .with_added_header("X-Content-Type-Options", "nosniff")
 }
 
-layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock } {
+layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/*rest", 1)?
         b.add(.Post, "/*rest", 2, http.RoutePolicy { max_body: Option.Some(4194304u64) })?
@@ -3190,7 +3196,7 @@ layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock } 
     }
 }
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict, bsqlite.Error } {
+pub fn main() fails { std.sys.IoError, http.RouteConflict, bsqlite.Error, std.os.Errno } {
     provide { std.sys.Host } {
         let args = std.os.args()
         let cmd = if args.len() > 0u64 { args[0].clone() } else { "serve" }
