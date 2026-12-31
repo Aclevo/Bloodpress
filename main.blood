@@ -2875,21 +2875,340 @@ fn xml_tag(body: str, tag: str) -> str {
     raw
 }
 
-fn xml_values(body: str, inner_tag: str) -> Vec<str> {
-    let open = "<${inner_tag}>"
-    let close = "</${inner_tag}>"
-    let out: Vec<str> = Vec.new()
+struct XrVal {
+    kind: str,
+    s: str,
+    n: i64,
+    b: bool,
+    items: Vec<XrVal>,
+    keys: Vec<str>,
+    vals: Vec<XrVal>,
+}
+
+struct XrResult {
+    fault: bool,
+    code: i64,
+    message: str,
+    value: str,
+}
+
+fn xr_str(s: str) -> XrVal {
+    XrVal { kind: "string", s: s.clone(), n: 0i64, b: false, items: Vec.new(), keys: Vec.new(), vals: Vec.new() }
+}
+
+fn xr_int(n: i64) -> XrVal {
+    XrVal { kind: "int", s: "", n: n, b: false, items: Vec.new(), keys: Vec.new(), vals: Vec.new() }
+}
+
+fn xr_ok(value: str) -> XrResult {
+    XrResult { fault: false, code: 0i64, message: "", value: value.clone() }
+}
+
+fn xr_err(code: i64, message: str) -> XrResult {
+    XrResult { fault: true, code: code, message: message.clone(), value: "" }
+}
+
+fn xr_is_ws(b: u8) -> bool {
+    b == ' ' || b == '\n' || b == '\r' || b == '\t'
+}
+
+fn xr_skip_ws(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && xr_is_ws(s.byte(i)) {
+        i += 1
+    }
+    i
+}
+
+fn xr_starts(s: str, pos: u64, prefix: str) -> bool {
+    if pos + prefix.len() > s.len() { return false }
+    if prefix.len() == 0u64 { return true }
+    let i = 0u64
+    while i < prefix.len() {
+        if s.byte(pos + i) != prefix.byte(i) { return false }
+        i += 1
+    }
+    true
+}
+
+fn xr_find_from(s: str, needle: str, from: u64) -> Option<u64> {
+    if from >= s.len() { return Option.None }
+    let rem = s[from..]
+    match try rem.find(needle) {
+        .Ok(k) => Option.Some(from + k),
+        .Err(_) => Option.None,
+    }
+}
+
+fn xr_unescape(s: str) -> str {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#039;", "'").replace("&amp;", "&")
+}
+
+fn xr_tag_text(s: str, p: u64, tag: str) -> (str, u64) {
+    let .Some(gt) = xr_find_from(s, ">", p) else { return ("", p) }
+    let cstart = gt + 1u64
+    let close = "</${tag}>"
+    let .Some(cend) = xr_find_from(s, close.clone(), cstart) else { return ("", p) }
+    let raw = s[cstart..cend].clone()
+    let after = cend + close.len()
+    if raw.starts_with("<![CDATA[") && raw.ends_with("]]>") && raw.len() >= 12u64 {
+        return (raw[9..raw.len() - 3u64].clone(), after)
+    }
+    (xr_unescape(raw), after)
+}
+
+fn xr_finish_value(s: str, after_inner: u64) -> u64 {
+    match xr_find_from(s, "</value>", after_inner) {
+        .Some(v) => v + 8u64,
+        .None => after_inner,
+    }
+}
+
+fn xr_parse_value(s: str, start: u64) -> (XrVal, u64) {
+    let pos = xr_skip_ws(s, start)
+    if xr_starts(s, pos, "<value/>") {
+        return (xr_str(""), pos + 8u64)
+    }
+    if !xr_starts(s, pos, "<value>") {
+        return (xr_str(""), pos)
+    }
+    let p = xr_skip_ws(s, pos + 7u64)
+    if p >= s.len() {
+        return (xr_str(""), p)
+    }
+    if xr_starts(s, p, "<struct>") {
+        let keys: Vec<str> = Vec.new()
+        let vals: Vec<XrVal> = Vec.new()
+        let q0 = p + 8u64
+        let q = q0
+        loop {
+            q = xr_skip_ws(s, q)
+            if q >= s.len() { break }
+            if xr_starts(s, q, "</struct>") {
+                q += 9u64
+                break
+            }
+            if xr_starts(s, q, "<member>") { q += 8u64 }
+            let .Some(nidx) = xr_find_from(s, "<name>", q) else { break }
+            let (name, after_name) = xr_tag_text(s, nidx, "name")
+            let .Some(vpos) = xr_find_from(s, "<value", after_name) else { break }
+            let (val, after_val) = xr_parse_value(s, vpos)
+            keys.push(name)
+            vals.push(val)
+            let .Some(mend) = xr_find_from(s, "</member>", after_val) else { break }
+            q = mend + 9u64
+        }
+        let after = xr_finish_value(s, q)
+        let out = XrVal { kind: "struct", s: "", n: 0i64, b: false, items: Vec.new(), keys: keys, vals: vals }
+        return (out, after)
+    }
+    if xr_starts(s, p, "<array>") {
+        let items: Vec<XrVal> = Vec.new()
+        let .Some(dp) = xr_find_from(s, "<data>", p) else {
+            return (xr_str(""), xr_finish_value(s, p))
+        }
+        let q0 = dp + 6u64
+        let q = q0
+        loop {
+            q = xr_skip_ws(s, q)
+            if q >= s.len() { break }
+            if xr_starts(s, q, "</data>") {
+                q += 7u64
+                break
+            }
+            if xr_starts(s, q, "<value>") || xr_starts(s, q, "<value/>") {
+                let (val, after_val) = xr_parse_value(s, q)
+                items.push(val)
+                q = after_val
+            } else {
+                let .Some(nx) = xr_find_from(s, "<value", q) else { break }
+                q = nx
+            }
+        }
+        let after = xr_finish_value(s, q)
+        let out = XrVal { kind: "array", s: "", n: 0i64, b: false, items: items, keys: Vec.new(), vals: Vec.new() }
+        return (out, after)
+    }
+    if xr_starts(s, p, "<string>") {
+        let (txt, after_inner) = xr_tag_text(s, p, "string")
+        return (xr_str(txt), xr_finish_value(s, after_inner))
+    }
+    if xr_starts(s, p, "<int>") || xr_starts(s, p, "<i4>") {
+        let tag = if xr_starts(s, p, "<int>") { "int" } else { "i4" }
+        let (txt, after_inner) = xr_tag_text(s, p, tag)
+        return (xr_int(parse_uint(txt)), xr_finish_value(s, after_inner))
+    }
+    if xr_starts(s, p, "<boolean>") {
+        let (txt, after_inner) = xr_tag_text(s, p, "boolean")
+        let b = txt.trim() == "1" || std.text.ascii_lower_str(txt.trim()) == "true"
+        let out = XrVal { kind: "bool", s: txt, n: if b { 1i64 } else { 0i64 }, b: b, items: Vec.new(), keys: Vec.new(), vals: Vec.new() }
+        return (out, xr_finish_value(s, after_inner))
+    }
+    if xr_starts(s, p, "<double>") {
+        let (txt, after_inner) = xr_tag_text(s, p, "double")
+        let out = XrVal { kind: "string", s: txt, n: 0i64, b: false, items: Vec.new(), keys: Vec.new(), vals: Vec.new() }
+        return (out, xr_finish_value(s, after_inner))
+    }
+    if xr_starts(s, p, "<dateTime.iso8601>") {
+        let (txt, after_inner) = xr_tag_text(s, p, "dateTime.iso8601")
+        let out = XrVal { kind: "string", s: txt, n: 0i64, b: false, items: Vec.new(), keys: Vec.new(), vals: Vec.new() }
+        return (out, xr_finish_value(s, after_inner))
+    }
+    if xr_starts(s, p, "<base64>") {
+        let (txt, after_inner) = xr_tag_text(s, p, "base64")
+        let out = XrVal { kind: "base64", s: txt, n: 0i64, b: false, items: Vec.new(), keys: Vec.new(), vals: Vec.new() }
+        return (out, xr_finish_value(s, after_inner))
+    }
+    if xr_starts(s, p, "<nil/>") {
+        let out = XrVal { kind: "nil", s: "", n: 0i64, b: false, items: Vec.new(), keys: Vec.new(), vals: Vec.new() }
+        return (out, xr_finish_value(s, p + 6u64))
+    }
+    let .Some(ve) = xr_find_from(s, "</value>", p) else {
+        return (xr_str(""), p)
+    }
+    let raw = s[p..ve].trim().clone()
+    (xr_str(xr_unescape(raw)), ve + 8u64)
+}
+
+fn xr_parse_params(body: str) -> Vec<XrVal> {
+    let out: Vec<XrVal> = Vec.new()
     let pos = 0u64
     loop {
-        let rem = body[pos..]
-        let a = match try rem.find(open) { .Ok(k) => k, .Err(_) => break }
-        let after = rem[a + open.len()..]
-        let b = match try after.find(close) { .Ok(k) => k, .Err(_) => break }
-        out.push(after[0..b].trim().clone())
-        pos = pos + a + open.len() + b + close.len()
-        if pos >= body.len() { break }
+        let .Some(pi) = xr_find_from(body, "<param>", pos) else { break }
+        let .Some(vi) = xr_find_from(body, "<value", pi + 7u64) else { break }
+        let (val, after_val) = xr_parse_value(body, vi)
+        out.push(val)
+        pos = after_val
     }
     out
+}
+
+fn xr_arg(params: Vec<XrVal>, i: u64) -> XrVal {
+    if i < params.len() {
+        params[i].clone()
+    } else {
+        xr_str("")
+    }
+}
+
+fn xr_s(v: XrVal) -> str {
+    if v.kind == "string" || v.kind == "base64" {
+        return v.s.clone()
+    }
+    if v.kind == "int" || v.kind == "bool" {
+        return "${v.n}"
+    }
+    v.s.clone()
+}
+
+fn xr_i(v: XrVal) -> i64 {
+    if v.kind == "int" || v.kind == "bool" {
+        return v.n
+    }
+    parse_uint(v.s.clone())
+}
+
+fn xr_b(v: XrVal) -> bool {
+    if v.kind == "bool" {
+        return v.b
+    }
+    if v.kind == "int" {
+        return v.n != 0i64
+    }
+    let t = std.text.ascii_lower_str(v.s.trim())
+    t == "1" || t == "true"
+}
+
+fn xr_field(v: XrVal, key: str) -> Option<XrVal> {
+    if v.kind != "struct" {
+        return Option.None
+    }
+    for i in 0..v.keys.len() {
+        if v.keys[i] == key {
+            return Option.Some(v.vals[i].clone())
+        }
+    }
+    Option.None
+}
+
+fn xr_field_s(v: XrVal, key: str, fallback: str) -> str {
+    match xr_field(v, key) {
+        .Some(x) => xr_s(x),
+        .None => fallback,
+    }
+}
+
+fn xr_first_s(v: XrVal, keys: Vec<str>, fallback: str) -> str {
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        for j in 0..v.keys.len() {
+            if v.keys[j] == k {
+                let s = xr_s(v.vals[j].clone())
+                if s.len() > 0u64 { return s }
+            }
+        }
+    }
+    fallback.clone()
+}
+
+fn xr_vs(s: str) -> str {
+    "<string>${xmlrpc_escape(s)}</string>"
+}
+
+fn xr_vi(n: i64) -> str {
+    "<int>${n}</int>"
+}
+
+fn xr_vb(b: bool) -> str {
+    if b {
+        "<boolean>1</boolean>"
+    } else {
+        "<boolean>0</boolean>"
+    }
+}
+
+fn xr_vdt(s: str) -> str {
+    "<dateTime.iso8601>${xmlrpc_escape(s)}</dateTime.iso8601>"
+}
+
+fn xr_va(items: Vec<str>) -> str {
+    let out = "<array><data>"
+    for i in 0..items.len() {
+        out.push("<value>${items[i]}</value>")
+    }
+    out.push("</data></array>")
+    out
+}
+
+fn xr_vstruct(keys: Vec<str>, vals: Vec<str>) -> str {
+    let out = "<struct>"
+    for i in 0..keys.len() {
+        out.push("<member><name>${xmlrpc_escape(keys[i])}</name><value>${vals[i]}</value></member>")
+    }
+    out.push("</struct>")
+    out
+}
+
+fn xr_fault_value(code: i64, msg: str) -> str {
+    xr_vstruct(["faultCode", "faultString"].to_vec(), [xr_vi(code), xr_vs(msg)].to_vec())
+}
+
+fn xr_date(utc: str) -> str {
+    if utc.len() >= 19u64 {
+        return "${utc[0..4]}${utc[5..7]}${utc[8..10]}T${utc[11..13]}:${utc[14..16]}:${utc[17..19]}"
+    }
+    utc.clone()
+}
+
+fn xr_parse_date(raw: str, fallback: str) -> str needs { std.sys.Clock } {
+    let t = raw.trim().clone()
+    if t.len() >= 19u64 {
+        return t[0..19].clone().replace("T", " ").clone()
+    }
+    if t.len() > 0u64 {
+        return normalize_date(t)
+    }
+    fallback.clone()
 }
 
 fn xmlrpc_fault(code: i64, msg: str) -> http.Response {
@@ -2904,122 +3223,1205 @@ fn xmlrpc_response(value_xml: str) -> http.Response {
 
 fn xmlrpc_methods() -> Vec<str> {
     [
-        "system.multicall", "system.listMethods", "system.getCapabilities", "system.describeMethods",
+        "system.multicall", "system.listMethods", "system.getCapabilities",
         "demo.addTwoNumbers", "demo.sayHello",
-        "pingback.ping", "pingback.extensions.getPingbacks",
-        "blogger.getUsersBlogs", "blogger.getUserInfo", "blogger.getRecentPosts", "blogger.getPost",
-        "blogger.getRecentComments", "blogger.getComment", "blogger.deletePost", "blogger.editPost",
-        "blogger.newPost", "blogger.getCategories", "blogger.getTags", "blogger.getTemplate",
-        "metaWeblog.getPost", "metaWeblog.newPost", "metaWeblog.editPost", "metaWeblog.deletePost",
-        "metaWeblog.getCategories", "metaWeblog.getRecentPosts", "metaWeblog.getTags", "metaWeblog.newMediaObject",
-        "metaWeblog.getMediaObject", "metaWeblog.getPostStatusList", "metaWeblog.getPage", "metaWeblog.getPages",
-        "metaWeblog.newPage", "metaWeblog.editPage", "metaWeblog.deletePage", "metaWeblog.getPageStatusList",
-        "metaWeblog.getPageTemplates", "metaWeblog.getCommentStatusList", "metaWeblog.getTrackbackPings", "metaWeblog.getRecentPostTitles",
-        "mt.getRecentPostTitles", "mt.getCategoryList", "mt.getPostCategories", "mt.setPostCategories",
-        "mt.getTrackbackPings", "mt.publishPost", "mt.supportedMethods", "mt.supportedTextFilters",
-        "mt.getRecentPosts", "mt.getPost", "mt.getComment", "mt.getComments",
-        "wp.getUsersBlogs", "wp.getPost", "wp.getPosts", "wp.newPost",
-        "wp.editPost", "wp.deletePost", "wp.getPostType", "wp.getPostTypes",
-        "wp.getPostFormats", "wp.getPostStatusList", "wp.getPage", "wp.getPages",
-        "wp.newPage", "wp.editPage", "wp.deletePage", "wp.getPageStatusList",
-        "wp.getPageTemplates", "wp.getOptions", "wp.setOptions", "wp.getCommentCount",
-        "wp.getComment", "wp.getComments", "wp.newComment", "wp.editComment",
-        "wp.deleteComment", "wp.getCommentStatusList", "wp.getMediaItem", "wp.getMediaLibrary",
+        "pingback.extensions.getPingbacks", "pingback.ping",
+        "mt.publishPost", "mt.getTrackbackPings", "mt.supportedTextFilters", "mt.supportedMethods",
+        "mt.setPostCategories", "mt.getPostCategories", "mt.getRecentPostTitles", "mt.getCategoryList",
+        "metaWeblog.getUsersBlogs", "metaWeblog.deletePost", "metaWeblog.newMediaObject",
+        "metaWeblog.getCategories", "metaWeblog.getRecentPosts", "metaWeblog.getPost",
+        "metaWeblog.editPost", "metaWeblog.newPost",
+        "blogger.deletePost", "blogger.editPost", "blogger.newPost", "blogger.getRecentPosts",
+        "blogger.getPost", "blogger.getUserInfo", "blogger.getUsersBlogs",
+        "wp.restoreRevision", "wp.getRevisions", "wp.getPostTypes", "wp.getPostType",
+        "wp.getPostFormats", "wp.getMediaLibrary", "wp.getMediaItem", "wp.getCommentStatusList",
+        "wp.newComment", "wp.editComment", "wp.deleteComment", "wp.getComments", "wp.getComment",
+        "wp.setOptions", "wp.getOptions", "wp.getPageTemplates", "wp.getPageStatusList",
+        "wp.getPostStatusList", "wp.getCommentCount", "wp.deleteFile", "wp.uploadFile",
+        "wp.suggestCategories", "wp.deleteCategory", "wp.newCategory", "wp.getTags",
+        "wp.getCategories", "wp.getAuthors", "wp.getPageList", "wp.editPage", "wp.deletePage",
+        "wp.newPage", "wp.getPages", "wp.getPage", "wp.editProfile", "wp.getProfile",
+        "wp.getUsers", "wp.getUser", "wp.getTaxonomies", "wp.getTaxonomy", "wp.getTerms",
+        "wp.getTerm", "wp.deleteTerm", "wp.editTerm", "wp.newTerm", "wp.getPosts", "wp.getPost",
+        "wp.deletePost", "wp.editPost", "wp.newPost", "wp.getUsersBlogs",
     ].to_vec()
 }
 
-fn xmlrpc_auth_ok(mut db: bsqlite.Database, user: str, pass: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error } {
-    let users = list_users(mut db, "")?
-    for i in 0..users.len() {
-        match users.get_view(i) {
-            .Some(ur) => {
-                if (ur.user.login == user || ur.user.email == user) {
-                    match find_account(mut db, ur.user.login.clone())? {
-                        .Some(acc) => {
-                            if verify_password(acc.pass_hash, pass) {
-                                let _ = upgrade_password_if_needed(mut db, acc.user.id, acc.pass_hash.clone(), pass.clone())?
-                                return true
-                            }
-                        }
-                        .None => {}
-                    }
-                }
-            }
-            .None => {}
-        }
+fn xmlrpc_listed(method: str) -> bool {
+    let ms = xmlrpc_methods()
+    for i in 0..ms.len() {
+        if ms[i] == method { return true }
     }
     false
 }
 
-fn handle_xmlrpc(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error } {
-    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
-    let method = xml_tag(body, "methodName")
-    if method == "system.listMethods" {
-        let ms = xmlrpc_methods()
-        let arr = "<array><data>"
-        for i in 0..ms.len() {
-            arr.push("<value><string>${xmlrpc_escape(ms[i])}</string></value>")
+fn xmlrpc_auth_indices(method: str) -> (u64, u64) {
+    if method == "wp.getUsersBlogs" {
+        return (0u64, 1u64)
+    }
+    if method == "blogger.getUsersBlogs" || method == "metaWeblog.getUsersBlogs" || method == "blogger.getUserInfo" {
+        return (1u64, 2u64)
+    }
+    if method == "metaWeblog.getPost" || method == "metaWeblog.newPost" || method == "metaWeblog.editPost" || method == "metaWeblog.newMediaObject" || method == "mt.getRecentPostTitles" || method == "mt.getCategoryList" || method == "mt.publishPost" {
+        return (1u64, 2u64)
+    }
+    if method == "metaWeblog.deletePost" || method == "blogger.getPost" || method == "blogger.getRecentPosts" || method == "blogger.deletePost" || method == "blogger.editPost" || method == "blogger.newPost" || method == "mt.getPostCategories" || method == "mt.setPostCategories" {
+        return (2u64, 3u64)
+    }
+    if method == "wp.getPage" || method == "wp.getComment" || method == "wp.getUser" || method == "wp.editPage" {
+        return (2u64, 3u64)
+    }
+    (1u64, 2u64)
+}
+
+fn xmlrpc_user(mut db: bsqlite.Database, user: str, pass: str) -> Option<User> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error } {
+    match find_account(mut db, user)? {
+        .Some(acc) => {
+            if verify_password(acc.pass_hash.clone(), pass) {
+                let _ = upgrade_password_if_needed(mut db, acc.user.id, acc.pass_hash.clone(), pass)? 
+                Option.Some(acc.user)
+            } else {
+                Option.None
+            }
         }
-        arr.push("</data></array>")
-        return xmlrpc_response(arr)
+        .None => Option.None,
+    }
+}
+
+fn xr_wp_post(mut db: bsqlite.Database, p: Post) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let keys = ["post_id", "post_title", "post_date", "post_date_gmt", "post_modified", "post_modified_gmt", "post_status", "post_type", "post_name", "post_password", "post_parent", "post_excerpt", "post_content", "post_author", "post_format", "post_thumbnail", "comment_status", "ping_status", "sticky"].to_vec()
+    let vals = [
+        xr_vi(p.id), xr_vs(p.title.clone()), xr_vdt(xr_date(p.date_utc.clone())), xr_vdt(xr_date(p.date_utc.clone())),
+        xr_vdt(xr_date(p.modified_utc.clone())), xr_vdt(xr_date(p.modified_utc.clone())), xr_vs(p.status.clone()),
+        xr_vs(p.post_type.clone()), xr_vs(p.slug.clone()), xr_vs(p.password.clone()), xr_vi(p.parent_id),
+        xr_vs(p.excerpt.clone()), xr_vs(p.content.clone()), xr_vs("${p.author_id}"), xr_vs(p.format.clone()),
+        xr_vi(p.featured_media), xr_vs(p.comment_status.clone()), xr_vs(p.ping_status.clone()), xr_vb(p.sticky != 0i64),
+    ].to_vec()
+    xr_vstruct(keys, vals)
+}
+
+fn xr_mw_post(mut db: bsqlite.Database, p: Post) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let link = post_permalink(mut db, p.clone())?
+    let cats: Vec<str> = Vec.new()
+    if p.category_id > 0i64 {
+        match get_category(mut db, p.category_id)? {
+            .Some(c) => cats.push(xr_vs(c.name)),
+            .None => {}
+        }
+    }
+    let tags = tags_csv(mut db, p.id)?
+    let keys = ["postid", "title", "link", "permaLink", "userid", "dateCreated", "description", "content", "excerpt", "categories", "mt_keywords", "wp_slug", "wp_password", "post_status", "post_type"].to_vec()
+    let vals = [
+        xr_vs("${p.id}"), xr_vs(p.title.clone()), xr_vs(link.clone()), xr_vs(link.clone()), xr_vs("${p.author_id}"),
+        xr_vdt(xr_date(p.date_utc.clone())), xr_vs(p.content.clone()), xr_vs(p.content.clone()), xr_vs(p.excerpt.clone()),
+        xr_va(cats), xr_vs(tags), xr_vs(p.slug.clone()), xr_vs(p.password.clone()), xr_vs(p.status.clone()), xr_vs(p.post_type.clone()),
+    ].to_vec()
+    xr_vstruct(keys, vals)
+}
+
+fn xr_comment_struct(c: Comment) -> str {
+    let keys = ["comment_id", "comment_post_id", "comment_author", "comment_author_email", "comment_author_url", "comment_author_ip", "comment_date", "comment_date_gmt", "comment_content", "comment_approved", "comment_parent", "user_id", "comment_type"].to_vec()
+    let vals = [
+        xr_vs("${c.id}"), xr_vs("${c.post_id}"), xr_vs(c.author.clone()), xr_vs(c.email.clone()), xr_vs(c.url.clone()), xr_vs(""),
+        xr_vdt(xr_date(c.date_utc.clone())), xr_vdt(xr_date(c.date_utc.clone())), xr_vs(c.content.clone()), xr_vs(c.approved.clone()),
+        xr_vs("${c.parent}"), xr_vs("${c.user_id}"), xr_vs(c.comment_type.clone()),
+    ].to_vec()
+    xr_vstruct(keys, vals)
+}
+
+fn xr_user_struct(u: User) -> str {
+    let keys = ["user_id", "user_login", "user_email", "display_name", "role", "first_name", "last_name", "nickname", "url", "description"].to_vec()
+    let vals = [
+        xr_vs("${u.id}"), xr_vs(u.login.clone()), xr_vs(u.email.clone()), xr_vs(u.display_name.clone()), xr_vs(u.role.clone()),
+        xr_vs(u.first_name.clone()), xr_vs(u.last_name.clone()), xr_vs(u.nickname.clone()), xr_vs(u.url.clone()), xr_vs(u.description.clone()),
+    ].to_vec()
+    xr_vstruct(keys, vals)
+}
+
+fn xr_term_struct(t: Term, taxonomy: str) -> str {
+    let keys = ["term_id", "term_group", "term_taxonomy_id", "taxonomy", "description", "parent", "count", "name", "slug"].to_vec()
+    let vals = [
+        xr_vs("${t.id}"), xr_vs("0"), xr_vs("${t.id}"), xr_vs(taxonomy), xr_vs(t.description.clone()), xr_vs("${t.parent_id}"),
+        xr_vs("${t.count}"), xr_vs(t.name.clone()), xr_vs(t.slug.clone()),
+    ].to_vec()
+    xr_vstruct(keys, vals)
+}
+
+fn xr_cat_struct(t: Term) -> str {
+    xr_vstruct(
+        ["categoryId", "parentId", "categoryName", "categoryDescription", "categoryHtml", "categorySlug"].to_vec(),
+        [xr_vs("${t.id}"), xr_vs("${t.parent_id}"), xr_vs(t.name.clone()), xr_vs(t.description.clone()), xr_vs(t.name.clone()), xr_vs(t.slug.clone())].to_vec(),
+    )
+}
+
+fn xr_media_struct(mut db: bsqlite.Database, a: Attachment) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let link = "${home}/?attachment_id=${a.id}"
+    let file_url = "${home}/wp-content/uploads/${a.file}"
+    let keys = ["attachment_id", "date_created_gmt", "parent", "link", "title", "caption", "description", "type", "mime_type", "file", "url", "author"].to_vec()
+    let vals = [
+        xr_vs("${a.id}"), xr_vdt(xr_date(a.date_utc.clone())), xr_vs("${a.parent_id}"), xr_vs(link),
+        xr_vs(a.title.clone()), xr_vs(a.caption.clone()), xr_vs(a.caption.clone()), xr_vs(a.mime.clone()),
+        xr_vs(a.mime.clone()), xr_vs(a.file.clone()), xr_vs(file_url), xr_vs("${a.author_id}"),
+    ].to_vec()
+    xr_vstruct(keys, vals)
+}
+
+fn xmlrpc_blog_struct(mut db: bsqlite.Database, user: User, with_admin: bool) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let site = site_title(mut db)?
+    let keys: Vec<str> = Vec.new()
+    let vals: Vec<str> = Vec.new()
+    if with_admin {
+        keys.push("isAdmin")
+        vals.push(xr_vb(user.role == "administrator"))
+        keys.push("url")
+        vals.push(xr_vs(home.clone()))
+        keys.push("blogid")
+        vals.push(xr_vs("1"))
+        keys.push("blogName")
+        vals.push(xr_vs(site.clone()))
+        keys.push("xmlrpc")
+        vals.push(xr_vs("${home}/xmlrpc.php"))
+    } else {
+        keys.push("blogid")
+        vals.push(xr_vs("1"))
+        keys.push("blogName")
+        vals.push(xr_vs(site.clone()))
+        keys.push("url")
+        vals.push(xr_vs(home.clone()))
+    }
+    xr_vstruct(keys, vals)
+}
+
+fn xmlrpc_blog_array(mut db: bsqlite.Database, user: User, with_admin: bool) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let items: Vec<str> = Vec.new()
+    items.push(xmlrpc_blog_struct(mut db, user, with_admin)?)
+    xr_va(items)
+}
+
+fn xr_limit_posts(posts: Vec<Post>, offset: i64, number: i64) -> Vec<Post> {
+    let out: Vec<Post> = Vec.new()
+    let start = if offset > 0i64 { offset.to_u64() } else { 0u64 }
+    let maxn = if number < 0i64 { 0i64 } else { number }
+    let i = start
+    while i < posts.len() {
+        if maxn > 0i64 && out.len().to_i64() >= maxn { break }
+        out.push(posts[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+fn xr_find_cat_by_name(mut db: bsqlite.Database, name: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let cats = list_categories(mut db)?
+    for i in 0..cats.len() {
+        if cats[i].name == name { return cats[i].id }
+    }
+    0i64
+}
+
+fn xr_content_cat(mut db: bsqlite.Database, content: XrVal) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    match xr_field(content.clone(), "post_category") {
+        .Some(a) => {
+            if a.kind == "array" && a.items.len() > 0u64 {
+                let id = xr_i(a.items[0].clone())
+                if category_exists(mut db, id)? { return id }
+            } else if a.kind != "array" {
+                let id = xr_i(a.clone())
+                if category_exists(mut db, id)? { return id }
+            }
+        }
+        .None => {}
+    }
+    match xr_field(content.clone(), "terms") {
+        .Some(t) => {
+            match xr_field(t, "category") {
+                .Some(a) => {
+                    if a.kind == "array" && a.items.len() > 0u64 {
+                        let x = a.items[0].clone()
+                        let id = xr_i(x.clone())
+                        if id > 0i64 && category_exists(mut db, id)? { return id }
+                        let found = xr_find_cat_by_name(mut db, xr_s(x))?
+                        if found > 0i64 { return found }
+                    }
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    match xr_field(content.clone(), "categories") {
+        .Some(a) => {
+            if a.kind == "array" && a.items.len() > 0u64 {
+                let found = xr_find_cat_by_name(mut db, xr_s(a.items[0].clone()))?
+                if found > 0i64 { return found }
+            }
+        }
+        .None => {}
+    }
+    -1i64
+}
+
+fn xr_content_tags(content: XrVal) -> str {
+    let kw = xr_first_s(content.clone(), ["mt_keywords", "tags"].to_vec(), "")
+    if kw.len() > 0u64 { return kw }
+    match xr_field(content.clone(), "terms") {
+        .Some(t) => {
+            match xr_field(t, "post_tag") {
+                .Some(a) => {
+                    if a.kind == "array" {
+                        let out = ""
+                        for i in 0..a.items.len() {
+                            if out.len() > 0u64 { out.push(", ") }
+                            out.push(xr_s(a.items[i].clone()))
+                        }
+                        if out.len() > 0u64 { return out }
+                    }
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    ""
+}
+
+fn xr_new_content(mut db: bsqlite.Database, content: XrVal, post_type: str, author_id: i64, default_status: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let title = xr_first_s(content.clone(), ["post_title", "title"].to_vec(), "")
+    let body = xr_first_s(content.clone(), ["post_content", "description", "content"].to_vec(), "")
+    let excerpt = xr_first_s(content.clone(), ["post_excerpt", "excerpt"].to_vec(), "")
+    let slug = xr_first_s(content.clone(), ["post_name", "wp_slug", "slug"].to_vec(), "")
+    let status_in = xr_first_s(content.clone(), ["post_status"].to_vec(), default_status.clone())
+    let status = if is_valid_post_status(status_in.clone()) { status_in } else { "draft" }
+    let date_raw = xr_first_s(content.clone(), ["post_date_gmt", "post_date", "dateCreated"].to_vec(), "")
+    let date_utc = xr_parse_date(date_raw, now_utc())
+    let password = xr_first_s(content.clone(), ["post_password", "wp_password"].to_vec(), "")
+    let fmt_in = xr_first_s(content.clone(), ["post_format"].to_vec(), "standard")
+    let format = if is_valid_post_format(fmt_in.clone()) { fmt_in } else { "standard" }
+    let parent = parse_uint(xr_field_s(content.clone(), "post_parent", "0"))
+    let cat = xr_content_cat(mut db, content.clone())?
+    let category_id = if post_type == "page" {
+        0i64
+    } else if cat >= 0i64 {
+        cat
+    } else {
+        parse_uint(get_option(mut db, "default_category", "1")?)
+    }
+    let tags = xr_content_tags(content)
+    let id = create_post_full(mut db, title, body, slug, status, date_utc, post_type, password, format, parent, 0i64, "default", category_id, author_id)?
+    let _ = update_post_editor_fields(mut db, id, excerpt, 0i64, "open", "open", 0i64, category_id, author_id)?
+    if post_type != "page" && tags.len() > 0u64 {
+        let _ = set_post_tags(mut db, id, tags)?
+    }
+    id
+}
+
+fn xr_edit_content(mut db: bsqlite.Database, existing: Post, content: XrVal, author_id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let title = xr_first_s(content.clone(), ["post_title", "title"].to_vec(), existing.title.clone())
+    let body = xr_first_s(content.clone(), ["post_content", "description", "content"].to_vec(), existing.content.clone())
+    let excerpt = xr_first_s(content.clone(), ["post_excerpt", "excerpt"].to_vec(), existing.excerpt.clone())
+    let slug = xr_first_s(content.clone(), ["post_name", "wp_slug", "slug"].to_vec(), existing.slug.clone())
+    let status_in = xr_first_s(content.clone(), ["post_status"].to_vec(), existing.status.clone())
+    let status = if is_valid_post_status(status_in.clone()) { status_in } else { existing.status.clone() }
+    let date_raw = xr_first_s(content.clone(), ["post_date_gmt", "post_date", "dateCreated"].to_vec(), "")
+    let date_utc = if date_raw.len() > 0u64 { xr_parse_date(date_raw, existing.date_utc.clone()) } else { existing.date_utc.clone() }
+    let password = xr_first_s(content.clone(), ["post_password", "wp_password"].to_vec(), existing.password.clone())
+    let fmt_in = xr_first_s(content.clone(), ["post_format"].to_vec(), existing.format.clone())
+    let format = if is_valid_post_format(fmt_in.clone()) { fmt_in } else { existing.format.clone() }
+    let parent = match xr_field(content.clone(), "post_parent") {
+        .Some(x) => xr_i(x),
+        .None => existing.parent_id,
+    }
+    let cat = xr_content_cat(mut db, content.clone())?
+    let category_id = if existing.post_type == "page" {
+        0i64
+    } else if cat >= 0i64 {
+        cat
+    } else {
+        existing.category_id
+    }
+    let tags = xr_content_tags(content)
+    let author = if author_id > 0i64 { author_id } else { existing.author_id }
+    let ok = update_post_full(mut db, existing.id, title, body, slug, status, date_utc, password, format, parent, existing.menu_order, existing.template.clone(), category_id, author)?
+    if ok {
+        let _ = update_post_editor_fields(mut db, existing.id, excerpt, existing.featured_media, existing.comment_status.clone(), existing.ping_status.clone(), existing.sticky, category_id, author)?
+    }
+    if ok && existing.post_type != "page" && tags.len() > 0u64 {
+        let _ = set_post_tags(mut db, existing.id, tags)?
+    }
+    ok
+}
+
+fn xr_b64_val(b: u8) -> i64 {
+    if b >= 'A' && b <= 'Z' { return (b - 'A').to_i64() }
+    if b >= 'a' && b <= 'z' { return (b - 'a').to_i64() + 26i64 }
+    if b >= '0' && b <= '9' { return (b - '0').to_i64() + 52i64 }
+    if b == '+' { return 62i64 }
+    if b == '/' { return 63i64 }
+    -1i64
+}
+
+fn xr_base64_decode(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    let acc = 0i64
+    let bits = 0i64
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b == '=' || b == '\n' || b == '\r' || b == ' ' { continue }
+        let v = xr_b64_val(b)
+        if v < 0i64 { continue }
+        acc = (acc << 6) | v
+        bits += 6i64
+        if bits >= 8i64 {
+            bits -= 8i64
+            let byte_val = (acc >> bits) & 255i64
+            out.push(byte_val.to_u8())
+        }
+    }
+    out
+}
+
+fn xr_media_upload(mut db: bsqlite.Database, db_path: str, data: XrVal, user_id: i64) -> XrResult needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
+    let name = xr_first_s(data.clone(), ["name", "filename"].to_vec(), "")
+    if name.len() == 0u64 {
+        return xr_err(400, "The attachment name is missing.")
+    }
+    let bits = xr_first_s(data.clone(), ["bits", "data"].to_vec(), "")
+    if bits.len() == 0u64 {
+        return xr_err(400, "The attachment data is missing.")
+    }
+    let bytes = xr_base64_decode(bits)
+    let parent_id = parse_uint(xr_field_s(data, "post_id", "0"))
+    let res = upload_file(mut db, db_path, name, bytes, user_id, parent_id, "")?
+    match res {
+        UploadResult.Ok { id } => {
+            match get_attachment(mut db, id)? {
+                .Some(a) => {
+                    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+                    let url = "${home}/wp-content/uploads/${a.file}"
+                    let out = xr_vstruct(
+                        ["id", "file", "url", "type"].to_vec(),
+                        [xr_vs("${a.id}"), xr_vs(a.file.clone()), xr_vs(url), xr_vs(a.mime.clone())].to_vec(),
+                    )
+                    xr_ok(out)
+                }
+                .None => xr_err(500, "Upload failed.")
+            }
+        }
+        .BadType => xr_err(500, "Sorry, you are not allowed to upload this file type."),
+        .TooBig => xr_err(413, "The uploaded file exceeds the maximum upload size."),
+        .BadName => xr_err(400, "Invalid file name."),
+        .WriteFail { message } => xr_err(500, message),
+    }
+}
+
+fn xr_comment_status_field(v: XrVal) -> str {
+    let raw = xr_first_s(v, ["comment_approved", "status"].to_vec(), "")
+    if raw == "1" || raw == "approve" || raw == "approved" {
+        return "1"
+    }
+    if raw == "spam" || raw == "trash" {
+        return raw
+    }
+    "0"
+}
+
+fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db_path: str) -> XrResult needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError } {
+    if method == "system.listMethods" || method == "mt.supportedMethods" {
+        let ms = xmlrpc_methods()
+        let arr: Vec<str> = Vec.new()
+        for i in 0..ms.len() {
+            arr.push(xr_vs(ms[i].clone()))
+        }
+        return xr_ok(xr_va(arr))
     }
     if method == "system.getCapabilities" {
-        return xmlrpc_response("<struct><member><name>faults</name><value><int>1</int></value></member><member><name>specUrl</name><value><string>http://xmlrpc-epi.sourceforge.net/specs/rfc.fault_codes.php</string></value></member></struct>")
-    }
-    if method == "system.describeMethods" {
-        return xmlrpc_response("<struct><member><name>methodList</name><value><array><data></data></array></value></member></struct>")
+        return xr_ok("<struct><member><name>faults</name><value><int>1</int></value></member><member><name>specUrl</name><value><string>http://xmlrpc-epi.sourceforge.net/specs/rfc.fault_codes.php</string></value></member></struct>")
     }
     if method == "demo.sayHello" {
-        return xmlrpc_response("<string>Hello!</string>")
+        return xr_ok("<string>Hello!</string>")
     }
     if method == "demo.addTwoNumbers" {
-        let ints = xml_values(body, "int")
-        let a = if ints.len() > 0u64 { parse_uint(ints[0]) } else { 0i64 }
-        let b = if ints.len() > 1u64 { parse_uint(ints[1]) } else { 0i64 }
-        return xmlrpc_response("<int>${a + b}</int>")
-    }
-    if method == "wp.getUsersBlogs" {
-        let vals = xml_values(body, "string")
-        let user = if vals.len() > 0u64 { vals[0].clone() } else { "" }
-        let pass = if vals.len() > 1u64 { vals[1].clone() } else { "" }
-        if !xmlrpc_auth_ok(mut db, user, pass)? {
-            return xmlrpc_fault(403, "Incorrect username or password.")
-        }
-        let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-        let site = site_title(mut db)?
-        return xmlrpc_response("<array><data><value><struct><member><name>isAdmin</name><value><boolean>1</boolean></value></member><member><name>url</name><value><string>${xmlrpc_escape(home)}</string></value></member><member><name>blogid</name><value><string>1</string></value></member><member><name>blogName</name><value><string>${xmlrpc_escape(site)}</string></value></member><member><name>xmlrpc</name><value><string>${xmlrpc_escape(home)}/xmlrpc.php</string></value></member></struct></value></data></array>")
-    }
-    if method == "metaWeblog.getRecentPosts" || method == "wp.getPosts" || method == "wp.getPost" || method == "blogger.getUsersBlogs" || method == "wp.getProfile" || method.starts_with("wp.") || method.starts_with("metaWeblog.") || method.starts_with("mt.") || method.starts_with("blogger.") {
-        let vals = xml_values(body, "string")
-        let user = if vals.len() > 0u64 { vals[0].clone() } else { "" }
-        let pass = if vals.len() > 1u64 { vals[1].clone() } else { "" }
-        if !xmlrpc_auth_ok(mut db, user, pass)? {
-            return xmlrpc_fault(403, "Incorrect username or password.")
-        }
-        if method == "metaWeblog.getRecentPosts" || method == "wp.getPosts" {
-            let posts = list_export_posts(mut db)?
-            let arr = "<array><data>"
-            let limit = if posts.len() > 10u64 { 10u64 } else { posts.len() }
-            for i in 0..limit {
-                match posts.get_view(i) {
-                    .Some(p) => arr.push("<value><struct><member><name>postid</name><value><string>${p.id}</string></value></member><member><name>title</name><value><string>${xmlrpc_escape(p.title)}</string></value></member><member><name>post_status</name><value><string>${p.status}</string></value></member></struct></value>"),
-                    .None => {}
-                }
-            }
-            arr.push("</data></array>")
-            return xmlrpc_response(arr)
-        }
-        if method == "blogger.getUsersBlogs" {
-            let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-            let site = site_title(mut db)?
-            return xmlrpc_response("<array><data><value><struct><member><name>blogid</name><value><string>1</string></value></member><member><name>blogName</name><value><string>${xmlrpc_escape(site)}</string></value></member><member><name>url</name><value><string>${xmlrpc_escape(home)}</string></value></member></struct></value></data></array>")
-        }
-        return xmlrpc_fault(405, "Method not implemented.")
+        let a = xr_i(xr_arg(params, 0u64))
+        let b = xr_i(xr_arg(params, 1u64))
+        return xr_ok(xr_vi(a + b))
     }
     if method == "pingback.ping" {
-        return xmlrpc_fault(33, "The source URL does not exist.")
+        return xr_err(33, "The source URL does not exist.")
     }
-    xmlrpc_fault(404, "Server error. Requested method ${xmlrpc_escape(method)} not exists.")
+    if method == "pingback.extensions.getPingbacks" {
+        let empty: Vec<str> = Vec.new()
+        return xr_ok(xr_va(empty))
+    }
+    if method == "mt.supportedTextFilters" {
+        let empty: Vec<str> = Vec.new()
+        return xr_ok(xr_va(empty))
+    }
+    if method == "mt.getTrackbackPings" {
+        let empty: Vec<str> = Vec.new()
+        return xr_ok(xr_va(empty))
+    }
+    if !xmlrpc_listed(method.clone()) {
+        return xr_err(404, "Server error. Requested method ${xmlrpc_escape(method)} not exists.")
+    }
+    let (ui, pi) = xmlrpc_auth_indices(method.clone())
+    let auser = xr_s(xr_arg(params.clone(), ui))
+    let apass = xr_s(xr_arg(params.clone(), pi))
+    let uopt = xmlrpc_user(mut db, auser, apass)?
+    let .Some(user) = uopt else {
+        return xr_err(403, "Incorrect username or password.")
+    }
+
+    if method == "wp.getUsersBlogs" {
+        return xr_ok(xmlrpc_blog_array(mut db, user, true)?)
+    }
+    if method == "blogger.getUsersBlogs" || method == "metaWeblog.getUsersBlogs" {
+        return xr_ok(xmlrpc_blog_array(mut db, user, true)?)
+    }
+    if method == "blogger.getUserInfo" {
+        let out = xr_vstruct(
+            ["userid", "nickname", "firstname", "lastname", "url", "email", "displayname"].to_vec(),
+            [xr_vs("${user.id}"), xr_vs(user.nickname.clone()), xr_vs(user.first_name.clone()), xr_vs(user.last_name.clone()), xr_vs(user.url.clone()), xr_vs(user.email.clone()), xr_vs(user.display_name.clone())].to_vec(),
+        )
+        return xr_ok(out)
+    }
+    if method == "wp.getPosts" {
+        let filter = xr_arg(params, 3u64)
+        let pt = xr_field_s(filter.clone(), "post_type", "post")
+        let post_type = if pt == "any" { "post" } else { pt.clone() }
+        let st = xr_field_s(filter.clone(), "post_status", "publish")
+        let number = match xr_field(filter.clone(), "number") { .Some(x) => xr_i(x), .None => 10i64 }
+        let offset = match xr_field(filter.clone(), "offset") { .Some(x) => xr_i(x), .None => 0i64 }
+        let all = list_admin_posts(mut db, post_type, if st == "any" { "" } else { st })? 
+        let posts = xr_limit_posts(all, offset, number)
+        let items: Vec<str> = Vec.new()
+        for i in 0..posts.len() {
+            items.push(xr_wp_post(mut db, posts[i].clone())?)
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getPost" {
+        let id = xr_i(xr_arg(params, 3u64))
+        match get_post(mut db, id)? {
+            .Some(p) => return xr_ok(xr_wp_post(mut db, p)?),
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    if method == "metaWeblog.getRecentPosts" || method == "blogger.getRecentPosts" {
+        let number = if method == "metaWeblog.getRecentPosts" { xr_i(xr_arg(params, 3u64)) } else { xr_i(xr_arg(params, 4u64)) }
+        let n = if number <= 0i64 { 10i64 } else { number }
+        let all = list_admin_posts(mut db, "post", "publish")?
+        let posts = xr_limit_posts(all, 0i64, n)
+        let items: Vec<str> = Vec.new()
+        for i in 0..posts.len() {
+            items.push(xr_mw_post(mut db, posts[i].clone())?)
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "metaWeblog.getPost" || method == "blogger.getPost" {
+        let idx = if method == "metaWeblog.getPost" { 0u64 } else { 1u64 }
+        let id = xr_i(xr_arg(params, idx))
+        match get_post(mut db, id)? {
+            .Some(p) => return xr_ok(xr_mw_post(mut db, p)?),
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    if method == "mt.getRecentPostTitles" {
+        let number = xr_i(xr_arg(params, 3u64))
+        let n = if number <= 0i64 { 10i64 } else { number }
+        let all = list_admin_posts(mut db, "post", "publish")?
+        let posts = xr_limit_posts(all, 0i64, n)
+        let items: Vec<str> = Vec.new()
+        for i in 0..posts.len() {
+            let p = posts[i].clone()
+            let link = post_permalink(mut db, p.clone())?
+            items.push(xr_vstruct(
+                ["postid", "title", "dateCreated", "permaLink", "userid"].to_vec(),
+                [xr_vs("${p.id}"), xr_vs(p.title.clone()), xr_vdt(xr_date(p.date_utc.clone())), xr_vs(link), xr_vs("${p.author_id}")].to_vec(),
+            ))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getPages" {
+        let filter = xr_arg(params, 3u64)
+        let st = xr_field_s(filter.clone(), "post_status", "publish")
+        let number = match xr_field(filter.clone(), "number") { .Some(x) => xr_i(x), .None => 10i64 }
+        let offset = match xr_field(filter.clone(), "offset") { .Some(x) => xr_i(x), .None => 0i64 }
+        let all = list_admin_posts(mut db, "page", if st == "any" { "" } else { st })? 
+        let pages2 = xr_limit_posts(all, offset, if number <= 0i64 { 10i64 } else { number })
+        let items: Vec<str> = Vec.new()
+        for i in 0..pages2.len() {
+            items.push(xr_wp_post(mut db, pages2[i].clone())?)
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getPage" {
+        let id = xr_i(xr_arg(params, 1u64))
+        match get_post(mut db, id)? {
+            .Some(p) => {
+                if p.post_type == "page" {
+                    return xr_ok(xr_wp_post(mut db, p)?)
+                }
+                return xr_err(404, "Invalid post ID.")
+            }
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    if method == "wp.getPageList" {
+        let all = list_admin_posts(mut db, "page", "")? 
+        let items: Vec<str> = Vec.new()
+        for i in 0..all.len() {
+            let p = all[i].clone()
+            if p.status == "trash" { continue }
+            items.push(xr_vstruct(
+                ["page_id", "page_title", "page_parent_id", "page_date"].to_vec(),
+                [xr_vs("${p.id}"), xr_vs(p.title.clone()), xr_vs("${p.parent_id}"), xr_vdt(xr_date(p.date_utc.clone()))].to_vec(),
+            ))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getComments" {
+        let filter = xr_arg(params, 3u64)
+        let st = xr_field_s(filter.clone(), "status", "approve")
+        let map = if st == "approve" { "approved" } else if st == "hold" { "pending" } else if st == "all" { "all" } else { st.clone() }
+        let post_filter = match xr_field(filter.clone(), "post_id") { .Some(x) => xr_i(x), .None => 0i64 }
+        let number = match xr_field(filter.clone(), "number") { .Some(x) => xr_i(x), .None => 10i64 }
+        let offset = match xr_field(filter.clone(), "offset") { .Some(x) => xr_i(x), .None => 0i64 }
+        let all = list_comments_admin(mut db, map, user.id)?
+        let items: Vec<str> = Vec.new()
+        let start = if offset > 0i64 { offset.to_u64() } else { 0u64 }
+        let k = start
+        while k < all.len() {
+            if number > 0i64 && items.len().to_i64() >= number { break }
+            let c = all[k].clone()
+            if post_filter > 0i64 && c.post_id != post_filter {
+                k += 1u64
+                continue
+            }
+            items.push(xr_comment_struct(c))
+            k += 1u64
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getComment" {
+        let id = xr_i(xr_arg(params, 1u64))
+        match get_comment(mut db, id)? {
+            .Some(c) => return xr_ok(xr_comment_struct(c)),
+            .None => return xr_err(404, "Invalid comment ID."),
+        }
+    }
+    if method == "wp.getCommentCount" {
+        let approved = count_comments_filter(mut db, "approved", user.id)?
+        let hold = count_comments_filter(mut db, "pending", user.id)?
+        let spam = count_comments_filter(mut db, "spam", user.id)?
+        let total = count_comments_filter(mut db, "all", user.id)?
+        let out = xr_vstruct(
+            ["approved", "awaiting_moderation", "spam", "total_comments"].to_vec(),
+            [xr_vi(approved), xr_vi(hold), xr_vi(spam), xr_vi(total)].to_vec(),
+        )
+        return xr_ok(out)
+    }
+    if method == "wp.getCommentStatusList" {
+        let out = xr_vstruct(
+            ["approve", "hold", "spam", "trash"].to_vec(),
+            [xr_vs("Approved"), xr_vs("Pending"), xr_vs("Spam"), xr_vs("Trash")].to_vec(),
+        )
+        return xr_ok(out)
+    }
+    if method == "wp.getPostStatusList" {
+        let out = xr_vstruct(
+            ["publish", "draft", "pending", "private", "future", "trash"].to_vec(),
+            [xr_vs("Published"), xr_vs("Draft"), xr_vs("Pending"), xr_vs("Private"), xr_vs("Scheduled"), xr_vs("Trash")].to_vec(),
+        )
+        return xr_ok(out)
+    }
+    if method == "wp.getPageStatusList" {
+        let out = xr_vstruct(
+            ["publish", "draft", "pending", "private", "trash"].to_vec(),
+            [xr_vs("Published"), xr_vs("Draft"), xr_vs("Pending"), xr_vs("Private"), xr_vs("Trash")].to_vec(),
+        )
+        return xr_ok(out)
+    }
+    if method == "wp.getPostFormats" {
+        let out = xr_vstruct(
+            ["standard", "aside", "chat", "gallery", "link", "image", "quote", "status", "video", "audio"].to_vec(),
+            [xr_vs("Standard"), xr_vs("Aside"), xr_vs("Chat"), xr_vs("Gallery"), xr_vs("Link"), xr_vs("Image"), xr_vs("Quote"), xr_vs("Status"), xr_vs("Video"), xr_vs("Audio")].to_vec(),
+        )
+        return xr_ok(out)
+    }
+    if method == "wp.getPostTypes" || method == "wp.getPostType" {
+        let keys = ["post", "page", "attachment"].to_vec()
+        let vals = [
+            xr_vstruct(["name", "label", "singular_label", "public", "hierarchical"].to_vec(), [xr_vs("Posts"), xr_vs("Posts"), xr_vs("Post"), xr_vb(true), xr_vb(false)].to_vec()),
+            xr_vstruct(["name", "label", "singular_label", "public", "hierarchical"].to_vec(), [xr_vs("Pages"), xr_vs("Pages"), xr_vs("Page"), xr_vb(true), xr_vb(true)].to_vec()),
+            xr_vstruct(["name", "label", "singular_label", "public", "hierarchical"].to_vec(), [xr_vs("Media"), xr_vs("Media"), xr_vs("Media"), xr_vb(true), xr_vb(false)].to_vec()),
+        ].to_vec()
+        if method == "wp.getPostType" {
+            let want = xr_s(xr_arg(params, 3u64))
+            if want == "post" { return xr_ok(vals[0].clone()) }
+            if want == "page" { return xr_ok(vals[1].clone()) }
+            if want == "attachment" { return xr_ok(vals[2].clone()) }
+            return xr_err(404, "Invalid post type.")
+        }
+        return xr_ok(xr_vstruct(keys, vals))
+    }
+    if method == "wp.getPageTemplates" {
+        let items: Vec<str> = Vec.new()
+        items.push(xr_vstruct(["name", "title"].to_vec(), [xr_vs("default"), xr_vs("Default template")].to_vec()))
+        items.push(xr_vstruct(["name", "title"].to_vec(), [xr_vs("full-width"), xr_vs("Full width")].to_vec()))
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getOptions" {
+        let opt_keys = ["blog_title", "blog_url", "blog_tagline", "time_zone", "date_format", "time_format", "posts_per_page", "blog_public", "default_category", "default_post_format"].to_vec()
+        let opt_names = ["blogname", "home", "blogdescription", "timezone_string", "date_format", "time_format", "posts_per_page", "blog_public", "default_category", "default_post_format"].to_vec()
+        let fallbacks = ["", "", "", "", "F j, Y", "g:i a", "10", "1", "1", "0"].to_vec()
+        let filter = xr_arg(params, 3u64)
+        let mut_keys: Vec<str> = Vec.new()
+        let mut_vals: Vec<str> = Vec.new()
+        for i in 0..opt_keys.len() {
+            let k = opt_keys[i].clone()
+            let want = if filter.kind == "array" {
+                let found = false
+                for j in 0..filter.items.len() {
+                    if xr_s(filter.items[j].clone()) == k { found = true }
+                }
+                found
+            } else { true }
+            if !want { continue }
+            let v = get_option(mut db, opt_names[i].clone(), fallbacks[i].clone())?
+            let inner = xr_vstruct(
+                ["desc", "readonly", "value"].to_vec(),
+                [xr_vs(""), xr_vb(false), xr_vs(v)].to_vec(),
+            )
+            mut_keys.push(k)
+            mut_vals.push(inner)
+        }
+        return xr_ok(xr_vstruct(mut_keys, mut_vals))
+    }
+    if method == "wp.setOptions" {
+        if !role_can(user.role.clone(), "manage_options") {
+            return xr_err(403, "Sorry, you are not allowed to do that.")
+        }
+        let opts = xr_arg(params, 3u64)
+        let updated: Vec<str> = Vec.new()
+        if opts.kind == "struct" {
+            for i in 0..opts.keys.len() {
+                let k = opts.keys[i].clone()
+                let val = xr_s(opts.vals[i].clone())
+                let target = if k == "blog_title" || k == "blogname" {
+                    "blogname"
+                } else if k == "blog_url" || k == "home" {
+                    "home"
+                } else if k == "blog_tagline" || k == "blogdescription" {
+                    "blogdescription"
+                } else if k == "time_zone" || k == "timezone_string" {
+                    "timezone_string"
+                } else if k == "date_format" {
+                    "date_format"
+                } else if k == "time_format" {
+                    "time_format"
+                } else if k == "posts_per_page" {
+                    "posts_per_page"
+                } else if k == "blog_public" {
+                    "blog_public"
+                } else if k == "default_category" {
+                    "default_category"
+                } else if k == "default_post_format" {
+                    "default_post_format"
+                } else {
+                    ""
+                }
+                if target.len() > 0u64 {
+                    set_option(mut db, target, val)?
+                    let dup = false
+                    for j in 0..updated.len() {
+                        if updated[j] == target { dup = true }
+                    }
+                    if !dup { updated.push(target) }
+                }
+            }
+        }
+        let out = xr_vstruct(["updated"], [xr_vs(std.text.join(updated, ","))].to_vec())
+        return xr_ok(out)
+    }
+    if method == "wp.getCategories" || method == "metaWeblog.getCategories" {
+        let cats = list_categories(mut db)?
+        let items: Vec<str> = Vec.new()
+        for i in 0..cats.len() {
+            items.push(xr_cat_struct(cats[i].clone()))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "mt.getCategoryList" {
+        let cats = list_categories(mut db)?
+        let items: Vec<str> = Vec.new()
+        for i in 0..cats.len() {
+            items.push(xr_vstruct(
+                ["categoryId", "categoryName"].to_vec(),
+                [xr_vs("${cats[i].id}"), xr_vs(cats[i].name.clone())].to_vec(),
+            ))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getTags" {
+        let tags = list_tags(mut db)?
+        let items: Vec<str> = Vec.new()
+        for i in 0..tags.len() {
+            items.push(xr_vstruct(
+                ["tag_id", "name", "slug", "description"].to_vec(),
+                [xr_vs("${tags[i].id}"), xr_vs(tags[i].name.clone()), xr_vs(tags[i].slug.clone()), xr_vs(tags[i].description.clone())].to_vec(),
+            ))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getAuthors" || method == "wp.getUsers" {
+        let role_filter = if method == "wp.getUsers" { xr_field_s(xr_arg(params, 3u64), "role", "") } else { "" }
+        let users = list_users(mut db, role_filter)?
+        let items: Vec<str> = Vec.new()
+        for i in 0..users.len() {
+            items.push(xr_user_struct(users[i].user.clone()))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getUser" {
+        let id = xr_i(xr_arg(params, 1u64))
+        match find_user(mut db, id)? {
+            .Some(u) => return xr_ok(xr_user_struct(u)),
+            .None => return xr_err(404, "Invalid user ID."),
+        }
+    }
+    if method == "wp.getProfile" {
+        return xr_ok(xr_user_struct(user))
+    }
+    if method == "wp.editProfile" {
+        let data = xr_arg(params, 3u64)
+        let first = xr_field_s(data.clone(), "first_name", user.first_name.clone())
+        let last = xr_field_s(data.clone(), "last_name", user.last_name.clone())
+        let nick = xr_field_s(data.clone(), "nickname", user.nickname.clone())
+        let display = xr_field_s(data.clone(), "display_name", user.display_name.clone())
+        let website = xr_field_s(data.clone(), "url", user.url.clone())
+        let _ = update_profile(mut db, user.id, first, last, nick, display, user.email.clone(), website, user.description.clone())?
+        match find_user(mut db, user.id)? {
+            .Some(u) => return xr_ok(xr_user_struct(u)),
+            .None => return xr_err(404, "Invalid user ID."),
+        }
+    }
+    if method == "wp.getTaxonomies" {
+        let cat = xr_vstruct(
+            ["name", "label", "singular_label", "public", "hierarchical"].to_vec(),
+            [xr_vs("Categories"), xr_vs("Categories"), xr_vs("Category"), xr_vb(true), xr_vb(true)].to_vec(),
+        )
+        let tag = xr_vstruct(
+            ["name", "label", "singular_label", "public", "hierarchical"].to_vec(),
+            [xr_vs("Tags"), xr_vs("Tags"), xr_vs("Tag"), xr_vb(true), xr_vb(false)].to_vec(),
+        )
+        return xr_ok(xr_vstruct(["category", "post_tag"].to_vec(), [cat, tag].to_vec()))
+    }
+    if method == "wp.getTaxonomy" {
+        let want = xr_s(xr_arg(params, 3u64))
+        let is_cat = want == "category"
+        let is_tag = want == "post_tag"
+        if is_cat || is_tag {
+            let label = if is_cat { "Categories" } else { "Tags" }
+            let singular = if is_cat { "Category" } else { "Tag" }
+            let out = xr_vstruct(
+                ["name", "label", "singular_label", "public", "hierarchical"].to_vec(),
+                [xr_vs(label.clone()), xr_vs(label), xr_vs(singular), xr_vb(true), xr_vb(is_cat)].to_vec(),
+            )
+            return xr_ok(out)
+        }
+        return xr_err(404, "Invalid taxonomy.")
+    }
+    if method == "wp.getTerms" || method == "wp.getTerm" {
+        let taxonomy = xr_s(xr_arg(params, 3u64))
+        let is_cat = taxonomy == "category"
+        let is_tag = taxonomy == "post_tag"
+        if !is_cat && !is_tag {
+            return xr_err(404, "Invalid taxonomy.")
+        }
+        if method == "wp.getTerm" {
+            let id = xr_i(xr_arg(params, 4u64))
+            if is_cat {
+                match get_category(mut db, id)? {
+                    .Some(t) => return xr_ok(xr_term_struct(t, "category")),
+                    .None => return xr_err(404, "Invalid term ID."),
+                }
+            } else {
+                match get_tag(mut db, id)? {
+                    .Some(t) => return xr_ok(xr_term_struct(t, "post_tag")),
+                    .None => return xr_err(404, "Invalid term ID."),
+                }
+            }
+        }
+        let search = xr_field_s(xr_arg(params, 4u64), "search", "")
+        let all = if is_cat { list_categories(mut db)? } else { list_tags(mut db)? }
+        let items: Vec<str> = Vec.new()
+        let needle = search.clone()
+        for i in 0..all.len() {
+            let t = all[i].clone()
+            if needle.len() > 0u64 && !t.name.contains(needle) && !t.slug.contains(needle) { continue }
+            items.push(xr_term_struct(t, if is_cat { "category" } else { "post_tag" }))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getMediaItem" {
+        let id = xr_i(xr_arg(params, 1u64))
+        match get_attachment(mut db, id)? {
+            .Some(a) => return xr_ok(xr_media_struct(mut db, a)?),
+            .None => return xr_err(404, "Invalid attachment ID."),
+        }
+    }
+    if method == "wp.getMediaLibrary" {
+        let filter = xr_arg(params, 3u64)
+        let mime_prefix = xr_field_s(filter.clone(), "mime_type", "")
+        let search = xr_field_s(filter.clone(), "s", "")
+        let all = list_attachments(mut db, mime_prefix, search, 0i64, false, "")?
+        let number = match xr_field(filter.clone(), "number") { .Some(x) => xr_i(x), .None => 10i64 }
+        let offset = match xr_field(filter.clone(), "offset") { .Some(x) => xr_i(x), .None => 0i64 }
+        let start = if offset > 0i64 { offset.to_u64() } else { 0u64 }
+        let items: Vec<str> = Vec.new()
+        let k = start
+        while k < all.len() {
+            if number > 0i64 && items.len().to_i64() >= number { break }
+            items.push(xr_media_struct(mut db, all[k].clone())?)
+            k += 1u64
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.getRevisions" {
+        let post_id = xr_i(xr_arg(params, 3u64))
+        let found = get_post(mut db, post_id)?
+        if match found { .Some(_) => false, .None => true } {
+            return xr_err(404, "Invalid post ID.")
+        }
+        let revs = list_revisions(mut db, post_id)?
+        let items: Vec<str> = Vec.new()
+        for i in 0..revs.len() {
+            let r = revs[i].clone()
+            items.push(xr_vstruct(
+                ["id", "post_id", "title", "content", "date_created_gmt", "author_id"].to_vec(),
+                [xr_vs("${r.id}"), xr_vs("${r.post_id}"), xr_vs(r.title.clone()), xr_vs(r.content.clone()), xr_vdt(xr_date(r.date_utc.clone())), xr_vs("${r.author_id}")].to_vec(),
+            ))
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.restoreRevision" {
+        let rev_id = xr_i(xr_arg(params, 3u64))
+        match restore_revision(mut db, rev_id)? {
+            .Some(_) => return xr_ok(xr_vb(true)),
+            .None => return xr_err(404, "Invalid revision ID."),
+        }
+    }
+    if method == "wp.newPost" || method == "wp.newPage" {
+        if !role_can(user.role.clone(), "edit_posts") {
+            return xr_err(403, "Sorry, you are not allowed to create posts as this user.")
+        }
+        let content = xr_arg(params, 3u64)
+        let post_type = if method == "wp.newPage" { "page" } else { "post" }
+        let id = xr_new_content(mut db, content, post_type, user.id, "draft")?
+        return xr_ok(xr_vs("${id}"))
+    }
+    if method == "wp.editPost" || method == "wp.editPage" {
+        if !role_can(user.role.clone(), "edit_posts") {
+            return xr_err(403, "Sorry, you are not allowed to edit this post.")
+        }
+        let id = if method == "wp.editPost" { xr_i(xr_arg(params, 3u64)) } else { xr_i(xr_arg(params, 1u64)) }
+        let content = if method == "wp.editPost" { xr_arg(params, 4u64) } else { xr_arg(params, 4u64) }
+        match get_post(mut db, id)? {
+            .Some(existing) => {
+                let ok = xr_edit_content(mut db, existing, content, user.id)?
+                if !ok { return xr_err(404, "Invalid post ID.") }
+                return xr_ok(xr_vb(true))
+            }
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    if method == "wp.deletePost" || method == "wp.deletePage" {
+        if !role_can(user.role.clone(), "delete_posts") && user.role != "administrator" {
+            return xr_err(403, "Sorry, you are not allowed to delete this post.")
+        }
+        let id = if method == "wp.deletePost" { xr_i(xr_arg(params, 3u64)) } else { xr_i(xr_arg(params, 3u64)) }
+        match get_post(mut db, id)? {
+            .Some(_) => {
+                let _ = delete_post_permanent(mut db, id)?
+                return xr_ok(xr_vb(true))
+            }
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    if method == "wp.newComment" {
+        let post_id = xr_i(xr_arg(params, 3u64))
+        if match get_post(mut db, post_id)? { .Some(_) => false, .None => true } {
+            return xr_err(404, "Invalid post ID.")
+        }
+        let data = xr_arg(params, 4u64)
+        let author = xr_first_s(data.clone(), ["comment_author", "author"].to_vec(), user.display_name.clone())
+        let email = xr_first_s(data.clone(), ["comment_author_email", "email"].to_vec(), user.email.clone())
+        let url = xr_first_s(data.clone(), ["comment_author_url", "url"].to_vec(), user.url.clone())
+        let content = xr_first_s(data.clone(), ["comment_content", "content"].to_vec(), "")
+        if content.trim().len() == 0u64 {
+            return xr_err(400, "Comment content is missing.")
+        }
+        let parent = parse_uint(xr_field_s(data.clone(), "comment_parent", "0"))
+        let approved = xr_comment_status_field(data)
+        let id = create_comment(mut db, post_id, parent, author, email, url, "", content, approved, now_utc(), user.id, "")?
+        return xr_ok(xr_vs("${id}"))
+    }
+    if method == "wp.editComment" {
+        let id = xr_i(xr_arg(params, 3u64))
+        let existing = get_comment(mut db, id)?
+        let .Some(c) = existing else {
+            return xr_err(404, "Invalid comment ID.")
+        }
+        let data = xr_arg(params, 4u64)
+        let author = xr_first_s(data.clone(), ["comment_author", "author"].to_vec(), c.author.clone())
+        let email = xr_first_s(data.clone(), ["comment_author_email", "email"].to_vec(), c.email.clone())
+        let url = xr_first_s(data.clone(), ["comment_author_url", "url"].to_vec(), c.url.clone())
+        let content = xr_first_s(data.clone(), ["comment_content", "content"].to_vec(), c.content.clone())
+        let ok = update_comment(mut db, id, author, email, url, content)?
+        let status_in = xr_first_s(data, ["comment_approved", "status"].to_vec(), "")
+        if status_in.len() > 0u64 {
+            let st = if status_in == "1" || status_in == "approve" || status_in == "approved" { "1" } else if status_in == "spam" || status_in == "trash" { status_in } else { "0" }
+            let _ = set_comment_status(mut db, id, st.clone())?
+        }
+        if !ok { return xr_err(404, "Invalid comment ID.") }
+        return xr_ok(xr_vb(true))
+    }
+    if method == "wp.deleteComment" {
+        let id = xr_i(xr_arg(params, 3u64))
+        match get_comment(mut db, id)? {
+            .Some(_) => {
+                let _ = delete_comment_permanent(mut db, id)?
+                return xr_ok(xr_vb(true))
+            }
+            .None => return xr_err(404, "Invalid comment ID."),
+        }
+    }
+    if method == "metaWeblog.newPost" || method == "blogger.newPost" {
+        if !role_can(user.role.clone(), "edit_posts") {
+            return xr_err(403, "Sorry, you are not allowed to create posts as this user.")
+        }
+        let content = xr_arg(params, 3u64)
+        let publish_idx = 4u64
+        let publish = xr_b(xr_arg(params, publish_idx))
+        let default_status = if publish { "publish" } else { "draft" }
+        let id = xr_new_content(mut db, content, "post", user.id, default_status.clone())?
+        return xr_ok(xr_vs("${id}"))
+    }
+    if method == "metaWeblog.editPost" || method == "blogger.editPost" {
+        if !role_can(user.role.clone(), "edit_posts") {
+            return xr_err(403, "Sorry, you are not allowed to edit this post.")
+        }
+        let id = if method == "metaWeblog.editPost" { xr_i(xr_arg(params, 0u64)) } else { xr_i(xr_arg(params, 1u64)) }
+        let content = if method == "metaWeblog.editPost" { xr_arg(params, 3u64) } else { xr_arg(params, 4u64) }
+        match get_post(mut db, id)? {
+            .Some(existing) => {
+                let ok = xr_edit_content(mut db, existing, content, user.id)?
+                if !ok { return xr_err(404, "Invalid post ID.") }
+                return xr_ok(xr_vb(true))
+            }
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    if method == "metaWeblog.deletePost" || method == "blogger.deletePost" {
+        let id = xr_i(xr_arg(params, 1u64))
+        match get_post(mut db, id)? {
+            .Some(_) => {
+                let _ = delete_post_permanent(mut db, id)?
+                return xr_ok(xr_vb(true))
+            }
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    if method == "metaWeblog.newMediaObject" || method == "wp.uploadFile" {
+        if !role_can(user.role.clone(), "upload_files") {
+            return xr_err(403, "Sorry, you are not allowed to upload files.")
+        }
+        let data = xr_arg(params, 3u64)
+        return xr_media_upload(mut db, db_path, data, user.id)?
+    }
+    if method == "wp.deleteFile" {
+        let id = xr_i(xr_arg(params, 3u64))
+        match get_attachment(mut db, id)? {
+            .Some(_) => {
+                let _ = delete_attachment(mut db, id)?
+                return xr_ok(xr_vb(true))
+            }
+            .None => return xr_err(404, "Invalid attachment ID."),
+        }
+    }
+    if method == "wp.newCategory" {
+        let data = xr_arg(params, 3u64)
+        let name = xr_first_s(data.clone(), ["name", "category_name"].to_vec(), "")
+        if name.trim().len() == 0u64 {
+            return xr_err(400, "Category name is missing.")
+        }
+        let slug = xr_field_s(data.clone(), "slug", "")
+        let desc = xr_field_s(data.clone(), "description", "")
+        let parent = parse_uint(xr_field_s(data.clone(), "parent_id", "0"))
+        let id = create_category(mut db, name, slug, desc, parent)?
+        return xr_ok(xr_vi(id))
+    }
+    if method == "wp.deleteCategory" {
+        let id = xr_i(xr_arg(params, 3u64))
+        let _ = delete_category(mut db, id)?
+        return xr_ok(xr_vb(true))
+    }
+    if method == "wp.suggestCategories" {
+        let needle = std.text.ascii_lower_str(xr_s(xr_arg(params, 3u64)))
+        let max_n = xr_i(xr_arg(params, 4u64))
+        let limit = if max_n <= 0i64 { 10i64 } else { max_n }
+        let cats = list_categories(mut db)?
+        let items: Vec<str> = Vec.new()
+        for i in 0..cats.len() {
+            if items.len().to_i64() >= limit { break }
+            let lower = std.text.ascii_lower_str(cats[i].name)
+            if needle.len() == 0u64 || lower.contains(needle) {
+                items.push(xr_vstruct(
+                    ["categoryId", "categoryName"].to_vec(),
+                    [xr_vs("${cats[i].id}"), xr_vs(cats[i].name.clone())].to_vec(),
+                ))
+            }
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "wp.newTerm" || method == "wp.editTerm" || method == "wp.deleteTerm" {
+        if method == "wp.newTerm" {
+            let data = xr_arg(params, 3u64)
+            let taxonomy = xr_field_s(data.clone(), "taxonomy", "category")
+            let name = xr_first_s(data.clone(), ["name"].to_vec(), "")
+            if name.trim().len() == 0u64 {
+                return xr_err(400, "Term name is missing.")
+            }
+            let slug = xr_field_s(data.clone(), "slug", "")
+            let desc = xr_field_s(data.clone(), "description", "")
+            let id = if taxonomy == "post_tag" {
+                create_tag(mut db, name, slug, desc)?
+            } else {
+                let parent = parse_uint(xr_field_s(data.clone(), "parent", "0"))
+                create_category(mut db, name, slug, desc, parent)?
+            }
+            return xr_ok(xr_vs("${id}"))
+        }
+        if method == "wp.editTerm" {
+            let id = xr_i(xr_arg(params, 3u64))
+            let data = xr_arg(params, 4u64)
+            let taxonomy = xr_field_s(data.clone(), "taxonomy", "category")
+            let name = xr_first_s(data.clone(), ["name"].to_vec(), "")
+            let slug = xr_field_s(data.clone(), "slug", "")
+            let desc = xr_field_s(data.clone(), "description", "")
+            if taxonomy == "post_tag" {
+                match get_tag(mut db, id)? {
+                    .Some(_) => { let _ = update_tag(mut db, id, name, slug, desc)? }
+                    .None => return xr_err(404, "Invalid term ID."),
+                }
+            } else {
+                match get_category(mut db, id)? {
+                    .Some(c) => { let _ = update_category(mut db, id, name, slug, desc, c.parent_id)? }
+                    .None => return xr_err(404, "Invalid term ID."),
+                }
+            }
+            return xr_ok(xr_vb(true))
+        }
+        let taxonomy = xr_s(xr_arg(params, 3u64))
+        let id = xr_i(xr_arg(params, 4u64))
+        if taxonomy == "post_tag" {
+            let _ = delete_tag(mut db, id)?
+        } else {
+            let _ = delete_category(mut db, id)?
+        }
+        return xr_ok(xr_vb(true))
+    }
+    if method == "mt.getPostCategories" {
+        let post_id = xr_i(xr_arg(params, 1u64))
+        let found = get_post(mut db, post_id)?
+        let .Some(p) = found else {
+            return xr_err(404, "Invalid post ID.")
+        }
+        let items: Vec<str> = Vec.new()
+        if p.category_id > 0i64 {
+            match get_category(mut db, p.category_id)? {
+                .Some(c) => items.push(xr_vstruct(
+                    ["categoryId", "categoryName", "isPrimary"].to_vec(),
+                    [xr_vs("${c.id}"), xr_vs(c.name.clone()), xr_vb(true)].to_vec(),
+                )),
+                .None => {}
+            }
+        }
+        return xr_ok(xr_va(items))
+    }
+    if method == "mt.setPostCategories" {
+        let post_id = xr_i(xr_arg(params, 1u64))
+        let found = get_post(mut db, post_id)?
+        let .Some(p) = found else {
+            return xr_err(404, "Invalid post ID.")
+        }
+        let cats = xr_arg(params, 4u64)
+        let mut_cid = p.category_id
+        if cats.kind == "array" && cats.items.len() > 0u64 {
+            let c0 = cats.items[0].clone()
+            let cid = parse_uint(xr_field_s(c0.clone(), "categoryId", ""))
+            if cid > 0i64 { mut_cid = cid } else {
+                let direct = xr_i(c0)
+                if direct > 0i64 { mut_cid = direct }
+            }
+        }
+        let cat_ok = if mut_cid > 0i64 { category_exists(mut db, mut_cid)? } else { false }
+        let cid_final = if cat_ok { mut_cid } else { 0i64 }
+        let ok = update_post_full(mut db, p.id, p.title.clone(), p.content.clone(), p.slug.clone(), p.status.clone(), p.date_utc.clone(), p.password.clone(), p.format.clone(), p.parent_id, p.menu_order, p.template.clone(), cid_final, p.author_id)?
+        if !ok { return xr_err(404, "Invalid post ID.") }
+        return xr_ok(xr_vb(true))
+    }
+    if method == "mt.publishPost" {
+        let post_id = xr_i(xr_arg(params, 0u64))
+        match get_post(mut db, post_id)? {
+            .Some(_) => {
+                let _ = set_post_status(mut db, post_id, "publish")?
+                return xr_ok(xr_vb(true))
+            }
+            .None => return xr_err(404, "Invalid post ID."),
+        }
+    }
+    xr_err(405, "Method not implemented.")
+}
+
+fn handle_xmlrpc(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let method = xml_tag(body, "methodName")
+    let params = xr_parse_params(body)
+    if method == "system.multicall" {
+        let first = xr_arg(params, 0u64)
+        if first.kind != "array" {
+            return xmlrpc_fault(400, "The method 'system.multicall' expects an array of method calls.")
+        }
+        let results = "<array><data>"
+        for i in 0..first.items.len() {
+            let call = first.items[i].clone()
+            let m = xr_field_s(call.clone(), "methodName", "")
+            if m.len() == 0u64 {
+                results.push("<value>${xr_fault_value(400, "Method name is not specified.")}</value>")
+                continue
+            }
+            let pv: Vec<XrVal> = match xr_field(call, "params") {
+                .Some(v) => v.items.clone(),
+                .None => Vec.new(),
+            }
+            let r = xmlrpc_dispatch(m, pv, mut db, db_path)?
+            if r.fault {
+                results.push("<value>${xr_fault_value(r.code, r.message)}</value>")
+            } else {
+                results.push("<value>${r.value}</value>")
+            }
+        }
+        results.push("</data></array>")
+        return xmlrpc_response(results)
+    }
+    let r = xmlrpc_dispatch(method, params, mut db, db_path)?
+    if r.fault {
+        return xmlrpc_fault(r.code, r.message)
+    }
+    xmlrpc_response(r.value)
 }
 
 fn handle_site_editor(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -3320,7 +4722,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     }
     if path == "/xmlrpc.php" {
         if method is .Post {
-            return handle_xmlrpc(req, mut db)?
+            return handle_xmlrpc(req, mut db, db_path.clone())?
         }
         return http.Response.text(405, "XML-RPC server accepts POST requests only.")
     }

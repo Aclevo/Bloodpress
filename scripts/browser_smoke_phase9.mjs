@@ -160,6 +160,15 @@ async function main() {
     assert((x2.match(/<string>/g) || []).length === 80, 'xmlrpc listMethods count 80');
     const x3 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: '<?xml version="1.0"?><methodCall><methodName>wp.getUsersBlogs</methodName><params><param><value><string>bad</string></value></param><param><value><string>bad</string></value></param></params></methodCall>'}).then(r => r.text())`);
     assert(x3.includes('<int>403</int>') && x3.includes('Incorrect username or password.'), 'xmlrpc bad credentials fault');
+    const x4body = '<?xml version="1.0"?><methodCall><methodName>wp.getPosts</methodName><params><param><value><int>1</int></value></param><param><value><string>admin</string></value></param><param><value><string>admin123</string></value></param></params></methodCall>';
+    const x4 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: ${JSON.stringify(x4body)}}).then(r => r.text())`);
+    assert(x4.includes('Hello world!') && x4.includes('post_id') && !x4.includes('<fault>'), 'xmlrpc wp.getPosts standard argument order');
+    const x5body = '<?xml version="1.0"?><methodCall><methodName>wp.getPost</methodName><params><param><value><int>1</int></value></param><param><value><string>admin</string></value></param><param><value><string>admin123</string></value></param><param><value><int>1</int></value></param></params></methodCall>';
+    const x5 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: ${JSON.stringify(x5body)}}).then(r => r.text())`);
+    assert(x5.includes('Hello world!') && !x5.includes('<fault>'), 'xmlrpc wp.getPost');
+    const x6body = '<?xml version="1.0"?><methodCall><methodName>system.multicall</methodName><params><param><value><array><data><value><struct><member><name>methodName</name><value><string>demo.sayHello</string></value></member><member><name>params</name><value><array><data></data></array></value></member></struct></value><value><struct><member><name>methodName</name><value><string>nope.method</string></value></member><member><name>params</name><value><array><data></data></array></value></member></struct></value></data></array></value></param></params></methodCall>';
+    const x6 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: ${JSON.stringify(x6body)}}).then(r => r.text())`);
+    assert(x6.includes('<methodResponse><params>') && x6.includes('<string>Hello!</string>') && x6.includes('<name>faultCode</name>') && !x6.includes('<fault>'), 'xmlrpc system.multicall');
     const ajax = await evaluate(`fetch('/wp-admin/admin-ajax.php', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'action=heartbeat'}).then(r => ({s: r.status, t: r.text()}))`);
     assert(ajax.s === 200, 'admin-ajax POST 200');
     const abil = await evaluate(`fetch('/index.php?rest_route=/wp-abilities/v1/abilities', {headers: {'X-WP-Nonce': document.querySelector('meta[name="wp-api-nonce"]').content}}).then(r => r.json())`);
@@ -180,7 +189,7 @@ async function main() {
     if (errors.length > 0) {
       throw new Error(`JavaScript errors:\n${errors.join('\n')}`);
     }
-    console.log('browser smoke phase 9: PASS (Site Health async check flow and Info tab, Updates reinstall form, About headings, XML-RPC list/demo/fault, admin-ajax, abilities REST, security headers, feeds/embed/CORS; 0 JS errors)');
+    console.log('browser smoke phase 9: PASS (Site Health async check flow and Info tab, Updates reinstall form, About headings, XML-RPC list/demo/fault/getPosts/getPost/multicall, admin-ajax, abilities REST, security headers, feeds/embed/CORS; 0 JS errors)');
   } finally {
     try { ws?.close(); } catch {}
     browser.kill('SIGKILL');
