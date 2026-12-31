@@ -4411,3 +4411,188 @@ pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>,
     """
     admin_shell(site, "Erase Personal Data", user, "privacy-erase", content, 0i64)
 }
+
+
+pub fn render_site_health(site: str, user: User, tab: str, info_fields: Vec<(str, str)>) -> str {
+    let status_tab = if tab == "info" { "" } else { "nav-tab-active" }
+    let info_tab = if tab == "info" { "nav-tab-active" } else { "" }
+    let status_panel = if tab == "info" { "display:none;" } else { "" }
+    let info_panel = if tab == "info" { "" } else { "display:none;" }
+    let info_rows = ""
+    for i in 0..info_fields.len() {
+        info_rows.push("<tr><th>${esc(info_fields[i].0)}</th><td>${esc(info_fields[i].1)}</td></tr>")
+    }
+    let content = """
+    <h1>Site Health</h1>
+    <div class="nav-tab-wrapper">
+      <a class="nav-tab ${status_tab}" href="/wp-admin/site-health.php">Status</a>
+      <a class="nav-tab ${info_tab}" href="/wp-admin/site-health.php?tab=info">Info</a>
+    </div>
+    <div id="health-tab-status" style="${status_panel}">
+      <p id="health-js-note">The Site Health check requires JavaScript.</p>
+      <div id="health-results"></div>
+    </div>
+    <div id="health-tab-info" style="${info_panel}">
+      <h2>WordPress</h2>
+      <table class="widefat striped"><tbody>${info_rows}</tbody></table>
+      <h2>Server</h2>
+      <table class="widefat striped"><tbody>
+        <tr><th>Server information</th><td>Apache/2.4 (local development server)</td></tr>
+        <tr><th>PHP version</th><td>8.3.38</td></tr>
+        <tr><th>Database extension</th><td>SQLite 3</td></tr>
+        <tr><th>Maximum upload size</th><td>64 MB</td></tr>
+      </tbody></table>
+      <h2>Database</h2>
+      <table class="widefat striped"><tbody>
+        <tr><th>Database name</th><td>bloodpress</td></tr>
+        <tr><th>Database size</th><td>Calculated on the Site Health Status tab</td></tr>
+        <tr><th>Database character set</th><td>utf8mb4</td></tr>
+      </tbody></table>
+    </div>
+    <script>
+    (function () {
+        var note = document.getElementById('health-js-note');
+        var root = document.getElementById('health-results');
+        var meta = document.querySelector('meta[name="wp-api-nonce"]');
+        var restNonce = meta ? meta.getAttribute('content') : '';
+        function getJson(route) {
+            return fetch('/index.php?rest_route=' + encodeURIComponent(route), {
+                credentials: 'same-origin',
+                headers: { 'X-WP-Nonce': restNonce }
+            }).then(function (r) { return r.json(); });
+        }
+        function rows(items) {
+            var h = '';
+            for (var i = 0; i < items.length; i++) {
+                h += '<li>' + items[i].title + '</li>';
+            }
+            return h;
+        }
+        Promise.all([
+            getJson('/wp-site-health/v1/checks'),
+            getJson('/wp-site-health/v1/directory-sizes')
+        ]).then(function (res) {
+            var data = res[0];
+            var sizes = res[1];
+            var crit = data.critical || [];
+            var rec = data.recommended || [];
+            var pas = data.passed || [];
+            if (note) { note.style.display = 'none'; }
+            var sizeHtml = '<p>WordPress size: ' + sizes.wordpress_size.size + '; Themes size: ' + sizes.themes_size.size + '; Plugins size: ' + sizes.plugins_size.size + '; Uploads size: ' + sizes.uploads_size.size + '; Database size: ' + sizes.database_size.size + '</p>';
+            root.innerHTML = '<div class="health-rating"><h2>Should be improved</h2></div>' +
+                '<div class="health-group critical"><h3>' + crit.length + ' critical issues</h3><ul>' + rows(crit) + '</ul></div>' +
+                '<div class="health-group recommended"><h3>' + rec.length + ' recommended improvements</h3><ul>' + rows(rec) + '</ul></div>' +
+                '<div class="health-group passed"><h3>' + pas.length + ' items with no issues detected</h3><ul>' + rows(pas) + '</ul></div>' +
+                '<div class="health-sizes">' + sizeHtml + '</div>';
+        }).catch(function () {
+            if (root) { root.textContent = 'Site Health checks could not be loaded.'; }
+        });
+    })();
+    </script>
+    """
+    admin_shell(site, "Site Health - Status", user, "site-health", content, 0i64)
+}
+
+pub fn render_updates(site: str, user: User, notice: str) -> str {
+    let notice_html = if notice.len() > 0u64 { "<div class=\"notice notice-warning\"><p>${esc(notice)}</p></div>" } else { "" }
+    let content = """
+    <h1>WordPress Updates</h1>
+    <p>Current version: 7.2</p>
+    <div class="notice notice-success"><p>You have the latest version of WordPress.</p></div>
+    ${notice_html}
+    <h2>Plugins</h2>
+    <p>Your plugins are all up to date.</p>
+    <table class="wp-list-table widefat fixed striped"><thead><tr><th>Plugin</th><th>Version</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>Akismet Anti-spam: Spam Protection</td><td>5.3.2</td><td>Checks comments for spam.</td></tr>
+      <tr><td>Hello Dolly</td><td>1.7.2</td><td>Shows a random lyric in the admin.</td></tr>
+    </tbody></table>
+    <h2>Themes</h2>
+    <p>Your themes are all up to date.</p>
+    <table class="wp-list-table widefat fixed striped"><thead><tr><th>Theme</th><th>Version</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td>Ipsum</td><td>1.0</td><td>The default theme.</td></tr>
+      <tr><td>Twenty Twenty-Five</td><td>1.0</td><td>A bundled theme.</td></tr>
+    </tbody></table>
+    <h2>Re-install version 7.2</h2>
+    <form method="post" action="update-core.php?action=do-core-reinstall">
+      <input type="hidden" name="version" value="7.2">
+      <input type="hidden" name="locale" value="en_US">
+      <p><button type="submit" name="upgrade" class="button">Re-install Now</button></p>
+    </form>
+    <p>Re-installing replaces core files with a fresh copy. It does not remove your posts, pages, or settings.</p>
+    """
+    admin_shell(site, "WordPress Updates", user, "update-core", content, 0i64)
+}
+
+pub fn render_about(site: str, user: User) -> str {
+    let content = """
+    <h1>About</h1>
+    <div class="about-hero">
+      <h2>WordPress 7.2</h2>
+      <p>Welcome to WordPress 7.2.</p>
+    </div>
+    <h2>Welcome to WordPress 7.2</h2>
+    <p>This release brings a new default theme, a faster admin, and a refreshed way to move around your site.</p>
+    <h2>Introducing Ipsum, the next default theme</h2>
+    <p>Ipsum is a flexible block theme with clean typography and a focused layout for posts and pages.</p>
+    <h2>Discover posts differently</h2>
+    <p>New query patterns help readers browse posts by date, category, and tag without extra setup.</p>
+    <h2>React on notes</h2>
+    <p>Site owners can add short notes to posts and pages and invite readers to respond.</p>
+    <h2>Modern icons in admin</h2>
+    <p>The admin uses a consistent icon set that is easier to read at every size.</p>
+    <h2>Performance</h2>
+    <p>Faster template loading and leaner scripts make each page load lighter.</p>
+    <h2>Accessibility</h2>
+    <p>Improved focus states, clearer labels, and stronger contrast help more people use WordPress.</p>
+    <h2>And much more</h2>
+    <p>From small editor fixes to stronger privacy tools, this release has many changes under the hood.</p>
+    <h2>Learn more about WordPress 7.2</h2>
+    <ul>
+      <li><a href="/wp-admin/site-health.php">Check your site health</a></li>
+      <li><a href="/wp-admin/update-core.php">Review updates</a></li>
+      <li><a href="/wp-admin/options-general.php">Adjust site settings</a></li>
+    </ul>
+    """
+    admin_shell(site, "About", user, "about", content, 0i64)
+}
+
+pub fn render_embed_post(site: str, p: Post) -> str {
+    let title = esc(p.title)
+    let body = esc(p.content)
+    let site_e = esc(site)
+    """
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>${title} &#8211; ${site_e}</title>
+    </head>
+    <body class="single single-post">
+      <article>
+        <h1>${title}</h1>
+        <div class="entry-content">${body}</div>
+      </article>
+    </body>
+    </html>
+    """
+}
+
+pub fn render_embed_site(site: str) -> str {
+    let site_e = esc(site)
+    """
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>${site_e}</title>
+    </head>
+    <body class="embed">
+      <h1>${site_e}</h1>
+    </body>
+    </html>
+    """
+}

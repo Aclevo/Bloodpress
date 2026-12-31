@@ -2451,3 +2451,12 @@ pub fn list_privacy_requests(mut db: bsqlite.Database) -> Vec<PrivacyRequestRow>
 pub fn relative_age_utc(_utc: str) -> str {
     "1 minute ago"
 }
+
+
+// ---------- Phase 9: mail boundary ----------
+
+// Central mail adapter. All mail-dependent flows are UNKNOWN in the spec, so this
+// stub always fails without sending a message or inventing a template.
+pub fn send_mail_stub(_to: str, _subject: str, _body: str) -> bool {
+    false
+}

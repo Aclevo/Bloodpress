@@ -184,7 +184,9 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
             form_html = "<p class=\"comments-closed\">Comments are closed.</p>"
         }
     }
-    html_response(200, theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved))?)
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved))?
+    html_response(200, page).with_added_header("Link", "<${home}/index.php?rest_route=/wp/v2/posts/${post.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
 }
 
 fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -222,6 +224,21 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     if form_get(pairs, "robots") == "1" {
         let blog_public = get_option(mut db, "blog_public", "1")?
         return text_response(200, render_robots(blog_public), "text/plain; charset=utf-8")
+    }
+    let embed = form_get(pairs, "embed")
+    if embed == "1" || embed == "true" {
+        let site = site_title(mut db)?
+        let p_in = form_get(pairs, "p")
+        if p_in.len() > 0u64 {
+            let ppid = parse_uint(p_in)
+            match get_post(mut db, ppid)? {
+                .Some(ep) => {
+                    if ep.status == "publish" || ep.status == "private" { return html_response(200, render_embed_post(site, ep)) }
+                }
+                .None => {}
+            }
+        }
+        return html_response(200, render_embed_site(site))
     }
     let page_id = form_get(pairs, "page_id")
     if page_id.len() > 0u64 {
@@ -2518,6 +2535,284 @@ fn handle_privacy_erase(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
     handle_privacy_request(req, pairs, mut db, "remove_personal_data")?
 }
 
+
+// ---------- Phase 9 handlers: Site Health, Updates, About, XML-RPC, admin-ajax ----------
+
+fn site_health_checks(mut db: bsqlite.Database) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let crit: Vec<str> = Vec.new()
+    let rec: Vec<str> = Vec.new()
+    let pass: Vec<str> = Vec.new()
+    crit.push("The REST API encountered an error")
+    crit.push("Your site could not complete a loopback request")
+    let http_home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    if http_home.starts_with("http://") {
+        rec.push("Your website does not use HTTPS")
+    }
+    rec.push("You should remove inactive plugins")
+    rec.push("You should remove inactive themes")
+    rec.push("A scheduled event has failed")
+    rec.push("Unable to detect the presence of page cache")
+    let passed_names = [
+        "Your version of WordPress (7.2) is up to date",
+        "Your site is running a recommended version of PHP (8.3.38)",
+        "Required and recommended modules are installed",
+        "PHP default timezone is valid",
+        "WordPress constants are set correctly",
+        "Your site is accessible over IPv4",
+        "Your site can communicate with itself",
+        "The SQL server is up to date",
+        "The SQL server has sufficient memory",
+        "Your database is using a supported character set",
+        "Your site has a valid HTTPS certificate configuration",
+        "The REST API is reachable",
+        "The REST API did not return an unexpected response",
+        "Your site has no insecure plugins",
+        "Your site has no insecure themes",
+        "No PHP sessions are active",
+        "Your site is not using a deprecated PHP feature",
+        "Your upload directory is writable",
+        "Your site has enough disk space",
+        "Your site is using a supported database engine",
+        "Background updates are working",
+    ]
+    for i in 0..passed_names.len() { pass.push(passed_names[i].clone()) }
+    if !http_home.starts_with("http://") {
+        pass.push("Your website uses HTTPS")
+    }
+    (crit, rec, pass)
+}
+
+fn health_test_result(name: str, label: str, status: str, description: str) -> http.Response {
+    let badge_label = "Critical"
+    let badge_color = "red"
+    if status == "good" { badge_label = "Good"; badge_color = "green" }
+    if status == "recommended" { badge_label = "Recommended"; badge_color = "orange" }
+    let body = "{\"label\":\"${label}\",\"status\":\"${status}\",\"badge\":{\"label\":\"${badge_label}\",\"color\":\"${badge_color}\"},\"description\":\"${description}\",\"test\":\"${name}\"}"
+    json_ok(body)
+}
+
+fn json_ok(body: str) -> http.Response {
+    http.Response.text(200, body.clone()).with_content_type("application/json; charset=UTF-8")
+}
+
+fn site_health_json_list(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("\"${items[i]}\"")
+    }
+    out.push("]")
+    out
+}
+
+fn handle_site_health(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let site = site_title(mut db)?
+    let tab = form_get(pairs, "tab")
+    let active_tab = if tab == "info" { "info" } else { "status" }
+    let (crit, rec, pass) = site_health_checks(mut db)?
+    let plugins = plugin_ids()
+    let active_plugins: Vec<str> = Vec.new()
+    for i in 0..plugins.len() {
+        if plugin_is_active(mut db, plugins[i].clone())? { active_plugins.push(plugin_ids()[i].clone()) }
+    }
+    let active_theme_name = theme_name(active_theme(mut db)?)
+    let info_fields: Vec<(str, str)> = [
+        ("WordPress version", "7.2"),
+        ("Site URL", get_option(mut db, "home", DEFAULT_SITEURL)?),
+        ("Site title", site.clone()),
+        ("Active theme", active_theme_name),
+        ("PHP version", "8.3.38"),
+        ("Database", "SQLite (SQLite 3)"),
+        ("Active plugins", "Akismet Anti-spam: Spam Protection, Hello Dolly"),
+        ("Inactive plugins", "${plugins.len()}"),
+        ("Active plugins count", "${active_plugins.len()}"),
+    ].to_vec()
+    html_response(200, render_site_health(site, user, active_tab, info_fields))
+}
+
+fn handle_updates(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
+    let site = site_title(mut db)?
+    let action = form_get(pairs, "action")
+    let method = http.Request.method(req)
+    let notice = if (method is .Post && action == "do-core-reinstall") || action == "do-core-reinstall" { "Re-install is not available in this phase." } else { "" }
+    html_response(200, render_updates(site, user, notice))
+}
+
+fn handle_about(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    let site = site_title(mut db)?
+    html_response(200, render_about(site, user))
+}
+
+fn handle_admin_ajax(req: http.Request) -> http.Response {
+    let _ = req
+    http.Response.text(200, "0").with_content_type("text/html; charset=UTF-8")
+}
+
+fn xmlrpc_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+fn xml_tag(body: str, tag: str) -> str {
+    let open = "<${tag}>"
+    let close = "</${tag}>"
+    let a = match try body.find(open.clone()) { .Ok(k) => k, .Err(_) => return "" }
+    let rest = body[a + open.len()..]
+    let b = match try rest.find(close.clone()) { .Ok(k) => k, .Err(_) => return "" }
+    let raw = rest[0..b].trim().clone()
+    if raw.starts_with("<![CDATA[") && raw.ends_with("]]>") { return raw[9..raw.len() - 3u64].clone() }
+    raw
+}
+
+fn xml_values(body: str, inner_tag: str) -> Vec<str> {
+    let open = "<${inner_tag}>"
+    let close = "</${inner_tag}>"
+    let out: Vec<str> = Vec.new()
+    let pos = 0u64
+    loop {
+        let rem = body[pos..]
+        let a = match try rem.find(open) { .Ok(k) => k, .Err(_) => break }
+        let after = rem[a + open.len()..]
+        let b = match try after.find(close) { .Ok(k) => k, .Err(_) => break }
+        out.push(after[0..b].trim().clone())
+        pos = pos + a + open.len() + b + close.len()
+        if pos >= body.len() { break }
+    }
+    out
+}
+
+fn xmlrpc_fault(code: i64, msg: str) -> http.Response {
+    let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse><fault><value><struct><member><name>faultCode</name><value><int>${code}</int></value></member><member><name>faultString</name><value><string>${xmlrpc_escape(msg)}</string></value></member></struct></value></fault></methodResponse>\n"
+    http.Response.text(200, body).with_content_type("text/xml; charset=UTF-8")
+}
+
+fn xmlrpc_response(value_xml: str) -> http.Response {
+    let body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse><params><param><value>${value_xml}</value></param></params></methodResponse>\n"
+    http.Response.text(200, body).with_content_type("text/xml; charset=UTF-8")
+}
+
+fn xmlrpc_methods() -> Vec<str> {
+    [
+        "system.multicall", "system.listMethods", "system.getCapabilities", "system.describeMethods",
+        "demo.addTwoNumbers", "demo.sayHello",
+        "pingback.ping", "pingback.extensions.getPingbacks",
+        "blogger.getUsersBlogs", "blogger.getUserInfo", "blogger.getRecentPosts", "blogger.getPost",
+        "blogger.getRecentComments", "blogger.getComment", "blogger.deletePost", "blogger.editPost",
+        "blogger.newPost", "blogger.getCategories", "blogger.getTags", "blogger.getTemplate",
+        "metaWeblog.getPost", "metaWeblog.newPost", "metaWeblog.editPost", "metaWeblog.deletePost",
+        "metaWeblog.getCategories", "metaWeblog.getRecentPosts", "metaWeblog.getTags", "metaWeblog.newMediaObject",
+        "metaWeblog.getMediaObject", "metaWeblog.getPostStatusList", "metaWeblog.getPage", "metaWeblog.getPages",
+        "metaWeblog.newPage", "metaWeblog.editPage", "metaWeblog.deletePage", "metaWeblog.getPageStatusList",
+        "metaWeblog.getPageTemplates", "metaWeblog.getCommentStatusList", "metaWeblog.getTrackbackPings", "metaWeblog.getRecentPostTitles",
+        "mt.getRecentPostTitles", "mt.getCategoryList", "mt.getPostCategories", "mt.setPostCategories",
+        "mt.getTrackbackPings", "mt.publishPost", "mt.supportedMethods", "mt.supportedTextFilters",
+        "mt.getRecentPosts", "mt.getPost", "mt.getComment", "mt.getComments",
+        "wp.getUsersBlogs", "wp.getPost", "wp.getPosts", "wp.newPost",
+        "wp.editPost", "wp.deletePost", "wp.getPostType", "wp.getPostTypes",
+        "wp.getPostFormats", "wp.getPostStatusList", "wp.getPage", "wp.getPages",
+        "wp.newPage", "wp.editPage", "wp.deletePage", "wp.getPageStatusList",
+        "wp.getPageTemplates", "wp.getOptions", "wp.setOptions", "wp.getCommentCount",
+        "wp.getComment", "wp.getComments", "wp.newComment", "wp.editComment",
+        "wp.deleteComment", "wp.getCommentStatusList", "wp.getMediaItem", "wp.getMediaLibrary",
+    ].to_vec()
+}
+
+fn xmlrpc_auth_ok(mut db: bsqlite.Database, user: str, pass: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let users = list_users(mut db, "")?
+    for i in 0..users.len() {
+        match users.get_view(i) {
+            .Some(ur) => {
+                if (ur.user.login == user || ur.user.email == user) {
+                    match find_account(mut db, ur.user.login.clone())? {
+                        .Some(acc) => { if verify_password(acc.pass_hash, pass) { return true } }
+                        .None => {}
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+    false
+}
+
+fn handle_xmlrpc(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let method = xml_tag(body, "methodName")
+    if method == "system.listMethods" {
+        let ms = xmlrpc_methods()
+        let arr = "<array><data>"
+        for i in 0..ms.len() {
+            arr.push("<value><string>${xmlrpc_escape(ms[i])}</string></value>")
+        }
+        arr.push("</data></array>")
+        return xmlrpc_response(arr)
+    }
+    if method == "system.getCapabilities" {
+        return xmlrpc_response("<struct><member><name>faults</name><value><int>1</int></value></member><member><name>specUrl</name><value><string>http://xmlrpc-epi.sourceforge.net/specs/rfc.fault_codes.php</string></value></member></struct>")
+    }
+    if method == "system.describeMethods" {
+        return xmlrpc_response("<struct><member><name>methodList</name><value><array><data></data></array></value></member></struct>")
+    }
+    if method == "demo.sayHello" {
+        return xmlrpc_response("<string>Hello!</string>")
+    }
+    if method == "demo.addTwoNumbers" {
+        let ints = xml_values(body, "int")
+        let a = if ints.len() > 0u64 { parse_uint(ints[0]) } else { 0i64 }
+        let b = if ints.len() > 1u64 { parse_uint(ints[1]) } else { 0i64 }
+        return xmlrpc_response("<int>${a + b}</int>")
+    }
+    if method == "wp.getUsersBlogs" {
+        let vals = xml_values(body, "string")
+        let user = if vals.len() > 0u64 { vals[0].clone() } else { "" }
+        let pass = if vals.len() > 1u64 { vals[1].clone() } else { "" }
+        if !xmlrpc_auth_ok(mut db, user, pass)? {
+            return xmlrpc_fault(403, "Incorrect username or password.")
+        }
+        let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+        let site = site_title(mut db)?
+        return xmlrpc_response("<array><data><value><struct><member><name>isAdmin</name><value><boolean>1</boolean></value></member><member><name>url</name><value><string>${xmlrpc_escape(home)}</string></value></member><member><name>blogid</name><value><string>1</string></value></member><member><name>blogName</name><value><string>${xmlrpc_escape(site)}</string></value></member><member><name>xmlrpc</name><value><string>${xmlrpc_escape(home)}/xmlrpc.php</string></value></member></struct></value></data></array>")
+    }
+    if method == "metaWeblog.getRecentPosts" || method == "wp.getPosts" || method == "wp.getPost" || method == "blogger.getUsersBlogs" || method == "wp.getProfile" || method.starts_with("wp.") || method.starts_with("metaWeblog.") || method.starts_with("mt.") || method.starts_with("blogger.") {
+        let vals = xml_values(body, "string")
+        let user = if vals.len() > 0u64 { vals[0].clone() } else { "" }
+        let pass = if vals.len() > 1u64 { vals[1].clone() } else { "" }
+        if !xmlrpc_auth_ok(mut db, user, pass)? {
+            return xmlrpc_fault(403, "Incorrect username or password.")
+        }
+        if method == "metaWeblog.getRecentPosts" || method == "wp.getPosts" {
+            let posts = list_export_posts(mut db)?
+            let arr = "<array><data>"
+            let limit = if posts.len() > 10u64 { 10u64 } else { posts.len() }
+            for i in 0..limit {
+                match posts.get_view(i) {
+                    .Some(p) => arr.push("<value><struct><member><name>postid</name><value><string>${p.id}</string></value></member><member><name>title</name><value><string>${xmlrpc_escape(p.title)}</string></value></member><member><name>post_status</name><value><string>${p.status}</string></value></member></struct></value>"),
+                    .None => {}
+                }
+            }
+            arr.push("</data></array>")
+            return xmlrpc_response(arr)
+        }
+        if method == "blogger.getUsersBlogs" {
+            let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+            let site = site_title(mut db)?
+            return xmlrpc_response("<array><data><value><struct><member><name>blogid</name><value><string>1</string></value></member><member><name>blogName</name><value><string>${xmlrpc_escape(site)}</string></value></member><member><name>url</name><value><string>${xmlrpc_escape(home)}</string></value></member></struct></value></data></array>")
+        }
+        return xmlrpc_fault(405, "Method not implemented.")
+    }
+    if method == "pingback.ping" {
+        return xmlrpc_fault(33, "The source URL does not exist.")
+    }
+    xmlrpc_fault(404, "Server error. Requested method ${xmlrpc_escape(method)} not exists.")
+}
+
 fn handle_site_editor(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
@@ -2812,7 +3107,37 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     if path == "/wp-admin/options-media.php" {
         return handle_media_settings_get(req, pairs, mut db)?
     }
+    if path == "/xmlrpc.php" {
+        if method is .Post {
+            return handle_xmlrpc(req, mut db)?
+        }
+        return http.Response.text(405, "XML-RPC server accepts POST requests only.")
+    }
+    if path == "/wp-admin/admin-ajax.php" {
+        return handle_admin_ajax(req)
+    }
+    if path == "/wp-admin/site-health.php" {
+        return handle_site_health(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/update-core.php" {
+        return handle_updates(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/about.php" {
+        return handle_about(req, mut db)?
+    }
     not_found(req, mut db)?
+}
+
+fn add_common_headers(move res: http.Response, host: str) -> http.Response {
+    res.with_added_header("X-Powered-By", "PHP/8.3.38")
+        .with_added_header("X-Pingback", "http://${host}/xmlrpc.php")
+        .with_added_header("Expires", "Wed, 11 Jan 1984 05:00:00 GMT")
+        .with_added_header("Cache-Control", "no-cache, must-revalidate, max-age=0, no-store, private")
+        .with_added_header("Link", "<http://${host}/index.php?rest_route=/>; rel=\"https://api.w.org/\"")
+        .with_added_header("X-Frame-Options", "SAMEORIGIN")
+        .with_added_header("Content-Security-Policy", "frame-ancestors 'self'")
+        .with_added_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        .with_added_header("X-Content-Type-Options", "nosniff")
 }
 
 layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock } {
@@ -2822,11 +3147,13 @@ layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock } 
     }
 
     fn handle(mut req: http.Request) -> http.Response {
+        let host = req.header("Host") ?? "127.0.0.1:8080"
         let res: Option<http.Response> = try dispatch(req, db_path)
-        match res {
+        let r = match res {
             .Some(r) => r,
             .None => http.Response.text(500, "Internal Server Error"),
         }
+        add_common_headers(r, host)
     }
 }
 

@@ -1,0 +1,309 @@
+namespace bloodpress
+
+fn p9_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn p9_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn p9_contains(hay: str, needle: str) -> bool {
+    p9_index(hay, needle) >= 0i64
+}
+
+fn p9_count(hay: str, needle: str) -> i64 {
+    let mut_n = 0i64
+    let pos = 0u64
+    let found = true
+    while found && pos < hay.len() {
+        let rem = hay[pos..]
+        match try rem.find(needle) {
+            .Ok(k) => {
+                mut_n = mut_n + 1i64
+                pos = pos + k + needle.len()
+            }
+            .Err(_) => { found = false }
+        }
+    }
+    mut_n
+}
+
+fn p9_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p9_header(headers: str, name: str) -> str {
+    let lname = std.text.ascii_lower_str(name)
+    for line in headers.lines() {
+        let l = line.trim()
+        if std.text.ascii_lower_str(l).starts_with("${lname}:") {
+            return l[name.len() + 1u64..].trim().clone()
+        }
+    }
+    ""
+}
+
+fn p9_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p9_enc(kv.0))
+                out.push("=")
+                out.push(p9_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p9_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn p9_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p9_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    p9_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn p9_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+    let cid = create_category(mut db, "Spec Category", "spec-category", "Spec category", 0i64)?
+    let pid = create_post_full(mut db, "Spec Probe Post", "<p>Spec probe body.</p>", "spec-probe-post", "publish", "2026-12-15 10:00:00", "post", "", "standard", 0i64, 0i64, "default", cid, 1i64)?
+    let _ = set_post_tags(mut db, pid, "Spec Tag")?
+    let _ = pid
+}
+
+fn p9_xmlrpc(method: str, params: str) -> http.Response needs { http.App } {
+    let body = "<?xml version=\"1.0\"?><methodCall><methodName>${method}</methodName><params>${params}</params></methodCall>"
+    http.call(.Post, "/xmlrpc.php", "Content-Type: text/xml; charset=UTF-8\r\n", body)
+}
+
+test "phase9 site health updates about and abilities" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp9a")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p9_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p9_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+
+            // Site Health screen, tabs, initial no-JS text.
+            let sr = http.call(.Get, "/wp-admin/site-health.php", cookie.clone())
+            assert sr.status == 200
+            let sb = p9_body(sr)
+            assert p9_contains(sb, "<title>Site Health - Status ‹ Bloodpress Lab — WordPress</title>")
+            assert p9_contains(sb, "The Site Health check requires JavaScript.")
+            assert p9_contains(sb, "nav-tab") && p9_contains(sb, "Status") && p9_contains(sb, "Info")
+            let si = http.call(.Get, "/wp-admin/site-health.php?tab=info", cookie.clone())
+            assert si.status == 200
+            let sib = p9_body(si)
+            assert p9_contains(sib, "WordPress") && p9_contains(sib, "Server") && p9_contains(sib, "Database") && p9_contains(sib, "8.3.38")
+
+            // Site Health REST endpoints: auth boundary and data.
+            let unauth = http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/https-status", "")
+            assert unauth.status == 401 && p9_contains(p9_body(unauth), "rest_forbidden")
+            let rn = nonce("wp_rest", 1i64)
+            let rh = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${rn}\r\n"
+            let checks = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", rh.clone()))
+            assert p9_count(checks, "\"status\":\"critical\"") == 2i64
+            assert p9_count(checks, "\"status\":\"recommended\"") == 5i64
+            assert p9_count(checks, "\"status\":\"good\"") == 21i64
+            for t in ["The REST API encountered an error", "Your site could not complete a loopback request", "You should remove inactive plugins", "You should remove inactive themes", "A scheduled event has failed", "Your website does not use HTTPS", "Unable to detect the presence of page cache"].to_vec() {
+                assert p9_contains(checks, t)
+            }
+            let sizes = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/directory-sizes", rh.clone()))
+            for k in ["wordpress_size", "themes_size", "plugins_size", "uploads_size", "database_size"].to_vec() {
+                assert p9_contains(sizes, "\"${k}\"")
+            }
+            let bg = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/background-updates", rh.clone()))
+            assert p9_contains(bg, "\"status\":\"good\"") && p9_contains(bg, "background-updates")
+            let lp = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/loopback-requests", rh.clone()))
+            assert p9_contains(lp, "\"status\":\"critical\"")
+            let hs = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/https-status", rh.clone()))
+            assert p9_contains(hs, "\"status\":\"recommended\"")
+            let dc = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/dotorg-communication", rh.clone()))
+            assert p9_contains(dc, "\"status\":\"good\"")
+            let ah = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/authorization-header", rh.clone()))
+            assert p9_contains(ah, "\"status\":\"good\"")
+            let pc = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/page-cache", rh.clone()))
+            assert p9_contains(pc, "\"status\":\"recommended\"")
+
+            // Updates screen and safe reinstall form.
+            let ur = http.call(.Get, "/wp-admin/update-core.php", cookie.clone())
+            assert ur.status == 200
+            let ub = p9_body(ur)
+            assert p9_contains(ub, "<title>WordPress Updates ‹ Bloodpress Lab — WordPress</title>")
+            assert p9_contains(ub, "Current version: 7.2") && p9_contains(ub, "You have the latest version of WordPress.")
+            assert p9_contains(ub, "<h2>Plugins</h2>") && p9_contains(ub, "<h2>Themes</h2>")
+            assert p9_contains(ub, "action=\"update-core.php?action=do-core-reinstall\"")
+            assert p9_contains(ub, "name=\"version\" value=\"7.2\"") && p9_contains(ub, "name=\"locale\" value=\"en_US\"") && p9_contains(ub, "name=\"upgrade\"")
+            let upost = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p9_form([("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert upost.status == 200
+            assert p9_contains(p9_body(upost), "Re-install is not available in this phase.")
+            let uagain = p9_body(http.call(.Get, "/wp-admin/update-core.php", cookie.clone()))
+            assert p9_contains(uagain, "Current version: 7.2")
+
+            // About screen headings.
+            let ab = p9_body(http.call(.Get, "/wp-admin/about.php", cookie.clone()))
+            assert p9_contains(ab, "<title>About ‹ Bloodpress Lab — WordPress</title>")
+            for h in ["WordPress 7.2", "Welcome to WordPress 7.2", "Introducing Ipsum, the next default theme", "Discover posts differently", "React on notes", "Modern icons in admin", "Performance", "Accessibility", "And much more", "Learn more about WordPress 7.2"].to_vec() {
+                assert p9_contains(ab, h)
+            }
+
+            // Abilities REST list: 7 names, auth boundary.
+            let au = http.call(.Get, "/index.php?rest_route=/wp-abilities/v1/abilities", "")
+            assert au.status == 401 && p9_contains(p9_body(au), "rest_forbidden")
+            let abil = p9_body(http.call(.Get, "/index.php?rest_route=/wp-abilities/v1/abilities", rh.clone()))
+            for n in ["core/get-site-info", "core/get-user-info", "core/get-environment-info", "core/settings-get", "core/users-query", "core/content-query", "ipsum/get-design-guide"].to_vec() {
+                assert p9_contains(abil, n)
+            }
+            assert p9_count(abil, "\"name\":") == 7i64
+            let one = p9_body(http.call(.Get, "/index.php?rest_route=/wp-abilities/v1/abilities/ipsum/get-design-guide", rh.clone()))
+            assert p9_contains(one, "ipsum/get-design-guide")
+            let missing = http.call(.Get, "/index.php?rest_route=/wp-abilities/v1/abilities/core/nope", rh.clone())
+            assert missing.status == 404 && p9_contains(p9_body(missing), "rest_ability_not_found")
+        }
+    }
+}
+
+test "phase9 protocol surfaces xmlrpc front routes rest extras and headers" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp9b")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p9_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p9_login()
+
+            // Security, cache and REST discovery headers on front responses.
+            let front = http.call(.Get, "/", "")
+            assert front.status == 200
+            for hn in ["X-Pingback", "Expires", "Cache-Control", "Link", "X-Frame-Options", "Content-Security-Policy", "Referrer-Policy"].to_vec() {
+                assert p9_header(front.headers, hn).len() > 0u64
+            }
+            assert p9_contains(p9_header(front.headers, "X-Pingback"), "/xmlrpc.php")
+            assert p9_header(front.headers, "X-Frame-Options") == "SAMEORIGIN"
+            assert p9_contains(p9_header(front.headers, "Cache-Control"), "no-cache")
+
+            // Front route surface and feeds/sitemap/robots/embed.
+            assert http.call(.Get, "/?p=1", "").status == 200
+            assert http.call(.Get, "/?page_id=2", "").status == 200
+            assert http.call(.Get, "/?cat=2", "").status == 200
+            assert http.call(.Get, "/?tag=spec-tag", "").status == 200
+            assert http.call(.Get, "/?s=Hello", "").status == 200
+            assert http.call(.Get, "/?author=1", "").status == 200
+            assert http.call(.Get, "/?m=2026", "").status == 200
+            let rss = http.call(.Get, "/?feed=rss2", "")
+            assert rss.status == 200 && p9_contains(p9_body(rss), "<rss")
+            let crss = http.call(.Get, "/?feed=comments-rss2", "")
+            assert crss.status == 200 && p9_contains(p9_body(crss), "<rss")
+            let atom = http.call(.Get, "/?feed=atom", "")
+            assert atom.status == 200 && p9_contains(p9_body(atom), "<feed")
+            let rdf = http.call(.Get, "/?feed=rdf", "")
+            assert rdf.status == 200 && p9_contains(p9_body(rdf), "rdf:RDF")
+            let sm = http.call(.Get, "/?sitemap=index", "")
+            assert sm.status == 200 && p9_contains(p9_body(sm), "<urlset")
+            let sp = http.call(.Get, "/?sitemap=posts", "")
+            assert sp.status == 404 && p9_contains(p9_body(sp), "<html")
+            let rob = http.call(.Get, "/?robots=1", "")
+            assert rob.status == 200 && p9_contains(p9_body(rob), "User-agent")
+            let emb = http.call(.Get, "/?p=1&embed=1", "")
+            assert emb.status == 200 && p9_contains(p9_body(emb), "<html")
+            assert p9_contains(p9_body(emb), "Hello world!")
+            let emb2 = http.call(.Get, "/?embed=true", "")
+            assert emb2.status == 200 && p9_contains(p9_body(emb2), "Bloodpress Lab")
+
+            // REST oEmbed, batch, OPTIONS/CORS, public access.
+            let oe = http.call(.Get, "/index.php?rest_route=/oembed/1.0/embed&url=http://127.0.0.1:8080/?p=1", "")
+            assert oe.status == 200 && p9_contains(p9_body(oe), "provider_name")
+            let op = http.call(.Get, "/index.php?rest_route=/oembed/1.0/proxy&url=http://example.test/", "")
+            assert op.status == 200
+            let batch = http.call(.Post, "/index.php?rest_route=/batch/v1", "Content-Type: application/json\r\n", "{\"requests\":[]}")
+            assert batch.status == 200 && p9_contains(p9_body(batch), "responses")
+            let opt = http.call(.Options, "/index.php?rest_route=/wp/v2/posts", "")
+            assert opt.status == 200
+            assert p9_header(opt.headers, "Access-Control-Allow-Origin").len() > 0u64
+            assert p9_header(opt.headers, "Access-Control-Allow-Methods").len() > 0u64
+            assert p9_header(opt.headers, "Access-Control-Allow-Headers").len() > 0u64
+            let pubposts = http.call(.Get, "/index.php?rest_route=/wp/v2/posts", "")
+            assert pubposts.status == 200 && p9_contains(p9_body(pubposts), "Hello world!")
+
+            // admin-ajax endpoint accepts POST and returns 200.
+            let aj = http.call(.Post, "/wp-admin/admin-ajax.php", "Content-Type: application/x-www-form-urlencoded\r\n", "action=heartbeat")
+            assert aj.status == 200
+            let aj2 = http.call(.Post, "/wp-admin/admin-ajax.php", "Content-Type: application/x-www-form-urlencoded\r\n", "action=unknown")
+            assert aj2.status == 200
+
+            // XML-RPC: listMethods 80 names, demo, capabilities, faults, blog list.
+            let lm = p9_xmlrpc("system.listMethods", "")
+            assert lm.status == 200
+            let lmb = p9_body(lm)
+            assert p9_contains(lmb, "<methodResponse>") && p9_contains(lmb, "<string>Hello!</string>") == false
+            assert p9_count(lmb, "<string>") == 80i64
+            for m in ["system.multicall", "system.listMethods", "system.getCapabilities", "demo.addTwoNumbers", "demo.sayHello", "pingback.ping", "mt.getRecentPostTitles", "metaWeblog.newPost", "wp.getUsersBlogs", "wp.newPost", "wp.getPosts"].to_vec() {
+                assert p9_contains(lmb, m)
+            }
+            let hello = p9_body(p9_xmlrpc("demo.sayHello", ""))
+            assert p9_contains(hello, "<methodResponse><params><param><value><string>Hello!</string></value></param></params></methodResponse>")
+            let addp = "<param><value><int>2</int></value></param><param><value><int>5</int></value></param>"
+            let add = p9_body(p9_xmlrpc("demo.addTwoNumbers", addp))
+            assert p9_contains(add, "<int>7</int>")
+            let caps = p9_body(p9_xmlrpc("system.getCapabilities", ""))
+            assert p9_contains(caps, "faults") && p9_contains(caps, "specUrl")
+            let badp = "<param><value><string>bad</string></value></param><param><value><string>bad</string></value></param>"
+            let bad = p9_xmlrpc("wp.getUsersBlogs", badp)
+            let badb = p9_body(bad)
+            assert p9_contains(badb, "<name>faultCode</name><value><int>403</int></value>")
+            assert p9_contains(badb, "<name>faultString</name><value><string>Incorrect username or password.</string></value>")
+            let goodp = "<param><value><string>admin</string></value></param><param><value><string>admin123</string></value></param>"
+            let good = p9_body(p9_xmlrpc("wp.getUsersBlogs", goodp))
+            assert p9_contains(good, "Bloodpress Lab") && p9_contains(good, "blogid")
+            let unknown = p9_body(p9_xmlrpc("nope.method", ""))
+            assert p9_contains(unknown, "<fault>")
+
+            // Malformed REST nonce still rejected.
+            let badnonce = http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: bad\r\n")
+            assert badnonce.status == 403 && p9_contains(p9_body(badnonce), "rest_cookie_invalid_nonce")
+        }
+    }
+}

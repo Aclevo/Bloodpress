@@ -1,0 +1,184 @@
+// Browser smoke test for the Bloodpress phase 9 slice (Site Health, Updates, About, XML-RPC, protocol).
+
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const base = process.argv[2] || 'http://127.0.0.1:8102';
+const port = 9929 + Math.floor(Math.random() * 200);
+const profile = mkdtempSync(join(tmpdir(), 'bp9-chrome-'));
+
+const browser = spawn('chromium', [
+  '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+  `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank',
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitForJson(url, tries = 100) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.json();
+    } catch {}
+    await sleep(100);
+  }
+  throw new Error(`browser did not start: ${url}`);
+}
+
+const errors = [];
+let ws;
+let nextId = 1;
+const pending = new Map();
+
+function send(method, params = {}) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+
+async function evaluate(expression) {
+  const res = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (res.exceptionDetails) {
+    throw new Error(`evaluate failed: ${expression}: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text}`);
+  }
+  return res.result.value;
+}
+
+async function waitFor(expr, label, tries = 150) {
+  for (let i = 0; i < tries; i++) {
+    if (await evaluate(expr)) return;
+    await sleep(100);
+  }
+  throw new Error(`timed out waiting for: ${label}`);
+}
+
+async function navigate(url) {
+  await send('Page.navigate', { url });
+  await waitFor(`document.readyState === 'complete'`, `load ${url}`);
+  await sleep(150);
+}
+
+function assert(cond, message) {
+  if (!cond) throw new Error(message);
+}
+
+async function main() {
+  try {
+    const targets = await waitForJson(`http://127.0.0.1:${port}/json/list`);
+    const page = targets.find((t) => t.type === 'page');
+    assert(page && page.webSocketDebuggerUrl, 'page target');
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve);
+      ws.addEventListener('error', reject);
+    });
+    ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+        return;
+      }
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params.exceptionDetails;
+        errors.push(`uncaught: ${d.exception?.description || d.text}`);
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        errors.push(`console.error: ${msg.params.args.map((a) => a.value ?? a.description).join(' ')}`);
+      } else if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
+        const text = msg.params.entry.text || '';
+        const url = msg.params.entry.url || '';
+        if (url.endsWith('/favicon.ico') || text.startsWith('Failed to load resource')) return;
+        errors.push(`log: ${text}`);
+      }
+    });
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Log.enable');
+    await send('DOM.enable');
+
+    await navigate(`${base}/wp-login.php`);
+    await evaluate(`
+      document.querySelector('#user_login').value = 'admin';
+      document.querySelector('#user_pass').value = 'admin123';
+      document.querySelector('#wp-submit').click();
+      true;
+    `);
+    await waitFor(`location.pathname === '/wp-admin/' && document.readyState === 'complete'`, 'login redirect');
+
+    // 1. Site Health async check flow.
+    await navigate(`${base}/wp-admin/site-health.php`);
+    assert((await evaluate('document.title')) === 'Site Health - Status ‹ Bloodpress Lab — WordPress', 'site health title');
+    assert(await evaluate(`!!document.querySelector('a.nav-tab[href="/wp-admin/site-health.php?tab=info"]')`), 'info tab link');
+    await waitFor(`document.querySelector('#health-results').textContent.includes('Should be improved')`, 'site health JS results');
+    let health = await evaluate(`document.querySelector('#health-results').textContent`);
+    for (const t of ['Should be improved', '2 critical issues', '5 recommended improvements', '21 items with no issues detected', 'The REST API encountered an error', 'Your site could not complete a loopback request', 'You should remove inactive plugins', 'You should remove inactive themes', 'A scheduled event has failed', 'Your website does not use HTTPS', 'Unable to detect the presence of page cache', 'WordPress size: 48.2 MB']) {
+      assert(health.includes(t), 'site health result ' + t);
+    }
+    assert(await evaluate(`getComputedStyle(document.querySelector('#health-js-note')).display === 'none'`), 'no-JS note hidden after checks');
+    await navigate(`${base}/wp-admin/site-health.php?tab=info`);
+    const info = await evaluate('document.body.textContent');
+    for (const t of ['WordPress', 'Server', 'Database', 'WordPress version', '7.2', 'PHP version', '8.3.38', 'Active theme']) {
+      assert(info.includes(t), 'site health info ' + t);
+    }
+
+    // 2. Updates screen.
+    await navigate(`${base}/wp-admin/update-core.php`);
+    assert((await evaluate('document.title')) === 'WordPress Updates ‹ Bloodpress Lab — WordPress', 'updates title');
+    const updates = await evaluate('document.body.textContent');
+    for (const t of ['WordPress Updates', 'Current version: 7.2', 'You have the latest version of WordPress.', 'Plugins', 'Themes', 'Re-install version 7.2']) {
+      assert(updates.includes(t), 'updates text ' + t);
+    }
+    const formInfo = await evaluate(`(() => { const f = document.querySelector('form[action="update-core.php?action=do-core-reinstall"]'); return f ? {v: f.querySelector('[name="version"]').value, l: f.querySelector('[name="locale"]').value, b: !!f.querySelector('button[name="upgrade"]')} : null; })()`);
+    assert(formInfo && formInfo.v === '7.2' && formInfo.l === 'en_US' && formInfo.b, 'reinstall form fields');
+    const reinstall = await evaluate(`fetch('update-core.php?action=do-core-reinstall', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'version=7.2&locale=en_US&upgrade=Re-install+Now'}).then(r => r.text())`);
+    assert(reinstall.includes('Re-install is not available in this phase.'), 'reinstall safe notice');
+
+    // 3. About screen.
+    await navigate(`${base}/wp-admin/about.php`);
+    assert((await evaluate('document.title')) === 'About ‹ Bloodpress Lab — WordPress', 'about title');
+    const about = await evaluate('document.body.textContent');
+    for (const t of ['WordPress 7.2', 'Welcome to WordPress 7.2', 'Introducing Ipsum, the next default theme', 'Discover posts differently', 'React on notes', 'Modern icons in admin', 'Performance', 'Accessibility', 'And much more', 'Learn more about WordPress 7.2']) {
+      assert(about.includes(t), 'about heading ' + t);
+    }
+
+    // 4. XML-RPC over browser fetch, plus protocol endpoints and REST abilities.
+    const x1 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: '<?xml version="1.0"?><methodCall><methodName>demo.sayHello</methodName><params></params></methodCall>'}).then(async r => ({s: r.status, ct: r.headers.get('content-type'), t: await r.text()}))`);
+    assert(x1.s === 200 && (x1.ct || '').toLowerCase().includes('text/xml') && x1.t.includes('<string>Hello!</string>'), 'xmlrpc demo.sayHello');
+    const x2 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: '<?xml version="1.0"?><methodCall><methodName>system.listMethods</methodName><params></params></methodCall>'}).then(r => r.text())`);
+    assert((x2.match(/<string>/g) || []).length === 80, 'xmlrpc listMethods count 80');
+    const x3 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: '<?xml version="1.0"?><methodCall><methodName>wp.getUsersBlogs</methodName><params><param><value><string>bad</string></value></param><param><value><string>bad</string></value></param></params></methodCall>'}).then(r => r.text())`);
+    assert(x3.includes('<int>403</int>') && x3.includes('Incorrect username or password.'), 'xmlrpc bad credentials fault');
+    const ajax = await evaluate(`fetch('/wp-admin/admin-ajax.php', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'action=heartbeat'}).then(r => ({s: r.status, t: r.text()}))`);
+    assert(ajax.s === 200, 'admin-ajax POST 200');
+    const abil = await evaluate(`fetch('/index.php?rest_route=/wp-abilities/v1/abilities', {headers: {'X-WP-Nonce': document.querySelector('meta[name="wp-api-nonce"]').content}}).then(r => r.json())`);
+    assert(Array.isArray(abil) && abil.length === 7 && abil.some(a => a.name === 'ipsum/get-design-guide'), 'abilities list 7');
+    const hdr = await evaluate(`fetch('/', {method: 'GET'}).then(r => ({xp: r.headers.get('x-pingback'), xf: r.headers.get('x-frame-options'), link: r.headers.get('link'), cc: r.headers.get('cache-control')}))`);
+    assert((hdr.xp || '').includes('/xmlrpc.php') && hdr.xf === 'SAMEORIGIN' && (hdr.link || '').includes('api.w.org') && (hdr.cc || '').includes('no-cache'), 'front security headers');
+    const feed = await evaluate(`fetch('/?feed=rss2').then(r => ({s: r.status, ct: r.headers.get('content-type')}))`);
+    assert(feed.s === 200 && (feed.ct || '').includes('application/rss+xml'), 'rss feed content type');
+    const embed = await evaluate(`fetch('/?p=1&embed=1').then(r => ({s: r.status, ct: r.headers.get('content-type')}))`);
+    assert(embed.s === 200 && (embed.ct || '').includes('text/html'), 'embed route html');
+    const opts = await evaluate(`fetch('/index.php?rest_route=/wp/v2/posts', {method: 'OPTIONS'}).then(r => ({s: r.status, ao: r.headers.get('access-control-allow-origin'), am: r.headers.get('access-control-allow-methods')}))`);
+    assert(opts.s === 200 && opts.ao && opts.am, 'REST OPTIONS CORS');
+
+    if (errors.length > 0) {
+      throw new Error(`JavaScript errors:\n${errors.join('\n')}`);
+    }
+    console.log('browser smoke phase 9: PASS (Site Health async check flow and Info tab, Updates reinstall form, About headings, XML-RPC list/demo/fault, admin-ajax, abilities REST, security headers, feeds/embed/CORS; 0 JS errors)');
+  } finally {
+    try { ws?.close(); } catch {}
+    browser.kill('SIGKILL');
+    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  }
+}
+
+main().catch((err) => {
+  console.error('browser smoke phase 9: FAIL:', err.message);
+  process.exit(1);
+});
