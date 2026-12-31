@@ -1216,7 +1216,7 @@ pub fn render_post_form(
         "<p class=\"revision-info\"><a href=\"/wp-admin/revision.php?post=${data.id}\">Revisions ${revisions}</a></p>"
     } else { "" }
     let autosave_form = if data.id > 0i64 {
-        "<form method=\"post\" action=\"/wp-admin/post.php\" style=\"display:inline;\"><input type=\"hidden\" name=\"action\" value=\"autosave\"><input type=\"hidden\" name=\"post_id\" value=\"${data.id}\"><input type=\"hidden\" name=\"post_type\" value=\"${data.post_type}\"><button type=\"submit\" class=\"button secondary\">Save Autosave</button></form>"
+        "<form method=\"post\" action=\"/wp-admin/post.php\" style=\"display:inline;\"><input type=\"hidden\" name=\"action\" value=\"autosave\"><input type=\"hidden\" name=\"post_id\" value=\"${data.id}\"><input type=\"hidden\" name=\"post_type\" value=\"${data.post_type}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(nonce)}\"><button type=\"submit\" class=\"button secondary\">Save Autosave</button></form>"
     } else { "" }
     let side_actions = if data.id > 0i64 {
         if data.status == "trash" {
@@ -1232,6 +1232,7 @@ pub fn render_post_form(
       <input type="hidden" name="action" value="editpost">
       <input type="hidden" name="post_id" value="${data.id}">
       <input type="hidden" name="post_type" value="${data.post_type}">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
       <table class="form-table">
         <tr><th><label for="title">Title</label></th><td><input type="text" name="post_title" id="title" value="${title_esc}"></td></tr>
         <tr><th><label for="content">Body</label></th><td><textarea name="post_content" id="content">${content_esc}</textarea></td></tr>
@@ -1489,6 +1490,7 @@ pub fn render_terms_list(
     <div class="card">
       <h2>${heading}</h2>
       <form method="post" action="${action}">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("manage_categories", user.id))}">
         ${edit_hidden}
         <table class="form-table">
           <tr><th><label for="tag-name">Name</label></th><td><input type="text" name="tag-name" id="tag-name" value="${esc(t_name)}"></td></tr>
@@ -3863,10 +3865,11 @@ pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, 
         }
         if !show { continue }
         let status_label = if is_active { "Active" } else { "Inactive" }
+        let pnonce = nonce("plugin_action_${id}", user.id)
         let action_href = if is_active {
-            "/wp-admin/plugins.php?action=deactivate&amp;plugin=${id}&amp;plugin_status=all&amp;paged=1&amp;s="
+            "/wp-admin/plugins.php?action=deactivate&amp;plugin=${id}&amp;plugin_status=all&amp;paged=1&amp;s=&amp;_wpnonce=${pnonce}"
         } else {
-            "/wp-admin/plugins.php?action=activate&amp;plugin=${id}&amp;plugin_status=all&amp;paged=1&amp;s="
+            "/wp-admin/plugins.php?action=activate&amp;plugin=${id}&amp;plugin_status=all&amp;paged=1&amp;s=&amp;_wpnonce=${pnonce}"
         }
         let action_label = if is_active { "Deactivate" } else { "Activate" }
         rows.push("""
@@ -4197,6 +4200,7 @@ pub fn render_privacy_settings(site: str, user: User, pages: Vec<Post>, selected
       <h3>Change your Privacy Policy page</h3>
       <form method="post" action="/wp-admin/options-privacy.php">
         <input type="hidden" name="action" value="set-privacy-page">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("options-privacy", user.id))}">
         <label for="page_for_privacy_policy">Select a page</label>
         <select name="page_for_privacy_policy" id="page_for_privacy_policy">${opts}</select>
         <button type="submit" name="submit" class="button">Use This Page</button>
@@ -4204,6 +4208,7 @@ pub fn render_privacy_settings(site: str, user: User, pages: Vec<Post>, selected
       <h3>Create a new Privacy Policy page</h3>
       <form method="post" action="/wp-admin/options-privacy.php">
         <input type="hidden" name="action" value="create-privacy-page">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("options-privacy", user.id))}">
         <button type="submit" name="submit" class="button">Create</button>
       </form>
     </div>

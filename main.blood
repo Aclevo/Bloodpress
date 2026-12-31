@@ -718,6 +718,9 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     if !role_can(user.role, "edit_posts") {
         return forbidden()
     }
+    if form_get(pairs, "_wpnonce") != nonce("post_action", user.id) {
+        return forbidden()
+    }
     let site = site_title(mut db)?
     let post_id = parse_uint(form_get(pairs, "post_id"))
     let action = form_get(pairs, "action")
@@ -863,6 +866,9 @@ fn handle_terms(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Datab
     if method is .Post {
         let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
         let bpairs = http.Form.parse(body)
+        if form_get(bpairs, "_wpnonce") != nonce("manage_categories", user.id) {
+            return forbidden()
+        }
         let name = form_get(bpairs, "tag-name").trim().clone()
         let slug_in = form_get(bpairs, "slug").trim().clone()
         let desc = form_get(bpairs, "description").trim().clone()
@@ -1013,6 +1019,9 @@ fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Res
     let site = site_title(mut db)?
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let pairs = http.Form.parse(body)
+    if form_get(pairs, "_wpnonce") != nonce("create_user", user.id) {
+        return forbidden()
+    }
     let login = form_get(pairs, "user_login").trim().clone()
     let email = form_get(pairs, "email").trim().clone()
     let first_name = form_get(pairs, "first_name").trim().clone()
@@ -1069,6 +1078,9 @@ fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     let site = site_title(mut db)?
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let pairs = http.Form.parse(body)
+    if form_get(pairs, "_wpnonce") != nonce("update_user", user.id) {
+        return forbidden()
+    }
     let first_name = form_get(pairs, "first_name").trim().clone()
     let last_name = form_get(pairs, "last_name").trim().clone()
     let nickname = form_get(pairs, "nickname").trim().clone()
@@ -1137,6 +1149,11 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let pairs = http.Form.parse(body)
     let page = form_get(pairs, "option_page")
+    if page == "reading" || page == "media" || page == "discussion" || page == "writing" || page == "general" {
+        if form_get(pairs, "_wpnonce") != nonce("options-${page}", user.id) {
+            return forbidden()
+        }
+    }
     if page == "reading" {
         return handle_reading_post(mut db, pairs)?
     }
@@ -1898,6 +1915,9 @@ fn handle_themes_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
     let action = form_get(pairs, "action")
     if action == "activate" {
         let slug = form_get(pairs, "stylesheet")
+        if form_get(pairs, "_wpnonce") != nonce("switch-theme_${slug}", user.id) {
+            return forbidden()
+        }
         if set_active_theme(mut db, slug.clone())? {
             return redirect_response("/wp-admin/themes.php?activated=true")
         }
@@ -1957,6 +1977,9 @@ fn handle_plugins_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
         let plugin = plugin_canonical(form_get(pairs, "plugin"))
         if plugin.len() == 0u64 {
             return not_found(req, mut db)?
+        }
+        if form_get(pairs, "_wpnonce") != nonce("plugin_action_${plugin}", user.id) {
+            return forbidden()
         }
         let _ = set_plugin_active(mut db, plugin, action == "activate")?
         if action == "activate" {
@@ -2166,6 +2189,9 @@ fn handle_permalink_post(req: http.Request, mut db: bsqlite.Database) -> http.Re
     let _ = user
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let pairs = http.Form.parse(body)
+    if form_get(pairs, "_wpnonce") != nonce("options-permalink", user.id) {
+        return forbidden()
+    }
     let selection = form_get(pairs, "selection")
     let structure = if selection == "custom" { form_get(pairs, "permalink_structure").trim().clone() } else { selection.trim().clone() }
     let safe_structure = if structure.len() == 0u64 || structure.starts_with("/") { structure } else { "/${structure}" }
@@ -2185,6 +2211,9 @@ fn handle_privacy_settings(req: http.Request, mut db: bsqlite.Database) -> http.
     if method is .Post {
         let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
         let pairs = http.Form.parse(body)
+        if form_get(pairs, "_wpnonce") != nonce("options-privacy", user.id) {
+            return forbidden()
+        }
         let action = form_get(pairs, "action")
         if action == "create-privacy-page" {
             let now = now_utc()
@@ -2503,7 +2532,7 @@ fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsq
         let bpairs = http.Form.parse(body)
         let nv = nonce("privacy_request", user.id)
         let given = form_get(bpairs, "_wpnonce")
-        if given.len() > 0u64 && given != nv {
+        if given != nv {
             return forbidden()
         }
         let target = form_get(bpairs, "username_or_email_for_privacy_request").trim().clone()

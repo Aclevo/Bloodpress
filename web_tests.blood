@@ -222,7 +222,7 @@ test "phase1 publish and read, draft privacy, ordering and slug generation" {
             let token = login_cookie()
             let cookie = cookie_header(token.clone())
             let create_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "0"),
                 ("post_title", "My First Post"),
                 ("post_content", "This is the body of my first post."),
@@ -265,7 +265,7 @@ test "phase1 publish and read, draft privacy, ordering and slug generation" {
             assert index_of(edit_html, "value=\"my-first-post\"") >= 0i64
 
             let publish_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "${draft.id}"),
                 ("post_title", "My First Post"),
                 ("post_content", "This is the body of my first post."),
@@ -290,7 +290,7 @@ test "phase1 publish and read, draft privacy, ordering and slug generation" {
             assert index_of(body_of(home_after), "My First Post") >= 0i64
 
             let older_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "0"),
                 ("post_title", "Older Post"),
                 ("post_content", "Older body."),
@@ -301,7 +301,7 @@ test "phase1 publish and read, draft privacy, ordering and slug generation" {
             let older = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", older_body)
             assert older.status == 302
             let newer_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "0"),
                 ("post_title", "Newer Post"),
                 ("post_content", "Newer body."),
@@ -320,7 +320,7 @@ test "phase1 publish and read, draft privacy, ordering and slug generation" {
             assert newer_at < older_at
 
             let dup1_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "0"),
                 ("post_title", "Hello, World! (Again)"),
                 ("post_content", "First duplicate title."),
@@ -331,7 +331,7 @@ test "phase1 publish and read, draft privacy, ordering and slug generation" {
             let dup1 = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", dup1_body)
             assert dup1.status == 302
             let dup2_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "0"),
                 ("post_title", "Hello, World! (Again)"),
                 ("post_content", "Second duplicate title."),
@@ -385,7 +385,7 @@ test "phase1 validation rejects empty title and bad status" {
             let token = login_cookie()
             let cookie = cookie_header(token)
             let empty_title_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "0"),
                 ("post_title", "   "),
                 ("post_content", "body"),
@@ -398,7 +398,7 @@ test "phase1 validation rejects empty title and bad status" {
             assert index_of(body_of(r), "Title is required.") >= 0i64
 
             let bad_status_body = form_body([
-                ("action", "editpost"),
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 1i64)),
                 ("post_id", "0"),
                 ("post_title", "Some Title"),
                 ("post_content", "body"),

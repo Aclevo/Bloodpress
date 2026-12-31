@@ -334,7 +334,7 @@ test "phase2 registration toggle and general settings save protocol" {
             let partial = p2_body_form([
                 ("option_page", "general"),
                 ("action", "update"),
-                ("_wpnonce", "x"),
+                ("_wpnonce", nonce("options-general", 1i64)),
                 ("_wp_http_referer", "/wp-admin/options-general.php"),
                 ("blogname", "Bloodpress Lab"),
                 ("blogdescription", ""),
@@ -372,7 +372,7 @@ test "phase2 registration toggle and general settings save protocol" {
             let complete = p2_body_form([
                 ("option_page", "general"),
                 ("action", "update"),
-                ("_wpnonce", "x"),
+                ("_wpnonce", nonce("options-general", 1i64)),
                 ("_wp_http_referer", "/wp-admin/options-general.php"),
                 ("blogname", "Saved Site"),
                 ("blogdescription", "Just a tagline"),
@@ -450,6 +450,7 @@ test "phase2 users, roles, profile and subscriber access matrix" {
 
             // create subscriber and editor
             let sub_body = p2_body_form([
+                ("_wpnonce", nonce("create_user", 1i64)),
                 ("user_login", "sub1"),
                 ("email", "sub1@example.test"),
                 ("first_name", "Sub"),
@@ -463,6 +464,7 @@ test "phase2 users, roles, profile and subscriber access matrix" {
             let sub_r = http.call(.Post, "/wp-admin/user-new.php", "${cookie}Content-Type: application/x-www-form-urlencoded", sub_body)
             assert sub_r.status == 302
             let ed_body = p2_body_form([
+                ("_wpnonce", nonce("create_user", 1i64)),
                 ("user_login", "ed1"),
                 ("email", "ed1@example.test"),
                 ("first_name", "Ed"),
@@ -535,6 +537,7 @@ test "phase2 users, roles, profile and subscriber access matrix" {
 
             // profile edit saves and persists
             let prof_body = p2_body_form([
+                ("_wpnonce", nonce("update_user", 2i64)),
                 ("user_id", "2"),
                 ("first_name", "Subbie"),
                 ("last_name", "Updated"),

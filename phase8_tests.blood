@@ -119,7 +119,7 @@ test "phase8 settings tools privacy export and import" {
             assert p8_contains(wrb, "<title>Writing Settings ‹ Bloodpress Lab — WordPress</title>")
             assert p8_contains(wrb, "Writing Settings") && p8_contains(wrb, "Post via email") && p8_contains(wrb, "Update Services")
             assert p8_contains(wrb, "name=\"default_category\"") && p8_contains(wrb, "value=\"110\"") && p8_contains(wrb, "value=\"mail.example.com\"") && p8_contains(wrb, "value=\"login@example.com\"") && p8_contains(wrb, "https://rpc.pingomatic.com/")
-            let wrp = p8_admin_post(token.clone(), "/wp-admin/options.php", [("option_page", "writing"), ("default_category", "1"), ("default_post_format", "quote"), ("mailserver_url", "mail.new.test"), ("mailserver_port", "111"), ("mailserver_login", "writer@example.test"), ("mailserver_pass", "secret"), ("default_email_category", "1"), ("ping_sites", "https://rpc.pingomatic.com/")].to_vec())
+            let wrp = p8_admin_post(token.clone(), "/wp-admin/options.php", [("option_page", "writing"), ("_wpnonce", nonce("options-writing", 1i64)), ("default_category", "1"), ("default_post_format", "quote"), ("mailserver_url", "mail.new.test"), ("mailserver_port", "111"), ("mailserver_login", "writer@example.test"), ("mailserver_pass", "secret"), ("default_email_category", "1"), ("ping_sites", "https://rpc.pingomatic.com/")].to_vec())
             assert wrp.status == 302
             assert p8_index(wrp.headers, "/wp-admin/options-writing.php?settings-updated=true") >= 0i64
             let wr2 = p8_body(http.call(.Get, "/wp-admin/options-writing.php?settings-updated=true", cookie.clone()))
@@ -134,7 +134,7 @@ test "phase8 settings tools privacy export and import" {
             for f in ["Common Settings", "Optional", "name=\"selection\"", "name=\"permalink_structure\"", "name=\"category_base\"", "name=\"tag_base\"", "name=\"wp_random_base\"", "value=\"/%year%/%monthnum%/%day%/%postname%/\"", "value=\"/archives/%post_id%/\"", "value=\"/%postname%/\"", "value=\"custom\""].to_vec() {
                 assert p8_contains(plb, f)
             }
-            let plc = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("selection", "custom"), ("permalink_structure", "/archives/%post_id%"), ("category_base", "cat"), ("tag_base", "tag"), ("wp_random_base", "rnd")].to_vec())
+            let plc = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", "custom"), ("permalink_structure", "/archives/%post_id%"), ("category_base", "cat"), ("tag_base", "tag"), ("wp_random_base", "rnd")].to_vec())
             assert plc.status == 302
             assert p8_index(plc.headers, "/wp-admin/options-permalink.php?settings-updated=true") >= 0i64
             let pl2 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))
@@ -148,7 +148,7 @@ test "phase8 settings tools privacy export and import" {
             assert p8_header(redir.headers, "Location") == "/archives/4"
             let pretty404 = http.call(.Get, "/archives/4/", "")
             assert pretty404.status == 404
-            let plp = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("selection", ""), ("permalink_structure", ""), ("category_base", ""), ("tag_base", ""), ("wp_random_base", "")].to_vec())
+            let plp = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", ""), ("permalink_structure", ""), ("category_base", ""), ("tag_base", ""), ("wp_random_base", "")].to_vec())
             assert plp.status == 302
             let pl3 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))
             assert p8_contains(pl3, "Permalink structure updated.")
@@ -167,12 +167,12 @@ test "phase8 settings tools privacy export and import" {
             assert p8_contains(prb, "value=\"set-privacy-page\"") && p8_contains(prb, "name=\"page_for_privacy_policy\"") && p8_contains(prb, ">0 — Select —</option>") && p8_contains(prb, ">Use This Page</button>")
             assert p8_contains(prb, ">3 Privacy Policy</option>")
             // select sample page id 2
-            let prs = p8_admin_post(token.clone(), "/wp-admin/options-privacy.php", [("action", "set-privacy-page"), ("page_for_privacy_policy", "2")].to_vec())
+            let prs = p8_admin_post(token.clone(), "/wp-admin/options-privacy.php", [("_wpnonce", nonce("options-privacy", 1i64)), ("action", "set-privacy-page"), ("page_for_privacy_policy", "2")].to_vec())
             assert prs.status == 302
             let prb2 = p8_body(http.call(.Get, "/wp-admin/options-privacy.php?settings-updated=true", cookie.clone()))
             assert p8_contains(prb2, "<option value=\"2\" selected>2 Sample Page</option>")
             assert p8_contains(prb2, "Settings saved.")
-            let prc = p8_admin_post(token.clone(), "/wp-admin/options-privacy.php", [("action", "create-privacy-page")].to_vec())
+            let prc = p8_admin_post(token.clone(), "/wp-admin/options-privacy.php", [("_wpnonce", nonce("options-privacy", 1i64)), ("action", "create-privacy-page")].to_vec())
             assert prc.status == 302
             let prb3 = p8_body(http.call(.Get, "/wp-admin/options-privacy.php?privacy-page-created=true", cookie.clone()))
             assert p8_contains(prb3, "Privacy Page created successfully.")
@@ -241,7 +241,7 @@ test "phase8 settings tools privacy export and import" {
             assert p8_contains(peb, "<h1>Export Personal Data</h1>")
             assert p8_contains(peb, "This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.")
             assert p8_contains(peb, "class=\"wp-privacy-request-form") && p8_contains(peb, "name=\"action\" value=\"add_export_personal_data_request\"") && p8_contains(peb, "name=\"type_of_action\" value=\"export_personal_data\"") && p8_contains(peb, "name=\"username_or_email_for_privacy_request\"") && p8_contains(peb, "name=\"send_confirmation_email\" value=\"1\" checked") && p8_contains(peb, "value=\"Send Request\"")
-            let pep = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "admin@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
+            let pep = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce("privacy_request", 1i64)), ("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "admin@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
             assert pep.status == 200
             let pepb = p8_body(pep)
             assert p8_contains(pepb, "Confirmation request initiated successfully.")
@@ -253,7 +253,7 @@ test "phase8 settings tools privacy export and import" {
             assert p8_contains(erb, "<title>Erase Personal Data ‹ Bloodpress Lab — WordPress</title>")
             assert p8_contains(erb, "Add Data Erasure Request")
             assert p8_contains(erb, "name=\"action\" value=\"add_remove_personal_data_request\"") && p8_contains(erb, "name=\"type_of_action\" value=\"remove_personal_data\"")
-            let erp = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("action", "add_remove_personal_data_request"), ("type_of_action", "remove_personal_data"), ("username_or_email_for_privacy_request", "admin"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
+            let erp = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("_wpnonce", nonce("privacy_request", 1i64)), ("action", "add_remove_personal_data_request"), ("type_of_action", "remove_personal_data"), ("username_or_email_for_privacy_request", "admin"), ("send_confirmation_email", "1"), ("submit", "Send Request")].to_vec())
             assert erp.status == 200
             let erpb = p8_body(erp)
             assert p8_contains(erpb, "Confirmation request initiated successfully.") && p8_contains(erpb, "admin@example.test") && p8_contains(erpb, "Pending") && p8_contains(erpb, "Waiting for confirmation")

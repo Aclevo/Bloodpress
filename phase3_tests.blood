@@ -107,7 +107,15 @@ fn p3_id_from_location(r: http.Response) -> i64 {
 }
 
 fn p3_form_post(fields: Vec<(str, str)>, cookie: str) -> http.Response needs { http.App } {
-    let body = p3_form(fields)
+    let fields2: Vec<(str, str)> = Vec.new()
+    for i in 0..fields.len() {
+        match fields.get_view(i) {
+            .Some(kv) => fields2.push((kv.0.clone(), kv.1.clone())),
+            .None => {}
+        }
+    }
+    fields2.push(("_wpnonce", nonce("post_action", 1i64)))
+    let body = p3_form(fields2)
     http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", body)
 }
 
@@ -351,7 +359,7 @@ test "phase3 pages hierarchy, terms, archives and search" {
             assert p3_index(cfh, "name=\"parent\"") >= 0i64
             assert p3_index(cfh, "name=\"description\"") >= 0i64
             assert p3_index(cfh, "Add New Category") >= 0i64
-            let parent_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Spec Category"), ("slug", ""), ("parent", "0"), ("description", "Parent category description")]))
+            let parent_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("_wpnonce", nonce("manage_categories", 1i64)), ("tag-name", "Spec Category"), ("slug", ""), ("parent", "0"), ("description", "Parent category description")]))
             assert parent_cat.status == 302
             let .Some(db_c) = open_db(db_path.clone()) else { assert false; return }
             defer db_c.close()
@@ -366,7 +374,7 @@ test "phase3 pages hierarchy, terms, archives and search" {
                 }
             }
             assert mut_parent_id > 0i64
-            let child_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Spec Child"), ("slug", ""), ("parent", "${mut_parent_id}"), ("description", "Child category description")]))
+            let child_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("_wpnonce", nonce("manage_categories", 1i64)), ("tag-name", "Spec Child"), ("slug", ""), ("parent", "${mut_parent_id}"), ("description", "Child category description")]))
             assert child_cat.status == 302
             let mut_child_id = 0i64
             let cats_scan2 = list_categories(mut db_c)?
@@ -386,14 +394,14 @@ test "phase3 pages hierarchy, terms, archives and search" {
             let edit_cat = p3_body(http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=category&action=edit&tag_ID=${mut_parent_id}", cookie.clone()))
             assert p3_index(edit_cat, "Edit Category") >= 0i64
             assert p3_index(edit_cat, "value=\"Spec Category\"") >= 0i64
-            let upd_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag_ID", "${mut_parent_id}"), ("tag-name", "Spec Category"), ("slug", "spec-category"), ("parent", "0"), ("description", "Updated parent description")]))
+            let upd_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("_wpnonce", nonce("manage_categories", 1i64)), ("tag_ID", "${mut_parent_id}"), ("tag-name", "Spec Category"), ("slug", "spec-category"), ("parent", "0"), ("description", "Updated parent description")]))
             assert upd_cat.status == 302
 
             let tag_form = http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=post_tag", cookie.clone())
             assert tag_form.status == 200
             assert p3_index(p3_body(tag_form), "<title>Tags ‹ Bloodpress Lab — WordPress</title>") >= 0i64
             assert p3_index(p3_body(tag_form), "Add New Tag") >= 0i64
-            let tag_post = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=post_tag", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Spec Tag"), ("slug", "spec-tag"), ("description", "Tag description")]))
+            let tag_post = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=post_tag", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("_wpnonce", nonce("manage_categories", 1i64)), ("tag-name", "Spec Tag"), ("slug", "spec-tag"), ("description", "Tag description")]))
             assert tag_post.status == 302
             let tag_list = p3_body(http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=post_tag", cookie.clone()))
             assert p3_index(tag_list, "Spec Tag") >= 0i64
@@ -423,7 +431,7 @@ test "phase3 pages hierarchy, terms, archives and search" {
             assert p3_index(p3_body(parent_arch), "Spec Probe Post") >= 0i64
             assert p3_index(p3_body(parent_arch), "category") >= 0i64
             // empty category renders 200
-            let empty_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("tag-name", "Empty Cat"), ("slug", "empty-cat"), ("parent", "0"), ("description", "")]))
+            let empty_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("_wpnonce", nonce("manage_categories", 1i64)), ("tag-name", "Empty Cat"), ("slug", "empty-cat"), ("parent", "0"), ("description", "")]))
             assert empty_cat.status == 302
             let mut_empty_id = 0i64
             let cats_scan3 = list_categories(mut db_c)?
@@ -502,7 +510,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
             assert p3_index(gh, "Save Changes") >= 0i64
             // subscriber gets 403
             let sub_body = p3_form([
-                ("user_login", "rsub"), ("email", "rsub@example.test"), ("first_name", "R"), ("last_name", "S"), ("url", ""),
+                ("_wpnonce", nonce("create_user", 1i64)), ("user_login", "rsub"), ("email", "rsub@example.test"), ("first_name", "R"), ("last_name", "S"), ("url", ""),
                 ("pass1", "rsubpass"), ("pass2", "rsubpass"), ("role", "subscriber"), ("createuser", "Add New User"),
             ])
             let _ = http.call(.Post, "/wp-admin/user-new.php", "${cookie}Content-Type: application/x-www-form-urlencoded", sub_body)
@@ -546,7 +554,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
 
             // save reading settings: posts_per_page=1, full text
             let save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
-                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", nonce("options-reading", 1i64)),
                 ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
                 ("posts_per_page", "1"), ("posts_per_rss", "2"), ("rss_use_excerpt", "0"),
             ]))
@@ -594,7 +602,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
 
             // rss_use_excerpt=1 uses excerpt
             let exc_save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
-                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", nonce("options-reading", 1i64)),
                 ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
                 ("posts_per_page", "10"), ("posts_per_rss", "3"), ("rss_use_excerpt", "1"),
             ]))
@@ -606,7 +614,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
 
             // static front page
             let static_save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
-                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", nonce("options-reading", 1i64)),
                 ("show_on_front", "page"), ("page_on_front", "${front_page_id}"), ("page_for_posts", "0"),
                 ("posts_per_page", "10"), ("posts_per_rss", "10"), ("rss_use_excerpt", "0"),
             ]))
@@ -629,7 +637,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
             assert p3_index(rah, "User-agent: *") >= 0i64
             assert p3_index(rah, "Disallow: /") < 0i64
             let disc_save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
-                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", nonce("options-reading", 1i64)),
                 ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
                 ("posts_per_page", "10"), ("posts_per_rss", "10"), ("rss_use_excerpt", "0"), ("blog_public", "0"),
             ]))
@@ -652,7 +660,7 @@ test "phase3 reading settings, feeds, robots, sitemap" {
 
             // posts_per_page=0 clamps to 1
             let clamp = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
-                ("option_page", "reading"), ("action", "update"), ("_wpnonce", "x"),
+                ("option_page", "reading"), ("action", "update"), ("_wpnonce", nonce("options-reading", 1i64)),
                 ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
                 ("posts_per_page", "0"), ("posts_per_rss", "10"), ("rss_use_excerpt", "0"),
             ]))
