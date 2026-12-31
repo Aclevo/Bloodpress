@@ -303,6 +303,7 @@ pub fn render_single(
     form_html: str,
     comment_count: i64,
     unapproved: i64,
+    pending_html: str,
 ) -> str {
     let prefix = if locked { "Protected: " } else { private_prefix(post.status) }
     let title_esc = esc(post.title)
@@ -343,6 +344,7 @@ pub fn render_single(
         comments_section = """
         <section id="comments" class="comments-area">
           ${awaiting}
+          ${pending_html}
           <h2 class="comments-title">${comment_count} ${word} to “${title_esc}”</h2>
           ${comments_html}
           ${form_html}
@@ -2518,6 +2520,31 @@ fn comment_item_html(c: Comment, post_id: i64, can_moderate: bool, depth: i64, r
     """
 }
 
+// Pending comment detail shown to moderators who open the moderation link.
+pub fn render_pending_comment_detail(c: Comment, post_id: i64, nonce_v: str) -> str {
+    let date = format_date_display(c.date_utc.clone())
+    let url_line = if c.url.len() > 0u64 { "<a href=\"${esc(c.url)}\" rel=\"nofollow\">${esc(c.url)}</a>" } else { "" }
+    let nv = esc(nonce_v)
+    let base = "/wp-admin/edit-comments.php"
+    """
+    <div class="pending-comment-detail card" id="pending-comment-${c.id}">
+      <h3>Pending comment</h3>
+      <p class="pending-author"><strong>${esc(c.author)}</strong> &lt;<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>&gt;</p>
+      <p class="pending-url">${url_line}</p>
+      <p class="pending-post">In response to <a href="/?p=${post_id}">/?p=${post_id}</a></p>
+      <p class="pending-date">Submitted on ${date}</p>
+      <div class="comment-content">${paragraphs(c.content)}</div>
+      <div class="row-actions">
+        <a href="${base}?action=approve&amp;c=${c.id}&amp;_wpnonce=${nv}">Approve</a> |
+        <a href="${base}?action=spam&amp;c=${c.id}&amp;_wpnonce=${nv}">Spam</a> |
+        <a href="${base}?action=trash&amp;c=${c.id}&amp;_wpnonce=${nv}">Trash</a> |
+        <a href="${base}?action=editcomment&amp;c=${c.id}#comment-${c.id}">Edit</a> |
+        <a href="${base}?action=reply&amp;c=${c.id}#reply-row-${c.id}">Reply</a>
+      </div>
+    </div>
+    """
+}
+
 pub fn render_comment_list(comments: Vec<Comment>, post_id: i64, can_moderate: bool, order_desc: bool) -> str {
     if comments.is_empty() {
         return "<p class=\"no-comments\">No comments yet.</p>"
@@ -4357,22 +4384,77 @@ pub fn render_export(site: str, user: User, months: Vec<str>, cats: Vec<Term>, u
     admin_shell(site, "Export", user, "export", content, 0i64)
 }
 
-fn privacy_request_list(rows: Vec<PrivacyRequestRow>, kind: str) -> str {
-    let out = "<table class=\"wp-list-table privacy-request-list\"><thead><tr><th>Email</th><th>Status</th><th>Created</th><th>Next Steps</th></tr></thead><tbody>"
+fn privacy_status_label(status: str) -> str {
+    if status == "completed" { return "Completed" }
+    if status == "confirmed" { return "Confirmed" }
+    if status == "cancelled" { return "Cancelled" }
+    if status == "failed" { return "Failed" }
+    "Pending"
+}
+
+fn privacy_next_step(status: str) -> str {
+    if status == "completed" { return "Completed" }
+    if status == "confirmed" { return "Pending" }
+    if status == "cancelled" { return "Cancelled" }
+    if status == "failed" { return "Failed" }
+    "Waiting for confirmation"
+}
+
+fn privacy_request_list(rows: Vec<PrivacyRequestRow>, kind: str, nonce_v: str) -> str {
+    let base = if kind == "remove_personal_data" { "/wp-admin/erase-personal-data.php" } else { "/wp-admin/export-personal-data.php" }
+    let nv = esc(nonce_v)
+    let out = """
+    <form method="post" action="${base}" class="privacy-requests-form">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
+      <div class="tablenav top">
+        <select name="action" id="bulk-action-selector-top"><option value="-1">Bulk actions</option><option value="resend">Resend confirmation requests</option><option value="complete">Mark requests as completed</option><option value="delete">Delete requests</option></select>
+        <button type="submit" name="bulk_action" class="button action">Apply</button>
+      </div>
+    <table class="wp-list-table widefat fixed striped privacy-request-list"><thead><tr><th class="check-column"><input type="checkbox"></th><th>Requester</th><th>Status</th><th>Requested</th><th>Next steps</th></tr></thead><tbody id="the-list">
+    """
     if rows.is_empty() {
-        out.push("<tr><td colspan=\"4\">No requests found.</td></tr>")
+        out.push("<tr class=\"no-items\"><td colspan=\"5\">No items found.</td></tr>")
     }
     for i in 0..rows.len() {
         match rows.get_view(i) {
             .Some(r) => {
-                let dl = if kind == "remove_personal_data" { "" } else { "<a href=\"#download\">Download personal data</a> · " }
-                let action_label = if kind == "remove_personal_data" { "Erase personal data" } else { "Download personal data" }
-                out.push("<tr class=\"privacy-row\"><td>${esc(r.email)}</td><td><span class=\"privacy-status\">Pending</span></td><td>${relative_age_utc(r.created_at)}</td><td>Waiting for confirmation<div class=\"row-actions\">${dl}<a href=\"#complete\">Complete request</a> · <a href=\"#details\">Show more details</a> · <span>${action_label}</span></div></td></tr>")
+                let status = privacy_status_label(r.status.clone())
+                let next = privacy_next_step(r.status.clone())
+                let complete_link = "<a class=\"complete-request\" href=\"${base}?action=complete&amp;request_id[0]=${r.id}&amp;_wpnonce=${nv}\">Complete request</a>"
+                let details_link = "<a href=\"${base}?action=details&amp;request_id=${r.id}#request-${r.id}\">Show more details</a>"
+                let delete_link = "<a href=\"${base}?action=delete&amp;request_id=${r.id}&amp;_wpnonce=${nv}\">Delete request</a>"
+                let resend_link = "<a href=\"${base}?action=resend&amp;request_id=${r.id}&amp;_wpnonce=${nv}\">Resend confirmation request</a>"
+                let actions = ""
+                if kind == "remove_personal_data" {
+                    if r.status == "completed" {
+                        actions = "${details_link} · ${delete_link}"
+                    } else if r.status == "confirmed" {
+                        actions = "<a href=\"${base}?action=erase&amp;request_id=${r.id}&amp;_wpnonce=${nv}\">Erase personal data</a> · ${complete_link} · ${details_link} · ${delete_link}"
+                    } else {
+                        actions = "${resend_link} · ${complete_link} · ${details_link} · ${delete_link} · <span class=\"button-link disabled\" aria-disabled=\"true\">Erase personal data</span>"
+                    }
+                } else {
+                    if r.status == "completed" {
+                        actions = "<a href=\"${base}?action=download&amp;request_id=${r.id}\">Download personal data</a> · ${details_link} · ${delete_link}"
+                    } else if r.status == "confirmed" {
+                        actions = "<a href=\"${base}?action=download&amp;request_id=${r.id}\">Download personal data</a> · ${complete_link} · ${details_link} · ${delete_link}"
+                    } else {
+                        actions = "${resend_link} · ${complete_link} · ${details_link} · ${delete_link} · <span class=\"button-link disabled\" aria-disabled=\"true\">Download personal data</span>"
+                    }
+                }
+                out.push("<tr id=\"request-${r.id}\" class=\"status-request-${r.status}\"><td class=\"check-column\"><input type=\"checkbox\" name=\"request_id[]\" id=\"requester_${r.id}\" value=\"${r.id}\"></td><th scope=\"row\" class=\"email column-email\"><a href=\"mailto:${esc(r.email)}\">${esc(r.email)}</a><div class=\"row-actions\">${actions}</div></th><td class=\"status column-status\"><span class=\"status-label status-request-${r.status}\">${status}</span></td><td class=\"created_timestamp\">${relative_age_utc(r.created_at.clone())}</td><td class=\"next_steps\">${next}</td></tr>")
             }
             .None => {}
         }
     }
-    out.push("</tbody></table>")
+    out.push("""
+    </tbody></table>
+      <div class="tablenav bottom">
+        <select name="action2" id="bulk-action-selector-bottom"><option value="-1">Bulk actions</option><option value="resend">Resend confirmation requests</option><option value="complete">Mark requests as completed</option><option value="delete">Delete requests</option></select>
+        <button type="submit" name="bulk_action" class="button action">Apply</button>
+      </div>
+    </form>
+    """)
     out
 }
 
@@ -4381,24 +4463,35 @@ fn privacy_filters(kind: str) -> str {
     "<ul class=\"subsubsub\"><li><a href=\"${base}?filter=all\">All</a> |</li><li><a href=\"${base}?filter=pending\">Pending</a> |</li><li><a href=\"${base}?filter=confirmed\">Confirmed</a> |</li><li><a href=\"${base}?filter=completed\">Completed</a> |</li><li><a href=\"${base}?filter=cancelled\">Cancelled</a> |</li><li><a href=\"${base}?filter=failed\">Failed</a></li></ul>"
 }
 
-pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str) -> str {
-    let _ = filter
-    let list = privacy_request_list(rows, "export_personal_data")
+fn privacy_details_html(details: Option<PrivacyRequestRow>) -> str {
+    match details {
+        .Some(d) => {
+            let action_label = if d.kind == "remove_personal_data" { "remove_personal_data" } else { "export_personal_data" }
+            "<div class=\"card privacy-request-details\" id=\"request-details-${d.id}\"><h2>Request details</h2><table class=\"form-table\"><tr><th>Request ID</th><td>${d.id}</td></tr><tr><th>Requester</th><td>${esc(d.email)}</td></tr><tr><th>Action</th><td>${action_label}</td></tr><tr><th>Status</th><td>${privacy_status_label(d.status.clone())}</td></tr><tr><th>Requested</th><td>${esc(d.created_at)}</td></tr><tr><th>Next steps</th><td>${privacy_next_step(d.status.clone())}</td></tr></table></div>"
+        }
+        .None => ""
+    }
+}
+
+pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str, details: Option<PrivacyRequestRow>) -> str {
+    let _ = filter.clone()
+    let list = privacy_request_list(rows, "export_personal_data", nonce_v.clone())
     let content = """
     <h1>Export Personal Data</h1>
-    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>" } else { "" }}
+    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p><strong>${esc(notice)}</strong></p></div>" } else { "" }}
     ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
     <p>This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.</p>
     <form method="post" action="/wp-admin/export-personal-data.php" class="wp-privacy-request-form card">
+      <h2>Add Data Export Request</h2>
       <input type="hidden" name="action" value="add_export_personal_data_request">
       <input type="hidden" name="type_of_action" value="export_personal_data">
       <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
       <input type="hidden" name="_wp_http_referer" value="/wp-admin/export-personal-data.php">
-      <label for="username_or_email_for_privacy_request">Username or email address</label>
-      <input type="text" name="username_or_email_for_privacy_request" id="username_or_email_for_privacy_request" required>
-      <p><label><input type="checkbox" name="send_confirmation_email" value="1" checked> Send personal data export confirmation email.</label></p>
+      <table class="form-table"><tr><th scope="row"><label for="username_or_email_for_privacy_request">Username or email address</label></th><td><input type="text" name="username_or_email_for_privacy_request" id="username_or_email_for_privacy_request" required></td></tr>
+      <tr><th scope="row">Confirmation email</th><td><label><input type="checkbox" id="send_confirmation_email" name="send_confirmation_email" value="1" checked> Send personal data export confirmation email.</label></td></tr></table>
       <p><button type="submit" name="submit" class="button" value="Send Request">Send Request</button></p>
     </form>
+    ${privacy_details_html(details)}
     <h2>Export Personal Data Requests</h2>
     ${privacy_filters("export_personal_data")}
     ${list}
@@ -4406,25 +4499,25 @@ pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>
     admin_shell(site, "Export Personal Data", user, "privacy-export", content, 0i64)
 }
 
-pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str) -> str {
-    let _ = filter
-    let list = privacy_request_list(rows, "remove_personal_data")
+pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str, details: Option<PrivacyRequestRow>) -> str {
+    let _ = filter.clone()
+    let list = privacy_request_list(rows, "remove_personal_data", nonce_v.clone())
     let content = """
     <h1>Erase Personal Data</h1>
-    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>" } else { "" }}
+    ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p><strong>${esc(notice)}</strong></p></div>" } else { "" }}
     ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
-    <h2>Add Data Erasure Request</h2>
-    <p>This tool helps site owners comply with local laws and regulations by erasing known data for a given user.</p>
+    <p>This tool helps site owners comply with local laws and regulations by deleting or anonymizing known data for a given user.</p>
     <form method="post" action="/wp-admin/erase-personal-data.php" class="wp-privacy-request-form card">
+      <h2>Add Data Erasure Request</h2>
       <input type="hidden" name="action" value="add_remove_personal_data_request">
       <input type="hidden" name="type_of_action" value="remove_personal_data">
       <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
       <input type="hidden" name="_wp_http_referer" value="/wp-admin/erase-personal-data.php">
-      <label for="username_or_email_for_privacy_request">Username or email address</label>
-      <input type="text" name="username_or_email_for_privacy_request" id="username_or_email_for_privacy_request" required>
-      <p><label><input type="checkbox" name="send_confirmation_email" value="1" checked> Send personal data erasure confirmation email.</label></p>
+      <table class="form-table"><tr><th scope="row"><label for="username_or_email_for_privacy_request">Username or email address</label></th><td><input type="text" name="username_or_email_for_privacy_request" id="username_or_email_for_privacy_request" required></td></tr>
+      <tr><th scope="row">Confirmation email</th><td><label><input type="checkbox" id="send_confirmation_email" name="send_confirmation_email" value="1" checked> Send personal data erasure confirmation email.</label></td></tr></table>
       <p><button type="submit" name="submit" class="button" value="Send Request">Send Request</button></p>
     </form>
+    ${privacy_details_html(details)}
     <h2>Erase Personal Data Requests</h2>
     ${privacy_filters("remove_personal_data")}
     ${list}

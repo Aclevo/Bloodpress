@@ -143,6 +143,15 @@ async function main() {
     assert(await evaluate(`!!document.querySelector('#commentform [name="_wp_unfiltered_html_comment_disabled"]')`), 'logged-in form has unfiltered html nonce field');
     assert(await evaluate(`!!document.querySelector('.comment-actions a')`) && body.includes('Edit') && body.includes('Reply'), 'admin Edit and Reply links');
 
+    // 2b. Admin REST comment from localhost must not fill the anonymous flood window
+    const preAnonRest = await evaluate(`
+      (async () => {
+        const r = await fetch('/index.php?rest_route=/wp/v2/comments', {method: 'POST', headers: {'X-WP-Nonce': ${JSON.stringify(nonce)}, 'Content-Type': 'application/json'}, body: JSON.stringify({post: 1, content: 'Browser admin REST before anon'})});
+        return {status: r.status, text: await r.text()};
+      })()
+    `);
+    assert(preAnonRest.status === 201, 'admin REST comment before anonymous submit: ' + preAnonRest.status);
+
     // 3. Anonymous form and submit -> pending redirect
     await send('Network.clearBrowserCookies');
     await navigate(`${base}/?p=1`);
@@ -181,8 +190,15 @@ async function main() {
     assert(rapid.status === 429, 'rapid anonymous submit 429, got ' + rapid.status);
     assert(rapid.text.includes('<title>Comment Submission Failure</title>') && rapid.text.includes('You are posting comments too quickly. Slow down.'), 'rapid failure title and text');
 
-    // 5. Admin comments list shows pending row, counts and bubble; approve it
+    // 4b. Admin pending detail shows comment text, author details, and moderation actions
     await login();
+    await navigate(`${base}/?p=1&unapproved=${pendingId}`);
+    body = await evaluate('document.body.textContent');
+    assert(await evaluate(`!!document.querySelector('.pending-comment-detail')`), 'pending detail block present');
+    assert(body.includes('Browser pending comment text') && body.includes('Browser Anon') && body.includes('browseranon@example.test') && body.includes('http://browser.example.test'), 'pending detail comment and author fields');
+    assert(await evaluate(`!!document.querySelector('.pending-comment-detail a[href*="action=approve"]') && !!document.querySelector('.pending-comment-detail a[href*="action=spam"]') && !!document.querySelector('.pending-comment-detail a[href*="action=trash"]')`), 'pending detail moderation actions');
+
+    // 5. Admin comments list shows pending row, counts and bubble; approve it
     await navigate(`${base}/wp-admin/edit-comments.php`);
     assert((await evaluate('document.title')).includes('Comments'), 'Comments screen title');
     body = await evaluate('document.body.textContent');
@@ -205,13 +221,13 @@ async function main() {
     // 6. Approved comment appears on front for admin and for visitors
     await navigate(`${base}/?p=1`);
     body = await evaluate('document.body.textContent');
-    assert(body.includes('2 responses to “Hello world!”'), 'front heading counts approved comment');
+    assert(body.includes('3 responses to “Hello world!”'), 'front heading counts approved comment');
     assert(body.includes('Browser pending comment text'), 'approved comment shown on front');
     assert(await evaluate(`!!document.querySelector('.comment-actions a')`), 'admin sees Edit/Reply on approved comment');
     await send('Network.clearBrowserCookies');
     await navigate(`${base}/?p=1`);
     body = await evaluate('document.body.textContent');
-    assert(body.includes('Browser pending comment text') && body.includes('2 responses to “Hello world!”'), 'visitor sees approved comment');
+    assert(body.includes('Browser pending comment text') && body.includes('3 responses to “Hello world!”'), 'visitor sees approved comment');
     assert(!(await evaluate(`!!document.querySelector('.comment-actions')`)), 'visitor sees no Edit/Reply controls');
 
     // 7. REST comment endpoints
@@ -249,6 +265,7 @@ async function main() {
     assert(r.status === 200 && r.text.includes('Browser REST held'), 'REST comment read');
     r = await rest('DELETE', `/wp/v2/comments/${restId}`, null);
     assert(r.status === 200 && r.text.includes('"deleted":true'), 'REST comment delete');
+
 
     // 8. Discussion Settings defaults and save
     await navigate(`${base}/wp-admin/options-discussion.php`);

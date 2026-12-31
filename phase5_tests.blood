@@ -371,6 +371,68 @@ test "phase5 comment threading and comments feed" {
     }
 }
 
+test "phase5 flood ignores admin comments and pending detail shows comment text" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp5flood")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p5_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p5_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            // Admin REST comments from localhost must not fill the anonymous flood window.
+            let r1 = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Admin REST just before anon\"}")
+            assert r1.status == 201
+            let r2 = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Admin REST hold just before anon\",\"status\":\"hold\"}")
+            assert r2.status == 201
+            let post_hdrs = "Content-Type: application/x-www-form-urlencoded\r\n"
+            let first = http.call(.Post, "/wp-comments-post.php", post_hdrs.clone(), p5_form([
+                ("comment", "Anonymous after REST"), ("author", "Anon Detail"), ("email", "anondetail@example.test"), ("url", "http://anon.example.test"), ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert first.status == 302
+            let loc = p5_header(first.headers, "Location")
+            assert p5_index(loc, "/?p=1&unapproved=") >= 0i64
+            assert p5_index(loc, "&moderation-hash=") >= 0i64
+            let cid = p5_int_after(loc, "unapproved=")
+            assert cid > 0i64
+            // A second immediate anonymous submit still hits the flood limit.
+            let second = http.call(.Post, "/wp-comments-post.php", post_hdrs, p5_form([
+                ("comment", "Anonymous second rapid"), ("author", "Anon Detail"), ("email", "anondetail@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert second.status == 429
+            let sb = p5_body(second)
+            assert p5_index(sb, "<title>Comment Submission Failure</title>") >= 0i64
+            assert p5_index(sb, "You are posting comments too quickly. Slow down.") >= 0i64
+            // Admin pending detail view shows the comment text, author details, and moderation actions.
+            let detail = http.call(.Get, "/?p=1&unapproved=${cid}", cookie.clone())
+            assert detail.status == 200
+            let db = p5_body(detail)
+            assert p5_index(db, "pending-comment-${cid}") >= 0i64
+            assert p5_index(db, "Anonymous after REST") >= 0i64
+            assert p5_index(db, "Anon Detail") >= 0i64
+            assert p5_index(db, "anondetail@example.test") >= 0i64
+            assert p5_index(db, "http://anon.example.test") >= 0i64
+            assert p5_index(db, "In response to") >= 0i64 && p5_index(db, "/?p=1") >= 0i64
+            assert p5_index(db, "Submitted on") >= 0i64
+            assert p5_index(db, "action=approve&amp;c=${cid}") >= 0i64
+            assert p5_index(db, "action=spam&amp;c=${cid}") >= 0i64
+            assert p5_index(db, "action=trash&amp;c=${cid}") >= 0i64
+            assert p5_index(db, "action=editcomment&amp;c=${cid}") >= 0i64
+            // Anonymous visitors still only see the awaiting note, not the comment text.
+            let anon_detail = p5_body(http.call(.Get, "/?p=1&unapproved=${cid}", ""))
+            assert p5_index(anon_detail, "Your comment is awaiting moderation.") >= 0i64
+            assert p5_index(anon_detail, "Anonymous after REST") < 0i64
+            assert p5_index(anon_detail, "pending-comment-${cid}") < 0i64
+            // Admin pending row also carries all fields.
+            let row = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=moderated", cookie.clone()))
+            assert p5_index(row, "Anonymous after REST") >= 0i64
+            assert p5_index(row, "Anon Detail") >= 0i64
+            assert p5_index(row, "anondetail@example.test") >= 0i64
+            assert p5_index(row, "http://anon.example.test") >= 0i64
+        }
+    }
+}
+
 test "phase5 admin comments moderation actions and quick edit" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bp5")?
