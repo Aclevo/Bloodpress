@@ -134,7 +134,7 @@ async function main() {
     }
     assert(body.includes('Thank you for creating with Bloodpress.') && body.includes('Version 7.2'), 'admin footer');
     assert(await evaluate(`(() => { const b = document.querySelector('.site-health-count'); return !!b && getComputedStyle(b).display === 'none' && b.textContent === ''; })()`), 'site health badge hidden with no critical issues');
-    for (const w of ['Author rich content with blocks and patterns', 'Customize your entire site with block themes', 'Switch up your site’s look & feel with Styles', 'Dismiss', 'Site Health Status', 'No issues found', '1 recommended improvement', 'At a Glance', 'Activity', 'Recently Published', 'Recent Comments', 'Quick Draft', 'Bloodpress Events and News', 'The Bloodpress Events and News feeds require JavaScript. An error occurred. Please try again.']) {
+    for (const w of ['Author rich content with blocks and patterns', 'Customize your entire site with block themes', 'Switch up your site’s look & feel with Styles', 'Dismiss', 'Site Health Status', 'No critical issues', '1 recommended improvement', 'At a Glance', 'Activity', 'Recently Published', 'Recent Comments', 'Quick Draft', 'Bloodpress Events and News', 'The Bloodpress Events and News feeds require JavaScript. An error occurred. Please try again.']) {
       assert(body.includes(w), 'dashboard widget ' + w);
     }
     await evaluate(`document.querySelector('#welcome-dismiss').click(); true;`);

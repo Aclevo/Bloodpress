@@ -705,7 +705,7 @@ pub fn admin_shell(
     } else { "" }
     let tools_act = if active == "tools" || active == "import" || active == "export" || active == "privacy-export" || active == "privacy-erase" || active == "theme-editor" || active == "plugin-editor" { "active" } else { "" }
     let tools_menu = if is_admin {
-        "<a class=\"${if active == "tools" { "active" } else { "" }}\" href=\"/wp-admin/tools.php\">Available Tools</a><a class=\"${if active == "import" { "active" } else { "" }}\" href=\"/wp-admin/import.php\">Import</a><a class=\"${if active == "export" { "active" } else { "" }}\" href=\"/wp-admin/export.php\">Export</a><a class=\"${tools_act}\" href=\"/wp-admin/site-health.php\">Site Health <span class=\"awaiting-mod site-health-count\" style=\"display:none\"></span></a><a class=\"${if active == "privacy-export" { "active" } else { "" }}\" href=\"/wp-admin/export-personal-data.php\">Export Personal Data</a><a class=\"${if active == "privacy-erase" { "active" } else { "" }}\" href=\"/wp-admin/erase-personal-data.php\">Erase Personal Data</a><a class=\"${if active == "theme-editor" { "active" } else { "" }}\" href=\"/wp-admin/theme-editor.php\">Theme File Editor</a><a class=\"${if active == "plugin-editor" { "active" } else { "" }}\" href=\"/wp-admin/plugin-editor.php\">Plugin File Editor</a>"
+        "<a class=\"${if active == "tools" { "active" } else { "" }}\" href=\"/wp-admin/tools.php\">Available Tools</a><a class=\"${if active == "import" { "active" } else { "" }}\" href=\"/wp-admin/import.php\">Import</a><a class=\"${if active == "export" { "active" } else { "" }}\" href=\"/wp-admin/export.php\">Export</a><a class=\"${tools_act}\" href=\"/wp-admin/site-health.php\">Site Health <!--site-health-badge--></a><a class=\"${if active == "privacy-export" { "active" } else { "" }}\" href=\"/wp-admin/export-personal-data.php\">Export Personal Data</a><a class=\"${if active == "privacy-erase" { "active" } else { "" }}\" href=\"/wp-admin/erase-personal-data.php\">Erase Personal Data</a><a class=\"${if active == "theme-editor" { "active" } else { "" }}\" href=\"/wp-admin/theme-editor.php\">Theme File Editor</a><a class=\"${if active == "plugin-editor" { "active" } else { "" }}\" href=\"/wp-admin/plugin-editor.php\">Plugin File Editor</a>"
     } else { "" }
     let settings_menu = if is_admin {
         "<a class=\"${if active == "general" { "active" } else { "" }}\" href=\"/wp-admin/options-general.php\">General</a><a class=\"${if active == "connectors" { "active" } else { "" }}\" href=\"/wp-admin/options-connectors.php\">Connectors</a><a class=\"${if active == "writing" { "active" } else { "" }}\" href=\"/wp-admin/options-writing.php\">Writing</a><a class=\"${if active == "reading" { "active" } else { "" }}\" href=\"/wp-admin/options-reading.php\">Reading</a><a class=\"${if active == "discussion" { "active" } else { "" }}\" href=\"/wp-admin/options-discussion.php\">Discussion</a><a class=\"${if active == "media-settings" { "active" } else { "" }}\" href=\"/wp-admin/options-media.php\">Media</a><a class=\"${if active == "permalinks" { "active" } else { "" }}\" href=\"/wp-admin/options-permalink.php\">Permalinks</a><a class=\"${if active == "privacy" { "active" } else { "" }}\" href=\"/wp-admin/options-privacy.php\">Privacy</a>"
@@ -783,28 +783,6 @@ pub fn admin_shell(
       </main>
     </div>
     <footer class="admin-footer"><p>Thank you for creating with Bloodpress.</p><p>Version 7.2</p></footer>
-    <script>
-    (function () {
-        var meta = document.querySelector('meta[name="wp-api-nonce"]');
-        var nonce = meta ? meta.getAttribute('content') : '';
-        var badge = document.querySelector('.site-health-count');
-        if (!badge || !nonce) { return; }
-        fetch('/index.php?rest_route=' + encodeURIComponent('/wp-site-health/v1/checks'), {
-            credentials: 'same-origin',
-            headers: { 'X-WP-Nonce': nonce }
-        }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
-            if (!data) { return; }
-            var crit = data.critical || [];
-            if (crit.length > 0) {
-                badge.textContent = String(crit.length);
-                badge.style.display = '';
-            } else {
-                badge.textContent = '';
-                badge.style.display = 'none';
-            }
-        }).catch(function () {});
-    })();
-    </script>
     </body>
     </html>
     """
@@ -828,7 +806,7 @@ pub fn render_dashboard(
         let word = if health_critical == 1i64 { "critical issue" } else { "critical issues" }
         "${health_critical} ${word}"
     } else {
-        "No issues found"
+        "No critical issues"
     }
     let rec_word = if health_recommended == 1i64 { "recommended improvement" } else { "recommended improvements" }
     let health_summary = "Site Health: <strong>${health_state}</strong> · <strong>${health_recommended} ${rec_word}</strong>"

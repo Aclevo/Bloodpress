@@ -3119,6 +3119,39 @@ fn add_common_headers(move res: http.Response, host: str) -> http.Response {
         .with_added_header("X-Content-Type-Options", "nosniff")
 }
 
+fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let marker = "<!--site-health-badge-->"
+    let hidden = "<span class=\"awaiting-mod site-health-count\" style=\"display:none\"></span>"
+    match res.body {
+        .Text(t) => {
+            let badge = if t.contains(marker) {
+                match site_health_counts_db(db_path) {
+                    .Some(n) => if n > 0i64 { "<span class=\"awaiting-mod site-health-count\">${n}</span>" } else { hidden },
+                    .None => hidden,
+                }
+            } else {
+                hidden
+            }
+            let out_body = t.replace(marker, badge)
+            let out = http.Response.text(res.status, out_body)
+            out.content_type = res.content_type.clone()
+            out.headers = res.headers.clone()
+            out
+        }
+        _ => res,
+    }
+}
+
+fn site_health_counts_db(db_path: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some(db) = open_db(db_path) else { return Option.None }
+    defer db.close()
+    let counts: Option<(i64, i64, i64)> = try site_health_counts(mut db, db_path)
+    match counts {
+        .Some(c) => Option.Some(c.0),
+        .None => Option.None,
+    }
+}
+
 layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/*rest", 1)?
@@ -3132,7 +3165,8 @@ layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, s
             .Some(r) => r,
             .None => http.Response.text(500, "Internal Server Error"),
         }
-        add_common_headers(r, host)
+        let with_badge = apply_site_health_badge(r, db_path.clone())
+        add_common_headers(with_badge, host)
     }
 }
 
