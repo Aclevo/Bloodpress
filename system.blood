@@ -1,0 +1,475 @@
+namespace bloodpress
+
+// Site Health facts. BLOOD_VERSION matches package.lock (dep tag v0.0.28) and `blood -V`.
+pub const BLOOD_VERSION: str = "0.0.28"
+pub const APP_PACKAGE_VERSION: str = "0.1.0"
+pub const PRODUCT_VERSION: str = "7.2"
+pub const UPLOADS_SIZE_LIMIT_BYTES: i64 = 1073741824
+pub const SITE_HEALTH_DEBUG_OPTION: str = "bloodpress_debug"
+
+fn read_text_or_empty(path: str) -> str needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(data) => std.text.from_utf8_slice(data.view_of()) ?? ""
+        .Err(_) => ""
+    }
+}
+
+fn parse_leading_u64(s: str) -> u64 {
+    let out = 0u64
+    let started = false
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b >= 48u8 && b <= 57u8 {
+            out = out * 10u64 + (b - 48u8).to_u64()
+            started = true
+        } else if started {
+            break
+        }
+    }
+    out
+}
+
+fn nth_token(s: str, n: u64) -> str {
+    let idx = 0u64
+    let i = 0u64
+    let len = s.len()
+    while i < len {
+        while i < len && (s.byte(i) == 32u8 || s.byte(i) == 9u8 || s.byte(i) == 10u8 || s.byte(i) == 13u8) {
+            i = i + 1u64
+        }
+        let start = i
+        while i < len && !(s.byte(i) == 32u8 || s.byte(i) == 9u8 || s.byte(i) == 10u8 || s.byte(i) == 13u8) {
+            i = i + 1u64
+        }
+        if i > start {
+            if idx == n { return s[start..i].clone() }
+            idx = idx + 1u64
+        }
+    }
+    ""
+}
+
+fn line_after_colon(line: str) -> str {
+    for i in 0..line.len() {
+        if line.byte(i) == 58u8 {
+            return line[i + 1u64..].trim().clone()
+        }
+    }
+    ""
+}
+
+fn meminfo_bytes(text: str, key: str) -> u64 {
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with(key) {
+            return parse_leading_u64(line_after_colon(t)) * 1024u64
+        }
+    }
+    0u64
+}
+
+pub fn format_bytes(bytes: i64) -> str {
+    if bytes <= 0i64 { return "0 B" }
+    let v = bytes.to_u64()
+    if v < 1024u64 { return "${v} B" }
+    let unit = 1u64
+    let label = "B"
+    if v >= 1099511627776u64 {
+        unit = 1099511627776u64
+        label = "TB"
+    } else if v >= 1073741824u64 {
+        unit = 1073741824u64
+        label = "GB"
+    } else if v >= 1048576u64 {
+        unit = 1048576u64
+        label = "MB"
+    } else {
+        unit = 1024u64
+        label = "KB"
+    }
+    let tenths = (v * 10u64 + unit / 2u64) / unit
+    "${tenths / 10u64}.${tenths % 10u64} ${label}"
+}
+
+fn format_duration(secs: u64) -> str {
+    if secs >= 3600u64 {
+        return "${secs / 3600u64}h ${(secs % 3600u64) / 60u64}m"
+    }
+    if secs >= 60u64 {
+        return "${secs / 60u64}m ${secs % 60u64}s"
+    }
+    "${secs}s"
+}
+
+fn cpu_cores_text() -> str needs { std.sys.Fs } {
+    let cores = cpu_core_count()
+    let logical = cpu_logical_count()
+    if logical > cores && cores > 0u64 {
+        "${cores} (${logical} logical processors)"
+    } else {
+        "${logical}"
+    }
+}
+
+fn os_pretty_name() -> str needs { std.sys.Fs } {
+    let text = read_text_or_empty("/etc/os-release")
+    if text.len() == 0u64 { text = read_text_or_empty("/usr/lib/os-release") }
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("PRETTY_NAME=") {
+            let raw = t["PRETTY_NAME=".len()..].trim()
+            if raw.len() >= 2u64 && raw.byte(0u64) == 34u8 && raw.byte(raw.len() - 1u64) == 34u8 {
+                return raw[1u64..raw.len() - 1u64].clone()
+            }
+            return raw.clone()
+        }
+    }
+    "Unknown (no os-release file)"
+}
+
+fn kernel_version() -> str needs { std.sys.Fs } {
+    let v = read_text_or_empty("/proc/sys/kernel/osrelease").trim().clone()
+    if v.len() == 0u64 { "Unknown" } else { v }
+}
+
+fn cpu_model_name() -> str needs { std.sys.Fs } {
+    let text = read_text_or_empty("/proc/cpuinfo")
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("model name") || t.starts_with("Hardware") || t.starts_with("Processor") {
+            let v = line_after_colon(t)
+            if v.len() > 0u64 { return v }
+        }
+    }
+    "Unknown"
+}
+
+fn cpu_logical_count() -> u64 needs { std.sys.Fs } {
+    let text = read_text_or_empty("/proc/cpuinfo")
+    let count = 0u64
+    for line in text.split("\n") {
+        if line.trim().starts_with("processor") {
+            count = count + 1u64
+        }
+    }
+    count
+}
+
+fn cpu_core_count() -> u64 needs { std.sys.Fs } {
+    let text = read_text_or_empty("/proc/cpuinfo")
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("cpu cores") {
+            let n = parse_leading_u64(line_after_colon(t))
+            if n > 0u64 { return n }
+        }
+    }
+    cpu_logical_count()
+}
+
+fn process_rss_bytes() -> u64 needs { std.sys.Fs } {
+    let text = read_text_or_empty("/proc/self/status")
+    meminfo_bytes(text, "VmRSS:")
+}
+
+fn process_startup_text() -> str needs { std.sys.Fs, std.sys.Clock } {
+    let btime = 0u64
+    let stat_text = read_text_or_empty("/proc/stat")
+    for line in stat_text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("btime ") {
+            btime = parse_leading_u64(t["btime ".len()..])
+            break
+        }
+    }
+    let proc_stat = read_text_or_empty("/proc/self/stat")
+    let close_at = -1i64
+    for i in 0..proc_stat.len() {
+        if proc_stat.byte(i) == 41u8 { close_at = i.to_i64() }
+    }
+    let ticks = 0u64
+    if close_at >= 0i64 && close_at.to_u64() + 1u64 < proc_stat.len() {
+        let rest = proc_stat[close_at.to_u64() + 1u64..].trim()
+        let tok = nth_token(rest, 19u64)
+        ticks = parse_leading_u64(tok)
+    }
+    let start = btime + ticks / 100u64
+    if start == 0u64 {
+        return "Unknown"
+    }
+    let now = now_secs()
+    let up = if now > start.to_i64() { (now - start.to_i64()).to_u64() } else { 0u64 }
+    "${utc_from_epoch(start.to_i64())} UTC (uptime ${format_duration(up)})"
+}
+
+fn path_has_segment(path: str, seg: str) -> bool {
+    for part in path.split("/") {
+        if part == seg { return true }
+    }
+    false
+}
+
+fn measure_dir_bytes(root: str) -> i64 needs { std.sys.Fs } {
+    let total = 0i64
+    let entries: Vec<std.fs_ops.WalkEntry> = match try std.fs_ops.walk_dir(root) {
+        .Ok(es) => es
+        .Err(_) => return 0i64
+    }
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.is_dir { continue }
+        match try std.sys.Fs.lstat(e.path.clone()) {
+            .Ok(st) => { total = total + st.len.to_i64() }
+            .Err(_) => {}
+        }
+    }
+    total
+}
+
+fn measure_app_bytes(db_path: str) -> i64 needs { std.sys.Fs } {
+    let total = 0i64
+    let entries: Vec<std.fs_ops.WalkEntry> = match try std.fs_ops.walk_dir(".") {
+        .Ok(es) => es
+        .Err(_) => return 0i64
+    }
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if e.is_dir { continue }
+        let p = e.path.clone()
+        if path_has_segment(p, ".git") || path_has_segment(p, ".freebuff") || path_has_segment(p, "screenshots") || path_has_segment(p, "uploads") {
+            continue
+        }
+        if p == db_path { continue }
+        if db_path.len() > 0u64 && db_path.byte(0u64) != 47u8 && p.ends_with(db_path) { continue }
+        match try std.sys.Fs.lstat(p) {
+            .Ok(st) => { total = total + st.len.to_i64() }
+            .Err(_) => {}
+        }
+    }
+    total
+}
+
+fn file_size_bytes(path: str) -> i64 needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(st) => st.len.to_i64()
+        .Err(_) => 0i64
+    }
+}
+
+pub fn uploads_writable(db_path: str) -> bool needs { std.sys.Fs } {
+    let dir = uploads_base(db_path)
+    match try std.sys.Fs.make_dir_all(dir) {
+        .Ok(_) => {}
+        .Err(_) => return false
+    }
+    let probe = std.path.join(dir, ".bloodpress-health-write-probe")
+    let ok = match try std.sys.Fs.write(probe, Vec.new()) {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+    if ok {
+        match try std.sys.Fs.remove(probe) {
+            .Ok(_) => {}
+            .Err(_) => {}
+        }
+    }
+    ok
+}
+
+pub fn uploads_dir_mode(db_path: str) -> str needs { std.sys.Fs } {
+    let dir = uploads_base(db_path)
+    match try std.sys.Fs.lstat(dir) {
+        .Ok(st) => {
+            let p = st.mode & 511u16
+            let digits = ["0", "1", "2", "3", "4", "5", "6", "7"]
+            "0${digits[((p >> 6u16) & 7u16).to_u64()]}${digits[((p >> 3u16) & 7u16).to_u64()]}${digits[(p & 7u16).to_u64()]}"
+        }
+        .Err(_) => "unknown"
+    }
+}
+
+pub fn database_writable(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
+    match try db.exec("BEGIN IMMEDIATE") {
+        .Ok(_) => {
+            match try db.exec("ROLLBACK") {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+pub fn debug_is_on(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let v = get_option(mut db, SITE_HEALTH_DEBUG_OPTION, "0")?
+    let low = std.text.ascii_lower_str(v.trim())
+    low == "1" || low == "true" || low == "on" || low == "yes"
+}
+
+pub fn self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    self_request_path("/", db_path)?
+}
+
+pub fn rest_self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    self_request_path("/index.php?rest_route=/", db_path)?
+}
+
+fn self_request_path(path: str, db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
+    raw.push_str("GET ")
+    raw.push_str(path)
+    raw.push_str(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    let scan = 0u64
+    let parsed = http.next_request(raw.view_of(), mut scan, 0u64)
+    match parsed {
+        .Whole { req: wire } => {
+            let req = http.Request.from_wire(wire, move raw)
+            let res = dispatch(req, db_path)?
+            res.status
+        }
+        .Refused { status, .. } => status
+        _ => 0u16
+    }
+}
+
+fn health_check_item(title: str, status: str, description: str) -> str {
+    "{\"title\":\"${json_esc(title)}\",\"label\":\"${json_esc(title)}\",\"status\":\"${status}\",\"description\":\"${json_esc(description)}\"}"
+}
+
+fn health_size_entry(bytes: i64) -> str {
+    "{\"size\":\"${format_bytes(bytes)}\",\"raw\":${bytes}}"
+}
+
+fn json_array_join(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(items[i].clone())
+    }
+    out.push("]")
+    out
+}
+
+pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let crit: Vec<str> = Vec.new()
+    let rec: Vec<str> = Vec.new()
+    let pas: Vec<str> = Vec.new()
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    if home.starts_with("http://") {
+        rec.push(health_check_item("Your website does not use HTTPS", "recommended", "Your website does not use HTTPS."))
+    } else if home.starts_with("https://") {
+        pas.push(health_check_item("Your website uses HTTPS", "good", "Your website uses HTTPS."))
+    }
+    if database_writable(mut db) {
+        pas.push(health_check_item("Your database is writable", "good", "A write transaction on the SQLite database started and rolled back successfully."))
+    } else {
+        crit.push(health_check_item("Your database is not writable", "critical", "The SQLite database refused a write transaction."))
+    }
+    if uploads_writable(db_path) {
+        pas.push(health_check_item("Your uploads folder is writable", "good", "A test file was created in the uploads folder and removed."))
+    } else {
+        crit.push(health_check_item("Your uploads folder is not writable", "critical", "A test file could not be created in the uploads folder."))
+    }
+    let uploads_bytes = measure_dir_bytes(uploads_base(db_path))
+    let uploads_limit = UPLOADS_SIZE_LIMIT_BYTES
+    if uploads_bytes <= uploads_limit {
+        pas.push(health_check_item("Your uploads folder is within its size limit", "good", "The uploads folder is ${format_bytes(uploads_bytes)}; the limit is ${format_bytes(UPLOADS_SIZE_LIMIT_BYTES)}."))
+    } else {
+        crit.push(health_check_item("Your uploads folder is over its size limit", "critical", "The uploads folder is ${format_bytes(uploads_bytes)}; the limit is ${format_bytes(UPLOADS_SIZE_LIMIT_BYTES)}."))
+    }
+    if debug_is_on(mut db)? {
+        crit.push(health_check_item("Debug mode is on", "critical", "The debug mode option is enabled."))
+    } else {
+        pas.push(health_check_item("Debug mode is off", "good", "The debug mode option is not enabled."))
+    }
+    let loop_status = self_request_status(db_path)?
+    if loop_status == 200u16 {
+        pas.push(health_check_item("Your site can complete a self-request", "good", "A self-request to the site front page returned HTTP 200."))
+    } else {
+        crit.push(health_check_item("Your site could not complete a loopback request", "critical", "A self-request to the site front page returned HTTP ${loop_status}."))
+    }
+    let rest_status = rest_self_request_status(db_path)?
+    if rest_status == 200u16 {
+        pas.push(health_check_item("The REST API is reachable", "good", "A self-request to the REST API root returned HTTP 200."))
+    } else {
+        crit.push(health_check_item("The REST API encountered an error", "critical", "A self-request to the REST API root returned HTTP ${rest_status}."))
+    }
+    "{\"critical\":${json_array_join(crit)},\"recommended\":${json_array_join(rec)},\"passed\":${json_array_join(pas)}}"
+}
+
+pub fn site_health_directory_sizes_json(db_path: str) -> str needs { std.sys.Fs } {
+    let app_bytes = measure_app_bytes(db_path)
+    let theme_bytes = measure_dir_bytes("wp-content/themes")
+    let plugin_bytes = measure_dir_bytes("wp-content/plugins")
+    let uploads_bytes = measure_dir_bytes(uploads_base(db_path))
+    let db_bytes = file_size_bytes(db_path)
+    "{\"wordpress_size\":${health_size_entry(app_bytes)},\"themes_size\":${health_size_entry(theme_bytes)},\"plugins_size\":${health_size_entry(plugin_bytes)},\"uploads_size\":${health_size_entry(uploads_bytes)},\"database_size\":${health_size_entry(db_bytes)}}"
+}
+
+pub fn site_health_info_fields(mut db: bsqlite.Database, db_path: str) -> Vec<(str, Vec<(str, str)>)> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let scheme = if home.starts_with("https://") { "HTTPS" } else if home.starts_with("http://") { "HTTP" } else { "Other" }
+    let plugins = plugin_ids()
+    let active_plugins: Vec<str> = Vec.new()
+    for i in 0..plugins.len() {
+        if plugin_is_active(mut db, plugins[i].clone())? {
+            active_plugins.push(plugin_name(plugins[i].clone()))
+        }
+    }
+    let active_names = if active_plugins.len() == 0u64 { "None" } else { std.text.join(active_plugins, ", ") }
+    let inactive_count = plugins.len() - active_plugins.len()
+    let total_mem = meminfo_bytes(read_text_or_empty("/proc/meminfo"), "MemTotal:")
+    let avail_mem = meminfo_bytes(read_text_or_empty("/proc/meminfo"), "MemAvailable:")
+    let free_mem = if avail_mem > 0u64 { avail_mem } else { meminfo_bytes(read_text_or_empty("/proc/meminfo"), "MemFree:") }
+    let writable_uploads = uploads_writable(db_path)
+    let uploads_dir = uploads_base(db_path)
+    let uploads_size = measure_dir_bytes(uploads_dir)
+    let db_writable = database_writable(mut db)
+    let mode = uploads_dir_mode(db_path)
+    let upload_mode_text = if writable_uploads { "${mode} (writable)" } else { "${mode} (not writable)" }
+    let site_fields: Vec<(str, str)> = [
+        ("Bloodpress version", PRODUCT_VERSION),
+        ("Application package version", APP_PACKAGE_VERSION),
+        ("Site URL", home.clone()),
+        ("Site URL scheme", scheme),
+        ("Site title", site_title(mut db)?),
+        ("Active theme", theme_name(active_theme(mut db)?)),
+        ("Active plugins", active_names),
+        ("Inactive plugins", "${inactive_count}"),
+        ("Debug mode", if debug_is_on(mut db)? { "On" } else { "Off" }),
+    ].to_vec()
+    let server_fields: Vec<(str, str)> = [
+        ("Blood version", BLOOD_VERSION),
+        ("Operating system", os_pretty_name()),
+        ("Kernel version", kernel_version()),
+        ("CPU model", cpu_model_name()),
+        ("CPU cores", cpu_cores_text()),
+
+        ("Total memory", format_bytes(total_mem.to_i64())),
+        ("Free memory", format_bytes(free_mem.to_i64())),
+        ("Process RAM use", format_bytes(process_rss_bytes().to_i64())),
+        ("Process startup", process_startup_text()),
+        ("Server", "Bloodpress HTTP server (Blood ${BLOOD_VERSION})"),
+        ("Maximum upload size", format_bytes(MAX_UPLOAD_BYTES)),
+    ].to_vec()
+    let database_fields: Vec<(str, str)> = [
+        ("Database engine", "SQLite 3"),
+        ("Database file", db_path.clone()),
+        ("Database file size", format_bytes(file_size_bytes(db_path.clone()))),
+        ("Database writable", if db_writable { "Yes" } else { "No" }),
+    ].to_vec()
+    let upload_fields: Vec<(str, str)> = [
+        ("Uploads folder", uploads_dir),
+        ("Uploads folder size", format_bytes(uploads_size)),
+        ("Uploads folder permissions", upload_mode_text),
+        ("Uploads folder size limit", format_bytes(UPLOADS_SIZE_LIMIT_BYTES)),
+    ].to_vec()
+    let sections: Vec<(str, Vec<(str, str)>)> = [
+        ("Bloodpress", site_fields),
+        ("Server", server_fields),
+        ("Database", database_fields),
+        ("Uploads", upload_fields),
+    ].to_vec()
+    sections
+}

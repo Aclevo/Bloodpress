@@ -137,7 +137,10 @@ test "phase9 site health updates about and abilities" {
             let si = http.call(.Get, "/wp-admin/site-health.php?tab=info", cookie.clone())
             assert si.status == 200
             let sib = p9_body(si)
-            assert p9_contains(sib, "WordPress") && p9_contains(sib, "Server") && p9_contains(sib, "Database") && p9_contains(sib, "8.3.38")
+            for t in ["Bloodpress", "Server", "Database", "Uploads", "Bloodpress version", "7.2", "Application package version", "0.1.0", "Blood version", "0.0.28", "Operating system", "Kernel version", "CPU model", "CPU cores", "Total memory", "Free memory", "Process RAM use", "Process startup", "Database engine", "SQLite 3", "Database file size", "Database writable", "Uploads folder", "Uploads folder size", "Uploads folder permissions", "Uploads folder size limit", "Site URL scheme", "HTTP", "Maximum upload size", "2.0 MB"].to_vec() {
+                assert p9_contains(sib, t)
+            }
+            assert !p9_contains(sib, "PHP") && !p9_contains(sib, "8.3.38") && !p9_contains(sib, "Apache") && !p9_contains(sib, "64 MB") && !p9_contains(sib, "utf8mb4") && !p9_contains(sib, "MySQL")
 
             // Site Health REST endpoints: auth boundary and data.
             let unauth = http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/https-status", "")
@@ -145,35 +148,40 @@ test "phase9 site health updates about and abilities" {
             let rn = nonce("wp_rest", 1i64)
             let rh = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${rn}\r\n"
             let checks = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", rh.clone()))
-            assert p9_count(checks, "\"status\":\"critical\"") == 2i64
-            assert p9_count(checks, "\"status\":\"recommended\"") == 5i64
-            assert p9_count(checks, "\"status\":\"good\"") == 21i64
-            for t in ["The REST API encountered an error", "Your site could not complete a loopback request", "You should remove inactive plugins", "You should remove inactive themes", "A scheduled event has failed", "Your website does not use HTTPS", "Unable to detect the presence of page cache"].to_vec() {
+            assert p9_count(checks, "\"status\":\"critical\"") == 0i64
+            assert p9_count(checks, "\"status\":\"recommended\"") == 1i64
+            assert p9_count(checks, "\"status\":\"good\"") == 6i64
+            for t in ["Your database is writable", "Your uploads folder is writable", "Your uploads folder is within its size limit", "Debug mode is off", "Your site can complete a self-request", "The REST API is reachable", "Your website does not use HTTPS"].to_vec() {
                 assert p9_contains(checks, t)
             }
+            assert !p9_contains(checks, "PHP") && !p9_contains(checks, "SQL server") && !p9_contains(checks, "WordPress") && !p9_contains(checks, "scheduled event") && !p9_contains(checks, "page cache") && !p9_contains(checks, "inactive plugins") && !p9_contains(checks, "inactive themes")
             let sizes = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/directory-sizes", rh.clone()))
             for k in ["wordpress_size", "themes_size", "plugins_size", "uploads_size", "database_size"].to_vec() {
                 assert p9_contains(sizes, "\"${k}\"")
             }
+            assert p9_contains(sizes, "\"themes_size\":{\"size\":\"0 B\",\"raw\":0}")
+            assert p9_contains(sizes, "\"plugins_size\":{\"size\":\"0 B\",\"raw\":0}")
+            assert p9_contains(sizes, "\"uploads_size\":{\"size\":\"0 B\",\"raw\":0}")
+            assert !p9_contains(sizes, "48.2 MB") && !p9_contains(sizes, "1.8 MB")
             let bg = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/background-updates", rh.clone()))
-            assert p9_contains(bg, "\"status\":\"good\"") && p9_contains(bg, "background-updates")
+            assert p9_contains(bg, "\"status\":\"good\"") && p9_contains(bg, "background-updates") && p9_contains(bg, "Bloodpress does not run background updates")
             let lp = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/loopback-requests", rh.clone()))
-            assert p9_contains(lp, "\"status\":\"critical\"")
+            assert p9_contains(lp, "\"status\":\"good\"") && p9_contains(lp, "returned HTTP 200")
             let hs = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/https-status", rh.clone()))
             assert p9_contains(hs, "\"status\":\"recommended\"")
             let dc = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/dotorg-communication", rh.clone()))
-            assert p9_contains(dc, "\"status\":\"good\"")
+            assert p9_contains(dc, "\"status\":\"good\"") && p9_contains(dc, "does not contact any external update service") && !p9_contains(dc, "WordPress.org")
             let ah = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/authorization-header", rh.clone()))
-            assert p9_contains(ah, "\"status\":\"good\"")
+            assert p9_contains(ah, "\"status\":\"good\"") && p9_contains(ah, "cookie and nonce authentication")
             let pc = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/page-cache", rh.clone()))
-            assert p9_contains(pc, "\"status\":\"recommended\"")
+            assert p9_contains(pc, "\"status\":\"recommended\"") && p9_contains(pc, "does not use a page cache layer")
 
             // Updates screen and safe reinstall form.
             let ur = http.call(.Get, "/wp-admin/update-core.php", cookie.clone())
             assert ur.status == 200
             let ub = p9_body(ur)
-            assert p9_contains(ub, "<title>WordPress Updates ‹ Bloodpress Lab — WordPress</title>")
-            assert p9_contains(ub, "Current version: 7.2") && p9_contains(ub, "You have the latest version of WordPress.")
+            assert p9_contains(ub, "<title>Bloodpress Updates ‹ Bloodpress Lab — WordPress</title>")
+            assert p9_contains(ub, "Current version: 7.2") && p9_contains(ub, "You have the latest version of Bloodpress.")
             assert p9_contains(ub, "<h2>Plugins</h2>") && p9_contains(ub, "<h2>Themes</h2>")
             assert p9_contains(ub, "action=\"update-core.php?action=do-core-reinstall\"")
             assert p9_contains(ub, "name=\"version\" value=\"7.2\"") && p9_contains(ub, "name=\"locale\" value=\"en_US\"") && p9_contains(ub, "name=\"upgrade\"")
@@ -186,7 +194,7 @@ test "phase9 site health updates about and abilities" {
             // About screen headings.
             let ab = p9_body(http.call(.Get, "/wp-admin/about.php", cookie.clone()))
             assert p9_contains(ab, "<title>About ‹ Bloodpress Lab — WordPress</title>")
-            for h in ["WordPress 7.2", "Welcome to WordPress 7.2", "Introducing Ipsum, the next default theme", "Discover posts differently", "React on notes", "Modern icons in admin", "Performance", "Accessibility", "And much more", "Learn more about WordPress 7.2"].to_vec() {
+            for h in ["Bloodpress 7.2", "Welcome to Bloodpress 7.2", "Introducing Ipsum, the next default theme", "Discover posts differently", "React on notes", "Modern icons in admin", "Performance", "Accessibility", "And much more", "Learn more about Bloodpress 7.2"].to_vec() {
                 assert p9_contains(ab, h)
             }
 

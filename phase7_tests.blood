@@ -298,7 +298,8 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(teb, "name=\"submit\"")
             assert p7_contains(teb, "CSS editor")
             assert p7_contains(teb, "minified stylesheet")
-            assert p7_contains(teb, "PHP errors")
+            assert p7_contains(teb, "Errors in this file")
+            assert !p7_contains(teb, "PHP errors")
             let te_trav = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "../../wp-config.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert te_trav.status == 403
             assert p7_contains(p7_body(te_trav), "WordPress › Error")
@@ -317,7 +318,8 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(peb, "name=\"file\"")
             assert p7_contains(peb, "name=\"submit\"")
             assert p7_contains(peb, "Documentation")
-            assert p7_contains(peb, "PHP errors")
+            assert p7_contains(peb, "Errors in this file")
+            assert !p7_contains(peb, "PHP errors")
             let pe_trav = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "../../evil.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert pe_trav.status == 403
             assert p7_contains(p7_body(pe_trav), "WordPress › Error")

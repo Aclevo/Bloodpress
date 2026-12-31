@@ -4022,7 +4022,7 @@ pub fn render_theme_editor(site: str, user: User, active_name: str, active_statu
     <p class="theme-editor-title">Editing ${esc(active_name)} (${esc(active_status)})</p>
     <div class="notice notice-warning"><p>Tip: The CSS editor lets you add custom styles without editing theme files.</p></div>
     <div class="notice notice-warning"><p>Warning: This file is minified. Editing a minified stylesheet is not recommended.</p></div>
-    <div class="notice notice-warning"><p>If you make a mistake, you can restore the file from a backup. PHP errors in this file can save and break your site.</p></div>
+    <div class="notice notice-warning"><p>If you make a mistake, you can restore the file from a backup. Errors in this file can break your site.</p></div>
     <form method="post" action="/wp-admin/theme-editor.php" class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;">
       <label for="theme">Select file to edit</label>
       <select name="theme" id="theme">${opts}</select>
@@ -4060,7 +4060,7 @@ pub fn render_plugin_editor(site: str, user: User, plugin_id: str, plugin_label:
     <h1>Edit Plugins</h1>
     ${msg}
     <p class="plugin-editor-title">Editing ${esc(plugin_label)} (${esc(plugin_status)})</p>
-    <div class="notice notice-warning"><p>If you make a mistake, you can restore the file from a backup. PHP errors in this file can save and break your site.</p></div>
+    <div class="notice notice-warning"><p>If you make a mistake, you can restore the file from a backup. Errors in this file can break your site.</p></div>
     <form method="post" action="/wp-admin/plugin-editor.php" class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;">
       <label for="plugin">Select plugin to edit</label>
       <select name="plugin" id="plugin">${popts}</select>
@@ -4138,7 +4138,7 @@ pub fn render_writing_settings(site: str, user: User, nonce_v: str, cfg: Writing
       </table>
       <h2>Update Services</h2>
       <table class="form-table">
-        <tr><th><label for="ping_sites">When you publish a new post, WordPress automatically notifies the following site update services.</label></th><td><textarea name="ping_sites" id="ping_sites" rows="4" cols="60">${esc(cfg.ping_sites)}</textarea></td></tr>
+        <tr><th><label for="ping_sites">When you publish a new post, Bloodpress stores the following site update services. It does not contact them.</label></th><td><textarea name="ping_sites" id="ping_sites" rows="4" cols="60">${esc(cfg.ping_sites)}</textarea></td></tr>
       </table>
       <p><button type="submit" name="submit" class="button">Save Changes</button></p>
     </form>
@@ -4423,14 +4423,19 @@ pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>,
 }
 
 
-pub fn render_site_health(site: str, user: User, tab: str, info_fields: Vec<(str, str)>) -> str {
+pub fn render_site_health(site: str, user: User, tab: str, info_sections: Vec<(str, Vec<(str, str)>)>) -> str {
     let status_tab = if tab == "info" { "" } else { "nav-tab-active" }
     let info_tab = if tab == "info" { "nav-tab-active" } else { "" }
     let status_panel = if tab == "info" { "display:none;" } else { "" }
     let info_panel = if tab == "info" { "" } else { "display:none;" }
-    let info_rows = ""
-    for i in 0..info_fields.len() {
-        info_rows.push("<tr><th>${esc(info_fields[i].0)}</th><td>${esc(info_fields[i].1)}</td></tr>")
+    let info_html = ""
+    for si in 0..info_sections.len() {
+        info_html.push("<h2>${esc(info_sections[si].0)}</h2><table class=\"widefat striped\"><tbody>")
+        let fields = info_sections[si].1
+        for fi in 0..fields.len() {
+            info_html.push("<tr><th>${esc(fields[fi].0)}</th><td>${esc(fields[fi].1)}</td></tr>")
+        }
+        info_html.push("</tbody></table>")
     }
     let content = """
     <h1>Site Health</h1>
@@ -4443,21 +4448,7 @@ pub fn render_site_health(site: str, user: User, tab: str, info_fields: Vec<(str
       <div id="health-results"></div>
     </div>
     <div id="health-tab-info" style="${info_panel}">
-      <h2>WordPress</h2>
-      <table class="widefat striped"><tbody>${info_rows}</tbody></table>
-      <h2>Server</h2>
-      <table class="widefat striped"><tbody>
-        <tr><th>Server information</th><td>Apache/2.4 (local development server)</td></tr>
-        <tr><th>PHP version</th><td>8.3.38</td></tr>
-        <tr><th>Database extension</th><td>SQLite 3</td></tr>
-        <tr><th>Maximum upload size</th><td>64 MB</td></tr>
-      </tbody></table>
-      <h2>Database</h2>
-      <table class="widefat striped"><tbody>
-        <tr><th>Database name</th><td>bloodpress</td></tr>
-        <tr><th>Database size</th><td>Calculated on the Site Health Status tab</td></tr>
-        <tr><th>Database character set</th><td>utf8mb4</td></tr>
-      </tbody></table>
+      ${info_html}
     </div>
     <script>
     (function () {
@@ -4488,10 +4479,12 @@ pub fn render_site_health(site: str, user: User, tab: str, info_fields: Vec<(str
             var rec = data.recommended || [];
             var pas = data.passed || [];
             if (note) { note.style.display = 'none'; }
-            var sizeHtml = '<p>WordPress size: ' + sizes.wordpress_size.size + '; Themes size: ' + sizes.themes_size.size + '; Plugins size: ' + sizes.plugins_size.size + '; Uploads size: ' + sizes.uploads_size.size + '; Database size: ' + sizes.database_size.size + '</p>';
-            root.innerHTML = '<div class="health-rating"><h2>Should be improved</h2></div>' +
+            var sizeHtml = '<p>Application size: ' + sizes.wordpress_size.size + '; Themes size: ' + sizes.themes_size.size + '; Plugins size: ' + sizes.plugins_size.size + '; Uploads size: ' + sizes.uploads_size.size + '; Database size: ' + sizes.database_size.size + '</p>';
+            var rating = (crit.length > 0 || rec.length > 0) ? 'Should be improved' : 'Good';
+            var recWord = rec.length === 1 ? ' recommended improvement' : ' recommended improvements';
+            root.innerHTML = '<div class="health-rating"><h2>' + rating + '</h2></div>' +
                 '<div class="health-group critical"><h3>' + crit.length + ' critical issues</h3><ul>' + rows(crit) + '</ul></div>' +
-                '<div class="health-group recommended"><h3>' + rec.length + ' recommended improvements</h3><ul>' + rows(rec) + '</ul></div>' +
+                '<div class="health-group recommended"><h3>' + rec.length + recWord + '</h3><ul>' + rows(rec) + '</ul></div>' +
                 '<div class="health-group passed"><h3>' + pas.length + ' items with no issues detected</h3><ul>' + rows(pas) + '</ul></div>' +
                 '<div class="health-sizes">' + sizeHtml + '</div>';
         }).catch(function () {
@@ -4506,9 +4499,9 @@ pub fn render_site_health(site: str, user: User, tab: str, info_fields: Vec<(str
 pub fn render_updates(site: str, user: User, notice: str) -> str {
     let notice_html = if notice.len() > 0u64 { "<div class=\"notice notice-warning\"><p>${esc(notice)}</p></div>" } else { "" }
     let content = """
-    <h1>WordPress Updates</h1>
+    <h1>Bloodpress Updates</h1>
     <p>Current version: 7.2</p>
-    <div class="notice notice-success"><p>You have the latest version of WordPress.</p></div>
+    <div class="notice notice-success"><p>You have the latest version of Bloodpress.</p></div>
     ${notice_html}
     <h2>Plugins</h2>
     <p>Your plugins are all up to date.</p>
@@ -4532,17 +4525,17 @@ pub fn render_updates(site: str, user: User, notice: str) -> str {
     </form>
     <p>Re-installing replaces core files with a fresh copy. It does not remove your posts, pages, or settings.</p>
     """
-    admin_shell(site, "WordPress Updates", user, "update-core", content, 0i64)
+    admin_shell(site, "Bloodpress Updates", user, "update-core", content, 0i64)
 }
 
 pub fn render_about(site: str, user: User) -> str {
     let content = """
     <h1>About</h1>
     <div class="about-hero">
-      <h2>WordPress 7.2</h2>
-      <p>Welcome to WordPress 7.2.</p>
+      <h2>Bloodpress 7.2</h2>
+      <p>Welcome to Bloodpress 7.2.</p>
     </div>
-    <h2>Welcome to WordPress 7.2</h2>
+    <h2>Welcome to Bloodpress 7.2</h2>
     <p>This release brings a new default theme, a faster admin, and a refreshed way to move around your site.</p>
     <h2>Introducing Ipsum, the next default theme</h2>
     <p>Ipsum is a flexible block theme with clean typography and a focused layout for posts and pages.</p>
@@ -4555,10 +4548,10 @@ pub fn render_about(site: str, user: User) -> str {
     <h2>Performance</h2>
     <p>Faster template loading and leaner scripts make each page load lighter.</p>
     <h2>Accessibility</h2>
-    <p>Improved focus states, clearer labels, and stronger contrast help more people use WordPress.</p>
+    <p>Improved focus states, clearer labels, and stronger contrast help more people use Bloodpress.</p>
     <h2>And much more</h2>
     <p>From small editor fixes to stronger privacy tools, this release has many changes under the hood.</p>
-    <h2>Learn more about WordPress 7.2</h2>
+    <h2>Learn more about Bloodpress 7.2</h2>
     <ul>
       <li><a href="/wp-admin/site-health.php">Check your site health</a></li>
       <li><a href="/wp-admin/update-core.php">Review updates</a></li>

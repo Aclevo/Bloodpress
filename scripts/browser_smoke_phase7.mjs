@@ -237,7 +237,7 @@ async function main() {
     await navigate(`${base}/wp-admin/theme-editor.php`);
     assert((await evaluate('document.title')) === 'Edit Themes ‹ Bloodpress Lab — WordPress', 'theme editor title');
     body = await evaluate('document.body.textContent');
-    assert(body.includes('Editing Ipsum (active)') && body.includes('CSS editor') && body.includes('minified stylesheet') && body.includes('PHP errors'), 'theme editor warnings');
+    assert(body.includes('Editing Ipsum (active)') && body.includes('CSS editor') && body.includes('minified stylesheet') && body.includes('Errors in this file') && !body.includes('PHP errors'), 'theme editor warnings');
     assert(await evaluate(`!!document.querySelector('select[name="theme"]') && !!document.querySelector('textarea[name="newcontent"]') && !!document.querySelector('input[type="hidden"][name="file"]') && !!document.querySelector('[name="submit"]')`), 'theme editor fields');
     await evaluate(`
       document.querySelector('input[name="file"]').value = '../../wp-config.php';
@@ -257,7 +257,7 @@ async function main() {
     await navigate(`${base}/wp-admin/plugin-editor.php`);
     assert((await evaluate('document.title')) === 'Edit Plugins ‹ Bloodpress Lab — WordPress', 'plugin editor title');
     body = await evaluate('document.body.textContent');
-    assert(body.includes('Editing Akismet Anti-spam: Spam Protection (inactive)') && body.includes('Documentation') && body.includes('PHP errors'), 'plugin editor labels and warnings');
+    assert(body.includes('Editing Akismet Anti-spam: Spam Protection (inactive)') && body.includes('Documentation') && body.includes('Errors in this file') && !body.includes('PHP errors'), 'plugin editor labels and warnings');
     assert(await evaluate(`!!document.querySelector('select[name="plugin"]') && !!document.querySelector('textarea[name="newcontent"]') && !!document.querySelector('input[type="hidden"][name="file"]') && !!document.querySelector('[name="submit"]')`), 'plugin editor fields');
     await evaluate(`
       document.querySelector('input[name="file"]').value = '../../evil.php';

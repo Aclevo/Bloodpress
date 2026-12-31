@@ -117,21 +117,27 @@ async function main() {
     assert(await evaluate(`!!document.querySelector('a.nav-tab[href="/wp-admin/site-health.php?tab=info"]')`), 'info tab link');
     await waitFor(`document.querySelector('#health-results').textContent.includes('Should be improved')`, 'site health JS results');
     let health = await evaluate(`document.querySelector('#health-results').textContent`);
-    for (const t of ['Should be improved', '2 critical issues', '5 recommended improvements', '21 items with no issues detected', 'The REST API encountered an error', 'Your site could not complete a loopback request', 'You should remove inactive plugins', 'You should remove inactive themes', 'A scheduled event has failed', 'Your website does not use HTTPS', 'Unable to detect the presence of page cache', 'WordPress size: 48.2 MB']) {
+    for (const t of ['Should be improved', '0 critical issues', '1 recommended improvement', '6 items with no issues detected', 'Your website does not use HTTPS', 'Your database is writable', 'Your uploads folder is writable', 'Your uploads folder is within its size limit', 'Debug mode is off', 'Your site can complete a self-request', 'The REST API is reachable', 'Application size: ', 'Database size: ']) {
       assert(health.includes(t), 'site health result ' + t);
+    }
+    for (const t of ['PHP', 'SQL server', 'WordPress', 'scheduled event', 'page cache', 'inactive plugins', 'inactive themes', '48.2 MB']) {
+      assert(!health.includes(t), 'site health false text ' + t);
     }
     assert(await evaluate(`getComputedStyle(document.querySelector('#health-js-note')).display === 'none'`), 'no-JS note hidden after checks');
     await navigate(`${base}/wp-admin/site-health.php?tab=info`);
     const info = await evaluate('document.body.textContent');
-    for (const t of ['WordPress', 'Server', 'Database', 'WordPress version', '7.2', 'PHP version', '8.3.38', 'Active theme']) {
+    for (const t of ['Bloodpress', 'Server', 'Database', 'Uploads', 'Bloodpress version', '7.2', 'Application package version', '0.1.0', 'Blood version', '0.0.28', 'Operating system', 'Kernel version', 'CPU model', 'CPU cores', 'Total memory', 'Free memory', 'Process RAM use', 'Process startup', 'Database engine', 'SQLite 3', 'Database file size', 'Database writable', 'Uploads folder', 'Uploads folder size', 'Uploads folder permissions', 'Uploads folder size limit', 'Site URL scheme', 'HTTP', 'Maximum upload size', '2.0 MB', 'Active theme']) {
       assert(info.includes(t), 'site health info ' + t);
+    }
+    for (const t of ['PHP', '8.3.38', 'Apache', '64 MB', 'utf8mb4', 'MySQL', 'MariaDB']) {
+      assert(!info.includes(t), 'site health info false text ' + t);
     }
 
     // 2. Updates screen.
     await navigate(`${base}/wp-admin/update-core.php`);
-    assert((await evaluate('document.title')) === 'WordPress Updates ‹ Bloodpress Lab — WordPress', 'updates title');
+    assert((await evaluate('document.title')) === 'Bloodpress Updates ‹ Bloodpress Lab — WordPress', 'updates title');
     const updates = await evaluate('document.body.textContent');
-    for (const t of ['WordPress Updates', 'Current version: 7.2', 'You have the latest version of WordPress.', 'Plugins', 'Themes', 'Re-install version 7.2']) {
+    for (const t of ['Bloodpress Updates', 'Current version: 7.2', 'You have the latest version of Bloodpress.', 'Plugins', 'Themes', 'Re-install version 7.2']) {
       assert(updates.includes(t), 'updates text ' + t);
     }
     const formInfo = await evaluate(`(() => { const f = document.querySelector('form[action="update-core.php?action=do-core-reinstall"]'); return f ? {v: f.querySelector('[name="version"]').value, l: f.querySelector('[name="locale"]').value, b: !!f.querySelector('button[name="upgrade"]')} : null; })()`);
@@ -143,7 +149,7 @@ async function main() {
     await navigate(`${base}/wp-admin/about.php`);
     assert((await evaluate('document.title')) === 'About ‹ Bloodpress Lab — WordPress', 'about title');
     const about = await evaluate('document.body.textContent');
-    for (const t of ['WordPress 7.2', 'Welcome to WordPress 7.2', 'Introducing Ipsum, the next default theme', 'Discover posts differently', 'React on notes', 'Modern icons in admin', 'Performance', 'Accessibility', 'And much more', 'Learn more about WordPress 7.2']) {
+    for (const t of ['Bloodpress 7.2', 'Welcome to Bloodpress 7.2', 'Introducing Ipsum, the next default theme', 'Discover posts differently', 'React on notes', 'Modern icons in admin', 'Performance', 'Accessibility', 'And much more', 'Learn more about Bloodpress 7.2']) {
       assert(about.includes(t), 'about heading ' + t);
     }
 

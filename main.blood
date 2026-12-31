@@ -2591,79 +2591,18 @@ fn handle_privacy_erase(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
 
 // ---------- Phase 9 handlers: Site Health, Updates, About, XML-RPC, admin-ajax ----------
 
-fn site_health_checks(mut db: bsqlite.Database) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let crit: Vec<str> = Vec.new()
-    let rec: Vec<str> = Vec.new()
-    let pass: Vec<str> = Vec.new()
-    crit.push("The REST API encountered an error")
-    crit.push("Your site could not complete a loopback request")
-    let http_home = get_option(mut db, "home", DEFAULT_SITEURL)?
-    if http_home.starts_with("http://") {
-        rec.push("Your website does not use HTTPS")
-    }
-    rec.push("You should remove inactive plugins")
-    rec.push("You should remove inactive themes")
-    rec.push("A scheduled event has failed")
-    rec.push("Unable to detect the presence of page cache")
-    let passed_names = [
-        "Your version of WordPress (7.2) is up to date",
-        "Your site is running a recommended version of PHP (8.3.38)",
-        "Required and recommended modules are installed",
-        "PHP default timezone is valid",
-        "WordPress constants are set correctly",
-        "Your site is accessible over IPv4",
-        "Your site can communicate with itself",
-        "The SQL server is up to date",
-        "The SQL server has sufficient memory",
-        "Your database is using a supported character set",
-        "Your site has a valid HTTPS certificate configuration",
-        "The REST API is reachable",
-        "The REST API did not return an unexpected response",
-        "Your site has no insecure plugins",
-        "Your site has no insecure themes",
-        "No PHP sessions are active",
-        "Your site is not using a deprecated PHP feature",
-        "Your upload directory is writable",
-        "Your site has enough disk space",
-        "Your site is using a supported database engine",
-        "Background updates are working",
-    ]
-    for i in 0..passed_names.len() { pass.push(passed_names[i].clone()) }
-    if !http_home.starts_with("http://") {
-        pass.push("Your website uses HTTPS")
-    }
-    (crit, rec, pass)
-}
-
 fn json_ok(body: str) -> http.Response {
     http.Response.text(200, body.clone()).with_content_type("application/json; charset=UTF-8")
 }
 
-fn handle_site_health(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_site_health(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_options") { return forbidden() }
     let site = site_title(mut db)?
     let tab = form_get(pairs, "tab")
     let active_tab = if tab == "info" { "info" } else { "status" }
-    let (crit, rec, pass) = site_health_checks(mut db)?
-    let plugins = plugin_ids()
-    let active_plugins: Vec<str> = Vec.new()
-    for i in 0..plugins.len() {
-        if plugin_is_active(mut db, plugins[i].clone())? { active_plugins.push(plugin_ids()[i].clone()) }
-    }
-    let active_theme_name = theme_name(active_theme(mut db)?)
-    let info_fields: Vec<(str, str)> = [
-        ("WordPress version", "7.2"),
-        ("Site URL", get_option(mut db, "home", DEFAULT_SITEURL)?),
-        ("Site title", site.clone()),
-        ("Active theme", active_theme_name),
-        ("PHP version", "8.3.38"),
-        ("Database", "SQLite (SQLite 3)"),
-        ("Active plugins", "Akismet Anti-spam: Spam Protection, Hello Dolly"),
-        ("Inactive plugins", "${plugins.len()}"),
-        ("Active plugins count", "${active_plugins.len()}"),
-    ].to_vec()
+    let info_fields = site_health_info_fields(mut db, db_path)?
     html_response(200, render_site_health(site, user, active_tab, info_fields))
 }
 
@@ -3156,7 +3095,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_admin_ajax(req)
     }
     if path == "/wp-admin/site-health.php" {
-        return handle_site_health(req, pairs, mut db)?
+        return handle_site_health(req, pairs, mut db, db_path.clone())?
     }
     if path == "/wp-admin/update-core.php" {
         return handle_updates(req, pairs, mut db)?
@@ -3168,7 +3107,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
 }
 
 fn add_common_headers(move res: http.Response, host: str) -> http.Response {
-    res.with_added_header("X-Powered-By", "PHP/8.3.38")
+    res.with_added_header("X-Powered-By", "Blood/${BLOOD_VERSION}")
         .with_added_header("X-Pingback", "http://${host}/xmlrpc.php")
         .with_added_header("Expires", "Wed, 11 Jan 1984 05:00:00 GMT")
         .with_added_header("Cache-Control", "no-cache, must-revalidate, max-age=0, no-store, private")

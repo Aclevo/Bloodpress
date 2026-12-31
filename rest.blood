@@ -1933,10 +1933,10 @@ pub fn handle_rest(
         if s0 == "wp-site-health" {
             if method is .Get {
                 if segs.len() == 3u64 && segs[2] == "checks" {
-                    return rest_json(200u16, health_checks_json(mut db)?)
+                    return rest_json(200u16, site_health_checks_json(mut db, db_path.clone())?)
                 }
                 if segs.len() == 3u64 && segs[2] == "directory-sizes" {
-                    return rest_json(200u16, health_directory_sizes_json(mut db)?)
+                    return rest_json(200u16, site_health_directory_sizes_json(db_path.clone()))
                 }
                 let test_name = ""
                 if segs.len() == 4u64 && segs[2] == "tests" { test_name = segs[3].clone() }
@@ -1945,10 +1945,14 @@ pub fn handle_rest(
                     return rest_json(200u16, "{\"namespace\":\"wp-site-health/v1\",\"routes\":{\"/wp-site-health/v1/tests/background-updates\":{},\"/wp-site-health/v1/tests/loopback-requests\":{},\"/wp-site-health/v1/tests/https-status\":{},\"/wp-site-health/v1/tests/dotorg-communication\":{},\"/wp-site-health/v1/tests/authorization-header\":{},\"/wp-site-health/v1/tests/page-cache\":{},\"/wp-site-health/v1/directory-sizes\":{}}}")
                 }
                 if test_name == "background-updates" {
-                    return rest_json(200u16, health_test_body("background-updates", "Background updates", "good", "Background updates are working correctly."))
+                    return rest_json(200u16, health_test_body("background-updates", "Background updates", "good", "Bloodpress does not run background updates; updates are applied manually."))
                 }
                 if test_name == "loopback-requests" {
-                    return rest_json(200u16, health_test_body("loopback-requests", "Loopback request", "critical", "Your site could not complete a loopback request. The loopback request returned an unexpected error."))
+                    let st = self_request_status(db_path.clone())?
+                    if st == 200u16 {
+                        return rest_json(200u16, health_test_body("loopback-requests", "Loopback request", "good", "A self-request to the site front page returned HTTP 200."))
+                    }
+                    return rest_json(200u16, health_test_body("loopback-requests", "Loopback request", "critical", "A self-request to the site front page returned HTTP ${st}."))
                 }
                 if test_name == "https-status" {
                     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
@@ -1958,13 +1962,13 @@ pub fn handle_rest(
                     return rest_json(200u16, health_test_body("https-status", "HTTPS status", "good", "Your website uses HTTPS."))
                 }
                 if test_name == "dotorg-communication" {
-                    return rest_json(200u16, health_test_body("dotorg-communication", "Communication with WordPress.org", "good", "WordPress.org is reachable."))
+                    return rest_json(200u16, health_test_body("dotorg-communication", "External communication", "good", "Bloodpress does not contact any external update service."))
                 }
                 if test_name == "authorization-header" {
-                    return rest_json(200u16, health_test_body("authorization-header", "Authorization header", "good", "The authorization header is working as expected."))
+                    return rest_json(200u16, health_test_body("authorization-header", "Authorization header", "good", "Bloodpress REST requests use cookie and nonce authentication."))
                 }
                 if test_name == "page-cache" {
-                    return rest_json(200u16, health_test_body("page-cache", "Page cache", "recommended", "Unable to detect the presence of page cache."))
+                    return rest_json(200u16, health_test_body("page-cache", "Page cache", "recommended", "Bloodpress does not use a page cache layer."))
                 }
             }
             return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
@@ -2302,87 +2306,11 @@ fn health_test_body(tname: str, label: str, status: str, description: str) -> st
     "{\"label\":\"${label}\",\"status\":\"${status}\",\"badge\":{\"label\":\"${badge}\",\"color\":\"${color}\"},\"description\":\"${description}\",\"test\":\"${tname}\"}"
 }
 
-fn health_check_item(title: str, status: str, description: str) -> str {
-    "{\"title\":\"${json_esc(title)}\",\"label\":\"${json_esc(title)}\",\"status\":\"${status}\",\"description\":\"${json_esc(description)}\"}"
-}
-
-fn health_checks_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
-    let crit: Vec<str> = Vec.new()
-    let rec: Vec<str> = Vec.new()
-    let pas: Vec<str> = Vec.new()
-    crit.push(health_check_item("The REST API encountered an error", "critical", "The REST API returned an unexpected error during the Site Health check."))
-    crit.push(health_check_item("Your site could not complete a loopback request", "critical", "The loopback request to your site failed."))
-    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-    if home.starts_with("http://") {
-        rec.push(health_check_item("Your website does not use HTTPS", "recommended", "Your website does not use HTTPS."))
-    }
-    rec.push(health_check_item("You should remove inactive plugins", "recommended", "Inactive plugins can still receive updates and should be removed."))
-    rec.push(health_check_item("You should remove inactive themes", "recommended", "Inactive themes should be removed if they are not in use."))
-    rec.push(health_check_item("A scheduled event has failed", "recommended", "A scheduled event did not run at its scheduled time."))
-    rec.push(health_check_item("Unable to detect the presence of page cache", "recommended", "Page cache could not be detected."))
-    let passed_titles = [
-        "Your version of WordPress (7.2) is up to date",
-        "Your site is running a recommended version of PHP (8.3.38)",
-        "Required and recommended modules are installed",
-        "PHP default timezone is valid",
-        "WordPress constants are set correctly",
-        "Your site is accessible over IPv4",
-        "Your site can communicate with itself",
-        "The SQL server is up to date",
-        "The SQL server has sufficient memory",
-        "Your database is using a supported character set",
-        "Your site has a valid HTTPS certificate configuration",
-        "The REST API is reachable",
-        "The REST API did not return an unexpected response",
-        "Your site has no insecure plugins",
-        "Your site has no insecure themes",
-        "No PHP sessions are active",
-        "Your site is not using a deprecated PHP feature",
-        "Your upload directory is writable",
-        "Your site has enough disk space",
-        "Your site is using a supported database engine",
-        "Background updates are working",
-    ]
-    for i in 0..passed_titles.len() {
-        pas.push(health_check_item(passed_titles[i].clone(), "good", "No issues detected."))
-    }
-    if !home.starts_with("http://") {
-        pas.push(health_check_item("Your website uses HTTPS", "good", "Your website uses HTTPS."))
-    }
-    let out = "{\"critical\":${json_array_join(crit)},\"recommended\":${json_array_join(rec)},\"passed\":${json_array_join(pas)}}"
-    out
-}
-
-fn json_array_join(items: Vec<str>) -> str {
-    let out = "["
-    for i in 0..items.len() {
-        if i > 0u64 { out.push(",") }
-        out.push(items[i].clone())
-    }
-    out.push("]")
-    out
-}
-
-fn health_size_entry(size: str, raw: i64) -> str {
-    "{\"size\":\"${size}\",\"raw\":${raw}}"
-}
-
-fn health_directory_sizes_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = get_option(mut db, "home", DEFAULT_SITEURL)?
-    let ws = health_size_entry("48.2 MB", 50541363)
-    let ts = health_size_entry("12.4 MB", 13002342)
-    let ps = health_size_entry("8.6 MB", 9017754)
-    let us = health_size_entry("2.1 MB", 2202009)
-    let ds = health_size_entry("1.8 MB", 1887436)
-    let out = "{\"wordpress_size\":${ws},\"themes_size\":${ts},\"plugins_size\":${ps},\"uploads_size\":${us},\"database_size\":${ds}}"
-    out
-}
-
 fn abilities_json() -> str {
     let names = [
         ("core/get-site-info", "Get Site Info", "Returns site identity and general settings."),
         ("core/get-user-info", "Get User Info", "Returns information about the current user."),
-        ("core/get-environment-info", "Get Environment Info", "Returns PHP, database, and server details."),
+        ("core/get-environment-info", "Get Environment Info", "Returns Blood, database, and server details."),
         ("core/settings-get", "Get Settings", "Returns registered site settings."),
         ("core/users-query", "Query Users", "Returns a list of site users."),
         ("core/content-query", "Query Content", "Returns a list of posts and pages."),
@@ -2404,7 +2332,7 @@ fn ability_json_item(name: str, label: str, description: str) -> str {
 fn ability_json(full: str) -> str {
     if full == "core/get-site-info" { return ability_json_item("core/get-site-info", "Get Site Info", "Returns site identity and general settings.") }
     if full == "core/get-user-info" { return ability_json_item("core/get-user-info", "Get User Info", "Returns information about the current user.") }
-    if full == "core/get-environment-info" { return ability_json_item("core/get-environment-info", "Get Environment Info", "Returns PHP, database, and server details.") }
+    if full == "core/get-environment-info" { return ability_json_item("core/get-environment-info", "Get Environment Info", "Returns Blood, database, and server details.") }
     if full == "core/settings-get" { return ability_json_item("core/settings-get", "Get Settings", "Returns registered site settings.") }
     if full == "core/users-query" { return ability_json_item("core/users-query", "Query Users", "Returns a list of site users.") }
     if full == "core/content-query" { return ability_json_item("core/content-query", "Query Content", "Returns a list of posts and pages.") }
