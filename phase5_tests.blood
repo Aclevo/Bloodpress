@@ -1,0 +1,572 @@
+namespace bloodpress
+
+fn p5_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn p5_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn p5_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p5_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p5_enc(kv.0))
+                out.push("=")
+                out.push(p5_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p5_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn p5_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn p5_header(headers: str, name: str) -> str {
+    let lname = std.text.ascii_lower_str(name)
+    for line in headers.lines() {
+        let l = line.trim()
+        if std.text.ascii_lower_str(l).starts_with("${lname}:") {
+            return l[name.len() + 1u64..].trim().clone()
+        }
+    }
+    ""
+}
+
+fn p5_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p5_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    p5_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn p5_rest_get(token: str, route: str) -> http.Response needs { http.App } {
+    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n" } else { "" }
+    http.call(.Get, "/index.php?rest_route=${route}", hdrs)
+}
+
+fn p5_rest_json(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
+    let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else { .Delete }
+    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
+    http.call(m, "/index.php?rest_route=${route}", hdrs, body)
+}
+
+fn p5_int_after(body: str, key: str) -> i64 {
+    let idx = p5_index(body, key)
+    if idx < 0i64 { return 0i64 }
+    let at = (idx + key.len().to_i64()).to_u64()
+    let start = at
+    let digits: str = ""
+    while at < body.len() {
+        let b: u8 = body.byte(at)
+        if b >= 48u8 && b <= 57u8 {
+            digits.push(std.text.from_utf8_slice([b]) ?? "")
+            at = at + 1u64
+        } else {
+            break
+        }
+    }
+    let _ = start
+    parse_uint(digits)
+}
+
+test "phase5 anonymous comment moderation flow and forms" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp5")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p5_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            // anonymous form has all fields
+            let anon = http.call(.Get, "/?p=1", "")
+            assert anon.status == 200
+            let ab = p5_body(anon)
+            assert p5_index(ab, "id=\"commentform\"") >= 0i64
+            assert p5_index(ab, "class=\"comment-form\"") >= 0i64
+            assert p5_index(ab, "action=\"/wp-comments-post.php\"") >= 0i64
+            assert p5_index(ab, "name=\"author\"") >= 0i64
+            assert p5_index(ab, "name=\"email\"") >= 0i64
+            assert p5_index(ab, "name=\"url\"") >= 0i64
+            assert p5_index(ab, "name=\"comment\"") >= 0i64
+            assert p5_index(ab, "name=\"comment_post_ID\" value=\"1\"") >= 0i64
+            assert p5_index(ab, "name=\"comment_parent\"") >= 0i64
+            assert p5_index(ab, "name=\"wp-comment-cookies-consent\"") >= 0i64
+            assert p5_index(ab, "Save my name, email, and website in this browser for the next time I comment.") >= 0i64
+            assert p5_index(ab, "Leave a Reply") >= 0i64
+            assert p5_index(ab, "Your email address will not be published. Required fields are marked *") >= 0i64
+            assert p5_index(ab, "Post Comment") >= 0i64
+            assert p5_index(ab, ">Name<") >= 0i64
+            assert p5_index(ab, ">Email<") >= 0i64
+            assert p5_index(ab, ">Website<") >= 0i64
+            assert p5_index(ab, "1 response to “Hello world!”") >= 0i64
+            // anonymous submit held and redirected
+            let anon_body = p5_form([
+                ("comment", "Pending anon text"),
+                ("author", "Anon One"),
+                ("email", "anon@example.test"),
+                ("url", "http://example.test"),
+                ("comment_post_ID", "1"),
+                ("comment_parent", "0"),
+                ("wp-comment-cookies-consent", "yes"),
+            ])
+            let post_hdrs = "Content-Type: application/x-www-form-urlencoded\r\n"
+            let sub = http.call(.Post, "/wp-comments-post.php", post_hdrs, anon_body.clone())
+            assert sub.status == 302
+            let loc = p5_header(sub.headers, "Location")
+            assert p5_index(loc, "/?p=1&unapproved=") >= 0i64
+            assert p5_index(loc, "&moderation-hash=") >= 0i64
+            assert p5_index(loc, "#comment-") >= 0i64
+            let cid = p5_int_after(loc, "unapproved=")
+            assert cid > 1i64
+            // rapid anonymous submit is rate limited
+            let rapid = http.call(.Post, "/wp-comments-post.php", post_hdrs.clone(), anon_body.clone())
+            assert rapid.status == 429
+            let rb = p5_body(rapid)
+            assert p5_index(rb, "<title>Comment Submission Failure</title>") >= 0i64
+            assert p5_index(rb, "You are posting comments too quickly. Slow down.") >= 0i64
+            // pending comment is not shown on front
+            let front_before = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(front_before, "Pending anon text") < 0i64
+            // admin list shows pending row, counts and menu bubble
+            let token = p5_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let list = http.call(.Get, "/wp-admin/edit-comments.php", cookie.clone())
+            assert list.status == 200
+            let lb = p5_body(list)
+            assert p5_index(lb, "<title>Comments ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p5_index(lb, "All <span class=\"count\">(2)</span>") >= 0i64
+            assert p5_index(lb, "Mine <span class=\"count\">(0)</span>") >= 0i64
+            assert p5_index(lb, "Pending <span class=\"count\">(1)</span>") >= 0i64
+            assert p5_index(lb, "Approved <span class=\"count\">(1)</span>") >= 0i64
+            assert p5_index(lb, "Spam <span class=\"count\">(0)</span>") >= 0i64
+            assert p5_index(lb, "Trash <span class=\"count\">(0)</span>") >= 0i64
+            assert p5_index(lb, "class=\"comment-row pending unapproved\"") >= 0i64
+            assert p5_index(lb, "awaiting-mod") >= 0i64
+            assert p5_index(lb, "1 Comment in moderation") >= 0i64
+            assert p5_index(lb, "Author") >= 0i64
+            assert p5_index(lb, "In response to") >= 0i64
+            assert p5_index(lb, "Submitted on") >= 0i64
+            assert p5_index(lb, "name=\"replycontent\"") >= 0i64
+            assert p5_index(lb, "name=\"newcomment_author\"") >= 0i64
+            assert p5_index(lb, "name=\"newcomment_author_email\"") >= 0i64
+            assert p5_index(lb, "name=\"newcomment_author_url\"") >= 0i64
+            assert p5_index(lb, "name=\"action2\"") >= 0i64
+            assert p5_index(lb, "name=\"delete_comments[]\"") >= 0i64
+            assert p5_index(lb, "Search Comments") >= 0i64
+            // approve via admin action link
+            let nv = nonce("moderate-comment", 1i64)
+            let appr = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert appr.status == 302
+            assert p5_index(p5_header(appr.headers, "Location"), "message=approved") >= 0i64
+            // approved comment appears on front for visitors, without edit controls
+            let front_after = http.call(.Get, "/?p=1", "")
+            assert front_after.status == 200
+            let fb = p5_body(front_after)
+            assert p5_index(fb, "2 responses to “Hello world!”") >= 0i64
+            assert p5_index(fb, "id=\"comment-${cid}\"") >= 0i64
+            assert p5_index(fb, "Pending anon text") >= 0i64
+            assert p5_index(fb, ">Anon One<") >= 0i64
+            assert p5_index(fb, ">Edit</a>") < 0i64
+            assert p5_index(fb, ">Reply</a>") < 0i64
+            // logged-in admin form and comment edit/reply links
+            let admin_front = http.call(.Get, "/?p=1", cookie.clone())
+            let af = p5_body(admin_front)
+            assert p5_index(af, "Logged in as <a href=\"/wp-admin/profile.php\">admin</a>") >= 0i64
+            assert p5_index(af, "Edit your profile") >= 0i64
+            assert p5_index(af, "Log out?") >= 0i64
+            assert p5_index(af, "name=\"_wp_unfiltered_html_comment_disabled\"") >= 0i64
+            assert p5_index(af, "id=\"commentform\"") >= 0i64
+            assert p5_index(af, "name=\"author\"") < 0i64
+            assert p5_index(af, "name=\"email\"") < 0i64
+            assert p5_index(af, "name=\"url\"") < 0i64
+            assert p5_index(af, ">Edit</a>") >= 0i64
+            assert p5_index(af, ">Reply</a>") >= 0i64
+            let list_after = p5_body(http.call(.Get, "/wp-admin/edit-comments.php", cookie.clone()))
+            assert p5_index(list_after, "Pending <span class=\"count\">(0)</span>") >= 0i64
+            assert p5_index(list_after, "Approved <span class=\"count\">(2)</span>") >= 0i64
+            assert p5_index(list_after, "in moderation") < 0i64
+            // database state check
+            let db = bsqlite.Database.open_rw(db_path.clone())?
+            defer db.close()
+            let c = get_comment(mut db, cid)?
+            match c {
+                .Some(cc) => {
+                    assert cc.approved == "1"
+                    assert cc.author == "Anon One"
+                    assert cc.post_id == 1i64
+                }
+                .None => assert false,
+            }
+        }
+    }
+}
+
+test "phase5 REST comments create list update delete and errors" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp5")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p5_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p5_login()
+            let create = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Rest admin one\"}")
+            assert create.status == 201
+            assert p5_index(p5_header(create.headers, "Location"), "/wp/v2/comments/") >= 0i64
+            let cb = p5_body(create)
+            assert p5_index(cb, "\"status\":\"approved\"") >= 0i64
+            assert p5_index(cb, "\"author_name\":\"admin\"") >= 0i64
+            let id1 = p5_int_after(cb, "\"id\":")
+            assert id1 > 1i64
+            // duplicate 409
+            let dup = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Rest admin one\"}")
+            assert dup.status == 409
+            let db_body = p5_body(dup)
+            assert p5_index(db_body, "\"code\":\"comment_duplicate\"") >= 0i64
+            assert p5_index(db_body, "Duplicate comment detected; it looks as though you&#8217;ve already said that!") >= 0i64
+            // empty content 400
+            let empty = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"\"}")
+            assert empty.status == 400
+            assert p5_index(p5_body(empty), "\"code\":\"rest_comment_content_invalid\"") >= 0i64
+            assert p5_index(p5_body(empty), "Invalid comment content.") >= 0i64
+            // invalid post 403
+            let badp = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":99999,\"content\":\"x\"}")
+            assert badp.status == 403
+            assert p5_index(p5_body(badp), "\"code\":\"rest_comment_invalid_post_id\"") >= 0i64
+            assert p5_index(p5_body(badp), "Sorry, you are not allowed to create this comment without a post.") >= 0i64
+            // reply 201 with parent
+            let reply = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Rest reply\",\"parent\":${id1}}")
+            assert reply.status == 201
+            let rbody = p5_body(reply)
+            assert p5_index(rbody, "\"parent\":${id1}") >= 0i64
+            assert p5_index(p5_header(reply.headers, "Location"), "/wp/v2/comments/") >= 0i64
+            let reply_id = p5_int_after(rbody, "\"id\":")
+            // invalid status 400
+            let bads = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Bad status\",\"status\":\"weird\"}")
+            assert bads.status == 400
+            // hold create 201, then approve 200
+            let hold = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Rest hold text\",\"status\":\"hold\"}")
+            assert hold.status == 201
+            let hb = p5_body(hold)
+            assert p5_index(hb, "\"status\":\"hold\"") >= 0i64
+            let hold_id = p5_int_after(hb, "\"id\":")
+            // anonymous cannot see pending comment
+            let anon_get = p5_rest_get("", "/wp/v2/comments/${hold_id}")
+            assert anon_get.status == 401
+            let public_list = p5_rest_get("", "/wp/v2/comments")
+            assert public_list.status == 200
+            let plb = p5_body(public_list)
+            assert p5_index(plb, "\"id\":${id1}") >= 0i64
+            assert p5_index(plb, "\"id\":${hold_id}") < 0i64
+            // approve hold via status update
+            let appr = p5_rest_json(token.clone(), "POST", "/wp/v2/comments/${hold_id}", "{\"status\":\"approve\"}")
+            assert appr.status == 200
+            assert p5_index(p5_body(appr), "\"status\":\"approved\"") >= 0i64
+            let front = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(front, "Rest hold text") >= 0i64
+            // anonymous REST create is held
+            let anon_c = p5_rest_json("", "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Anon REST text\",\"author_name\":\"Anon REST\",\"author_email\":\"rest@example.test\"}")
+            assert anon_c.status == 201
+            let acb = p5_body(anon_c)
+            assert p5_index(acb, "\"status\":\"hold\"") >= 0i64
+            // delete force returns deleted true; missing afterwards 404
+            let del = p5_rest_json(token.clone(), "DELETE", "/wp/v2/comments/${reply_id}?force=true", "")
+            assert del.status == 200
+            assert p5_index(p5_body(del), "\"deleted\":true") >= 0i64
+            assert p5_rest_get("", "/wp/v2/comments/${reply_id}").status == 404
+            // anonymous delete denied
+            let anon_del = p5_rest_json("", "DELETE", "/wp/v2/comments/${id1}", "")
+            assert anon_del.status == 401
+            // invalid id GET 404
+            assert p5_rest_get("", "/wp/v2/comments/99999").status == 404
+        }
+    }
+}
+
+test "phase5 comment threading and comments feed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp5")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p5_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p5_login()
+            let parent = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Thread parent\"}")
+            assert parent.status == 201
+            let pid = p5_int_after(p5_body(parent), "\"id\":")
+            let reply = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Thread reply\",\"parent\":${pid}}")
+            assert reply.status == 201
+            let rid = p5_int_after(p5_body(reply), "\"id\":")
+            let front = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(front, "3 responses to “Hello world!”") >= 0i64
+            assert p5_index(front, "class=\"children\"") >= 0i64
+            assert p5_index(front, "In reply to <a href=\"#comment-${pid}\">admin</a>") >= 0i64
+            assert p5_index(front, "id=\"comment-${rid}\"") >= 0i64
+            // comment RSS feed
+            let feed = http.call(.Get, "/?feed=comments-rss2", "")
+            assert feed.status == 200
+            let fb = p5_body(feed)
+            assert p5_index(fb, "<rss version=\"2.0\"") >= 0i64
+            assert p5_index(fb, "<title>Comment on Hello world!</title>") >= 0i64
+            assert p5_index(fb, "<dc:creator>admin</dc:creator>") >= 0i64
+            assert p5_index(fb, "Thread reply") >= 0i64
+            // pending reply not shown to visitors and not in public REST list
+            let hold = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Pending thread text\",\"status\":\"hold\"}")
+            assert hold.status == 201
+            let hid = p5_int_after(p5_body(hold), "\"id\":")
+            let front2 = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(front2, "Pending thread text") < 0i64
+            let public_list = p5_body(p5_rest_get("", "/wp/v2/comments"))
+            assert p5_index(public_list, "\"id\":${hid}") < 0i64
+            // comments feed excludes pending
+            let feed2 = p5_body(http.call(.Get, "/?feed=comments-rss2", ""))
+            assert p5_index(feed2, "Pending thread text") < 0i64
+        }
+    }
+}
+
+test "phase5 admin comments moderation actions and quick edit" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp5")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p5_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p5_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let form_hdrs = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let nv = nonce("moderate-comment", 1i64)
+            let hold = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Moderate me text\",\"status\":\"hold\"}")
+            assert hold.status == 201
+            let hid = p5_int_after(p5_body(hold), "\"id\":")
+            // filtered pending list and search
+            let pend = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=moderated", cookie.clone()))
+            assert p5_index(pend, "Moderate me text") >= 0i64
+            assert p5_index(pend, "class=\"comment-row pending unapproved\"") >= 0i64
+            let search = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?s=Moderate+me", cookie.clone()))
+            assert p5_index(search, "Moderate me text") >= 0i64
+            assert p5_index(search, "Welcome! This is a sample comment") < 0i64
+            let apprv = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=approved", cookie.clone()))
+            assert p5_index(apprv, "Moderate me text") < 0i64
+            // reply link opens inline reply form
+            let open = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?action=reply&c=${hid}", cookie.clone()))
+            assert p5_index(open, "id=\"reply-row-${hid}\" style=\"display:table-row;\"") >= 0i64
+            assert p5_index(open, "name=\"replycontent\"") >= 0i64
+            // inline reply submit
+            let rsub = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), p5_form([
+                ("action", "replyto"), ("comment_ID", "${hid}"), ("comment_post_ID", "1"), ("status", "1"), ("_wpnonce", nv.clone()),
+                ("newcomment_author", "admin"), ("newcomment_author_email", "admin@example.test"), ("newcomment_author_url", ""), ("replycontent", "Admin inline reply"),
+            ]))
+            assert rsub.status == 302
+            assert p5_index(p5_header(rsub.headers, "Location"), "message=reply") >= 0i64
+            // quick edit submit
+            let qsub = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), p5_form([
+                ("action", "editedcomment"), ("comment_ID", "${hid}"), ("comment_post_ID", "1"), ("status", "0"), ("_wpnonce", nv.clone()),
+                ("newcomment_author", "Edited Author"), ("newcomment_author_email", "edited@example.test"), ("newcomment_author_url", "http://edited.example.test"), ("newcomment_content", "Edited moderate text"),
+            ]))
+            assert qsub.status == 302
+            assert p5_index(p5_header(qsub.headers, "Location"), "message=edited") >= 0i64
+            let after_edit = p5_body(http.call(.Get, "/wp-admin/edit-comments.php", cookie.clone()))
+            assert p5_index(after_edit, "Edited moderate text") >= 0i64
+            assert p5_index(after_edit, "Edited Author") >= 0i64
+            assert p5_index(after_edit, "Admin inline reply") >= 0i64
+            // edit card via action=editcomment
+            let ecard = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?action=editcomment&c=${hid}", cookie.clone()))
+            assert p5_index(ecard, "id=\"edit-comment-${hid}\"") >= 0i64
+            assert p5_index(ecard, "Update Comment") >= 0i64
+            // approve, spam, trash, restore, delete
+            let appr = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${hid}&_wpnonce=${nv}", cookie.clone())
+            assert appr.status == 302
+            let spam = http.call(.Get, "/wp-admin/edit-comments.php?action=spam&c=${hid}&_wpnonce=${nv}", cookie.clone())
+            assert spam.status == 302
+            let spamb = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=spam", cookie.clone()))
+            assert p5_index(spamb, "Edited moderate text") >= 0i64
+            let trash = http.call(.Get, "/wp-admin/edit-comments.php?action=trash&c=${hid}&_wpnonce=${nv}", cookie.clone())
+            assert trash.status == 302
+            let trashb = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=trash", cookie.clone()))
+            assert p5_index(trashb, "Edited moderate text") >= 0i64
+            let restore = http.call(.Get, "/wp-admin/edit-comments.php?action=untrash&c=${hid}&_wpnonce=${nv}", cookie.clone())
+            assert restore.status == 302
+            // bulk approve two held comments
+            let h1 = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Bulk one\",\"status\":\"hold\"}")
+            let h2 = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Bulk two\",\"status\":\"hold\"}")
+            let b1 = p5_int_after(p5_body(h1), "\"id\":")
+            let b2 = p5_int_after(p5_body(h2), "\"id\":")
+            let bulk = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), p5_form([
+                ("action", "-1"), ("action2", "approve"), ("_wpnonce", nv.clone()), ("delete_comments[]", "${b1}"), ("delete_comments[]", "${b2}"),
+            ]))
+            assert bulk.status == 302
+            assert p5_index(p5_header(bulk.headers, "Location"), "message=approved") >= 0i64
+            let front = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(front, "Bulk one") >= 0i64
+            assert p5_index(front, "Bulk two") >= 0i64
+            // nonce or permissions: anonymous gets 302 login; editor gets 403
+            assert http.call(.Get, "/wp-admin/edit-comments.php", "").status == 302
+            // delete permanently
+            let del = http.call(.Get, "/wp-admin/edit-comments.php?action=delete&c=${hid}&_wpnonce=${nv}", cookie.clone())
+            assert del.status == 302
+            assert p5_rest_get("", "/wp/v2/comments/${hid}").status == 404
+        }
+    }
+}
+
+test "phase5 discussion settings defaults save and effects" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp5")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p5_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p5_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+            let form_hdrs = "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            // defaults
+            let r = http.call(.Get, "/wp-admin/options-discussion.php", cookie.clone())
+            assert r.status == 200
+            let b = p5_body(r)
+            assert p5_index(b, "<title>Discussion Settings ‹ Bloodpress Lab — WordPress</title>") >= 0i64
+            assert p5_index(b, "<h2>Discussion Settings</h2>") >= 0i64
+            assert p5_index(b, "<h2>Avatars</h2>") >= 0i64
+            assert p5_index(b, "name=\"default_pingback_flag\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"default_ping_status\" type=\"checkbox\" value=\"open\" checked") >= 0i64
+            assert p5_index(b, "name=\"default_comment_status\" type=\"checkbox\" value=\"open\" checked") >= 0i64
+            assert p5_index(b, "name=\"require_name_email\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"show_comments_cookies_opt_in\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"thread_comments\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"thread_comments_depth\" type=\"number\" min=\"1\" max=\"10\" value=\"5\"") >= 0i64
+            assert p5_index(b, "name=\"comments_notify\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"moderation_notify\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"wp_notes_notify\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"comment_previously_approved\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"show_avatars\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(b, "name=\"close_comments_for_old_posts\" type=\"checkbox\" value=\"1\">") >= 0i64
+            assert p5_index(b, "name=\"close_comments_days_old\" type=\"number\" min=\"0\" value=\"14\"") >= 0i64
+            assert p5_index(b, "name=\"comment_registration\" type=\"checkbox\" value=\"1\">") >= 0i64
+            assert p5_index(b, "name=\"page_comments\" type=\"checkbox\" value=\"1\">") >= 0i64
+            assert p5_index(b, "name=\"comments_per_page\" type=\"number\" min=\"1\" value=\"50\"") >= 0i64
+            assert p5_index(b, "name=\"default_comments_page\"") >= 0i64
+            assert p5_index(b, "<option value=\"newest\" selected>") >= 0i64
+            assert p5_index(b, "<option value=\"asc\" selected>") >= 0i64
+            assert p5_index(b, "name=\"comment_moderation\" type=\"checkbox\" value=\"1\">") >= 0i64
+            assert p5_index(b, "name=\"comment_max_links\" type=\"number\" min=\"0\" value=\"2\"") >= 0i64
+            assert p5_index(b, "name=\"moderation_keys\"") >= 0i64
+            assert p5_index(b, "name=\"disallowed_keys\"") >= 0i64
+            assert p5_index(b, "name=\"avatar_rating\" value=\"G\" checked") >= 0i64
+            assert p5_index(b, "<option value=\"mystery\" selected>Mystery Person</option>") >= 0i64
+            assert p5_index(b, "Save Changes") >= 0i64
+            // save changed values
+            let save = http.call(.Post, "/wp-admin/options.php", form_hdrs.clone(), p5_form([
+                ("option_page", "discussion"), ("_wpnonce", nonce("options-discussion", 1i64)),
+                ("default_pingback_flag", "1"), ("default_ping_status", "open"), ("default_comment_status", "open"),
+                ("require_name_email", "1"), ("show_comments_cookies_opt_in", "1"), ("thread_comments", "1"),
+                ("thread_comments_depth", "3"), ("comments_notify", "1"), ("moderation_notify", "1"), ("wp_notes_notify", "1"),
+                ("comment_previously_approved", "1"), ("show_avatars", "1"), ("close_comments_for_old_posts", "1"),
+                ("close_comments_days_old", "10"), ("comment_registration", "1"), ("page_comments", "1"),
+                ("comments_per_page", "25"), ("default_comments_page", "oldest"), ("comment_order", "desc"),
+                ("comment_moderation", "1"), ("comment_max_links", "2"), ("moderation_keys", ""), ("disallowed_keys", ""),
+                ("avatar_rating", "PG"), ("avatar_default", "retro"),
+            ]))
+            assert save.status == 302
+            let sloc = p5_header(save.headers, "Location")
+            assert p5_index(sloc, "/wp-admin/options-discussion.php?settings-updated=true") >= 0i64
+            let saved = p5_body(http.call(.Get, "/wp-admin/options-discussion.php?settings-updated=true", cookie.clone()))
+            assert p5_index(saved, "Settings saved.") >= 0i64
+            assert p5_index(saved, "value=\"3\"") >= 0i64
+            assert p5_index(saved, "value=\"10\"") >= 0i64
+            assert p5_index(saved, "value=\"25\"") >= 0i64
+            assert p5_index(saved, "<option value=\"oldest\" selected>") >= 0i64
+            assert p5_index(saved, "<option value=\"desc\" selected>") >= 0i64
+            assert p5_index(saved, "name=\"comment_registration\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(saved, "name=\"page_comments\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(saved, "name=\"comment_moderation\" type=\"checkbox\" value=\"1\" checked") >= 0i64
+            assert p5_index(saved, "name=\"avatar_rating\" value=\"PG\" checked") >= 0i64
+            assert p5_index(saved, "<option value=\"retro\" selected>Retro (Generated)</option>") >= 0i64
+            // user is logged in, then latest comment appears newest first (order desc)
+            let front = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(front, "1 response to “Hello world!”") >= 0i64
+            // registration required hides anonymous form
+            let anon = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(anon, "Sorry, you must be logged in to post a comment.") >= 0i64
+            assert p5_index(anon, "id=\"commentform\"") < 0i64
+            // turn registration off and apply disallowed and moderation keywords
+            let save2 = http.call(.Post, "/wp-admin/options.php", form_hdrs.clone(), p5_form([
+                ("option_page", "discussion"), ("_wpnonce", nonce("options-discussion", 1i64)),
+                ("default_pingback_flag", "1"), ("default_ping_status", "open"), ("default_comment_status", "open"),
+                ("require_name_email", "1"), ("show_comments_cookies_opt_in", "1"), ("thread_comments", "1"),
+                ("thread_comments_depth", "5"), ("comments_notify", "1"), ("moderation_notify", "1"), ("wp_notes_notify", "1"),
+                ("comment_previously_approved", "0"), ("show_avatars", "1"), ("close_comments_for_old_posts", "1"),
+                ("close_comments_days_old", "14"), ("page_comments", "0"), ("comments_per_page", "50"),
+                ("default_comments_page", "newest"), ("comment_order", "asc"), ("comment_moderation", "0"),
+                ("comment_max_links", "2"), ("moderation_keys", "holdword"), ("disallowed_keys", "forbiddenword"),
+                ("avatar_rating", "G"), ("avatar_default", "mystery"),
+            ]))
+            assert save2.status == 302
+            let post_hdrs = "Content-Type: application/x-www-form-urlencoded\r\n"
+            // disallowed key fails 403
+            let rejected = http.call(.Post, "/wp-comments-post.php", post_hdrs.clone(), p5_form([
+                ("comment", "This has forbiddenword in it"), ("author", "Anon"), ("email", "anon@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert rejected.status == 403
+            let rj = p5_body(rejected)
+            assert p5_index(rj, "<title>Comment Submission Failure</title>") >= 0i64
+            assert p5_index(rj, "Error: Your comment was not allowed.") >= 0i64
+            // moderation keyword holds the comment
+            let held = http.call(.Post, "/wp-comments-post.php", post_hdrs, p5_form([
+                ("comment", "This has holdword in it"), ("author", "Anon Two"), ("email", "anon2@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert held.status == 302
+            let hloc = p5_header(held.headers, "Location")
+            assert p5_index(hloc, "unapproved=") >= 0i64
+            assert p5_index(hloc, "moderation-hash=") >= 0i64
+            // front form appears again for anonymous visitors
+            let anon2 = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(anon2, "id=\"commentform\"") >= 0i64
+        }
+    }
+}

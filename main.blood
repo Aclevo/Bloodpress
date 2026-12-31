@@ -105,10 +105,14 @@ fn handle_feed(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Respons
     if kind == "rdf" {
         return text_response(200, render_feed_rdf(site, home, desc, posts, use_excerpt), "application/rdf+xml; charset=UTF-8")
     }
+    if kind == "comments-rss2" {
+        let recent = recent_approved_comments(mut db, posts_per_rss_opt(mut db)?)?
+        return text_response(200, render_feed_comments_rss(site, home, desc, recent), "application/rss+xml; charset=UTF-8")
+    }
     http.Response.text(404, "Not Found")
 }
 
-fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let id = parse_uint(p_str)
     let found = get_post(mut db, id)?
     let .Some(post) = found else { return not_found(req, mut db)? }
@@ -126,7 +130,60 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str) -> htt
     let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), POSTPASS_COOKIE) ?? ""
     let locked = post.password.len() > 0u64 && !admin && !post_password_matches(post.password, cookie_val)
     let tags = list_post_tags(mut db, post.id)?
-    html_response(200, render_single(site, post, admin_bar, logged, nav, locked, tags))
+    let comments_html = ""
+    let form_html = ""
+    let comment_count = 0i64
+    let unapproved = parse_uint(form_get(pairs, "unapproved"))
+    if !locked {
+        let order_desc = get_option(mut db, "comment_order", "asc")? == "desc"
+        let comments = list_approved_comments_for_post(mut db, post.id, order_desc)?
+        comment_count = count_approved_comments(mut db, post.id)?
+        let can_mod = match user.clone() {
+            .Some(u) => role_can(u.role, "moderate_comments"),
+            .None => false,
+        }
+        comments_html = render_comment_list(comments.clone(), post.id, can_mod, order_desc)
+        if comments_open_for(mut db, post.clone())? {
+            let show_cookies = get_option(mut db, "show_comments_cookies_opt_in", "1")? == "1"
+            let thread_on = get_option(mut db, "thread_comments", "1")? == "1"
+            let reply_to = if thread_on { parse_uint(form_get(pairs, "replytocom")) } else { 0i64 }
+            let reply_author = ""
+            if reply_to > 0i64 {
+                let found_reply = false
+                for i in 0..comments.len() {
+                    match comments.get_view(i) {
+                        .Some(c) => {
+                            if c.id == reply_to && c.approved == "1" {
+                                found_reply = true
+                                reply_author = c.author.clone()
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+                if !found_reply { reply_to = 0i64 }
+            }
+            match user.clone() {
+                .Some(u) => {
+                    let nv = nonce("unfiltered_html", u.id)
+                    form_html = render_comment_form(post.id, true, u.login, u.id, reply_to, reply_author, "", "", "", show_cookies, thread_on, nv)
+                }
+                .None => {
+                    if get_option(mut db, "comment_registration", "0")? == "1" {
+                        form_html = "<p class=\"must-log-in\">Sorry, you must be logged in to post a comment. <a href=\"/wp-login.php\">Log in</a></p>"
+                    } else {
+                        let c_author = (http.cookie_str_opt(req.wire(), req.rx.view_of(), "comment_author") ?? "").replace("%20", " ").clone()
+                        let c_email = (http.cookie_str_opt(req.wire(), req.rx.view_of(), "comment_author_email") ?? "").replace("%20", " ").clone()
+                        let c_url = (http.cookie_str_opt(req.wire(), req.rx.view_of(), "comment_author_url") ?? "").replace("%20", " ").clone()
+                        form_html = render_comment_form(post.id, false, "", 0i64, reply_to, reply_author, c_author, c_email, c_url, show_cookies, thread_on, "")
+                    }
+                }
+            }
+        } else {
+            form_html = "<p class=\"comments-closed\">Comments are closed.</p>"
+        }
+    }
+    html_response(200, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved))
 }
 
 fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -171,7 +228,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     }
     let p_str = form_get(pairs, "p")
     if p_str.len() > 0u64 {
-        return handle_single(mut db, req, p_str)?
+        return handle_single(mut db, req, p_str, pairs)?
     }
     let site = site_title(mut db)?
     let user = request_user(mut db, req)?
@@ -986,6 +1043,9 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     if page == "media" {
         return handle_media_settings_post(mut db, pairs)?
     }
+    if page == "discussion" {
+        return handle_discussion_post(mut db, pairs)?
+    }
     if page != "general" {
         return redirect_response("/wp-admin/options-general.php")
     }
@@ -1269,6 +1329,407 @@ fn handle_attachment_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsq
     redirect_response("/wp-admin/post.php?post=${id}&action=edit&updated=true")
 }
 
+
+fn form_all(pairs: Vec<(str, str)>, key: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for i in 0..pairs.len() {
+        match pairs.get_view(i) {
+            .Some(kv) => {
+                if kv.0 == key { out.push(kv.1.clone()) }
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn comments_open_for(mut db: bsqlite.Database, post: Post) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if get_option(mut db, "default_comment_status", "open")? != "open" {
+        return false
+    }
+    if get_option(mut db, "close_comments_for_old_posts", "0")? == "1" {
+        let days = parse_uint(get_option(mut db, "close_comments_days_old", "14")?)
+        if date_older_than_days(mut db, post.date_utc, days)? {
+            return false
+        }
+    }
+    true
+}
+
+fn keys_match(keys: str, hay: str) -> bool {
+    let h = std.text.ascii_lower_str(hay)
+    for line in keys.lines() {
+        let k = std.text.ascii_lower_str(line.trim())
+        if k.len() > 0u64 && h.contains(k) {
+            return true
+        }
+    }
+    false
+}
+
+fn handle_comments_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let pairs = http.Form.parse(body)
+    let site = site_title(mut db)?
+    let post_id = parse_uint(form_get(pairs, "comment_post_ID"))
+    let found = get_post(mut db, post_id)?
+    let .Some(post) = found else {
+        return html_response(403, render_comment_failure(site, "Sorry, you are not allowed to comment on this post."))
+    }
+    if post.post_type != "post" || post.status == "trash" {
+        return html_response(403, render_comment_failure(site, "Sorry, you are not allowed to comment on this post."))
+    }
+    let user_opt = request_user(mut db, req)?
+    let is_admin = is_admin_option(user_opt.clone())
+    if post.status != "publish" && !is_admin {
+        return html_response(403, render_comment_failure(site, "Sorry, you are not allowed to comment on this post."))
+    }
+    if !comments_open_for(mut db, post.clone())? {
+        return html_response(403, render_comment_failure(site, "Sorry, comments are closed for this post."))
+    }
+    let logged = match user_opt { .Some(_) => true, .None => false }
+    if !logged && get_option(mut db, "comment_registration", "0")? == "1" {
+        return html_response(403, render_comment_failure(site, "Sorry, you must be logged in to post a comment."))
+    }
+    let content = form_get(pairs, "comment").trim().clone()
+    if content.len() == 0u64 {
+        return html_response(400, render_comment_failure(site, "Error: Please enter a comment."))
+    }
+    let mut_author = form_get(pairs, "author").trim().clone()
+    let mut_email = form_get(pairs, "email").trim().clone()
+    let mut_url = form_get(pairs, "url").trim().clone()
+    let mut_user_id = 0i64
+    match user_opt.clone() {
+        .Some(u) => {
+            mut_author = u.display_name.clone()
+            mut_email = u.email.clone()
+            mut_url = u.url.clone()
+            mut_user_id = u.id
+        }
+        .None => {
+            if get_option(mut db, "require_name_email", "1")? == "1" && (mut_author.len() == 0u64 || mut_email.len() == 0u64) {
+                return html_response(400, render_comment_failure(site, "Error: Please fill the required fields (name, email)."))
+            }
+            if mut_email.len() > 0u64 && !is_valid_email(mut_email.clone()) {
+                return html_response(400, render_comment_failure(site, "Error: Please enter a valid email address."))
+            }
+        }
+    }
+    let client_ip = "127.0.0.1"
+    if !logged && recent_comment_from_ip(mut db, client_ip, 15i64)? {
+        return html_response(429, render_comment_failure(site, "You are posting comments too quickly. Slow down."))
+    }
+    match find_duplicate_comment(mut db, post.id, content.clone(), 0i64)? {
+        .Some(_) => return html_response(429, render_comment_failure(site, "You are posting comments too quickly. Slow down.")),
+        .None => {}
+    }
+    let check_text = "${mut_author} ${mut_email} ${mut_url} ${content}"
+    let disallowed = get_option(mut db, "disallowed_keys", "")?
+    if disallowed.trim().len() > 0u64 && keys_match(disallowed, check_text.clone()) {
+        return html_response(403, render_comment_failure(site, "Error: Your comment was not allowed."))
+    }
+    let mod_keys = get_option(mut db, "moderation_keys", "")?
+    let hold = false
+    let is_moderator = false
+    match user_opt.clone() {
+        .Some(u) => { is_moderator = role_can(u.role, "moderate_comments") }
+        .None => {}
+    }
+    let approved = "1"
+    if !is_moderator {
+        if get_option(mut db, "comment_moderation", "0")? == "1" {
+            hold = true
+        }
+        if get_option(mut db, "comment_previously_approved", "1")? == "1" && !email_has_approved_comment(mut db, mut_email.clone())? {
+            hold = true
+        }
+        if mod_keys.trim().len() > 0u64 && keys_match(mod_keys, check_text) {
+            hold = true
+        }
+    }
+    if hold { approved = "0" }
+    let parent = 0i64
+    if get_option(mut db, "thread_comments", "1")? == "1" {
+        let p_in = parse_uint(form_get(pairs, "comment_parent"))
+        if p_in > 0i64 {
+            match get_comment(mut db, p_in)? {
+                .Some(pc) => {
+                    if pc.post_id == post.id && pc.approved == "1" { parent = p_in }
+                }
+                .None => {}
+            }
+        }
+    }
+    let cid = create_comment(mut db, post.id, parent, mut_author.clone(), mut_email.clone(), mut_url.clone(), client_ip, content, approved, now_utc(), mut_user_id, "comment")?
+    let consent = form_get(pairs, "wp-comment-cookies-consent") == "yes"
+    let hash = nonce("comment-moderation-${cid}", 0i64)
+    let base_resp = if approved == "1" {
+        redirect_response("/?p=${post.id}#comment-${cid}")
+    } else {
+        redirect_response("/?p=${post.id}&unapproved=${cid}&moderation-hash=${hash}#comment-${cid}")
+    }
+    let resp = if !logged && consent {
+        let enc_author = mut_author.replace(" ", "%20").clone()
+        let enc_email = mut_email.replace(" ", "%20").clone()
+        let enc_url = mut_url.replace(" ", "%20").clone()
+        base_resp.with_added_header("Set-Cookie", set_cookie("comment_author", enc_author, "/", false, 34704000i64))
+            .with_added_header("Set-Cookie", set_cookie("comment_author_email", enc_email, "/", false, 34704000i64))
+            .with_added_header("Set-Cookie", set_cookie("comment_author_url", enc_url, "/", false, 34704000i64))
+    } else {
+        base_resp
+    }
+    resp
+}
+
+fn comment_notice(message: str) -> str {
+    if message == "approved" { return "Comment approved." }
+    if message == "unapproved" { return "Comment unapproved." }
+    if message == "spammed" { return "Comment marked as spam." }
+    if message == "unspammed" { return "Comment restored." }
+    if message == "trashed" { return "Comment moved to Trash." }
+    if message == "untrashed" { return "Comment restored." }
+    if message == "deleted" { return "Comment permanently deleted." }
+    if message == "edited" { return "Comment updated." }
+    if message == "reply" { return "Reply added." }
+    ""
+}
+
+fn apply_comment_action(mut db: bsqlite.Database, action: str, id: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    if action == "approve" {
+        let _ = set_comment_status(mut db, id, "1")?
+        return "approved"
+    }
+    if action == "unapprove" {
+        let _ = set_comment_status(mut db, id, "0")?
+        return "unapproved"
+    }
+    if action == "spam" {
+        let _ = set_comment_status(mut db, id, "spam")?
+        return "spammed"
+    }
+    if action == "unspam" {
+        let _ = set_comment_status(mut db, id, "1")?
+        return "unspammed"
+    }
+    if action == "trash" {
+        let _ = set_comment_status(mut db, id, "trash")?
+        return "trashed"
+    }
+    if action == "untrash" {
+        let _ = set_comment_status(mut db, id, "1")?
+        return "untrashed"
+    }
+    if action == "delete" {
+        let _ = delete_comment_permanent(mut db, id)?
+        return "deleted"
+    }
+    ""
+}
+
+fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_comments") {
+        return forbidden()
+    }
+    let method = http.Request.method(req)
+    let nv = nonce("moderate-comment", user.id)
+    if method is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        if form_get(bpairs, "_wpnonce") != nv {
+            return forbidden()
+        }
+        let action = form_get(bpairs, "action")
+        if action.len() == 0u64 || action == "-1" {
+            action = form_get(bpairs, "action2")
+        }
+        if action == "replyto" {
+            let parent_id = parse_uint(form_get(bpairs, "comment_ID"))
+            let reply = form_get(bpairs, "replycontent").trim().clone()
+            let author = form_get(bpairs, "newcomment_author").trim().clone()
+            let email = form_get(bpairs, "newcomment_author_email").trim().clone()
+            let url = form_get(bpairs, "newcomment_author_url").trim().clone()
+            if reply.len() > 0u64 {
+                match get_comment(mut db, parent_id)? {
+                    .Some(parent_c) => {
+                        let a = if author.len() > 0u64 { author } else { user.display_name.clone() }
+                        let e = if email.len() > 0u64 { email } else { user.email.clone() }
+                        let _ = create_comment(mut db, parent_c.post_id, parent_id, a, e, url, "127.0.0.1", reply, "1", now_utc(), user.id, "comment")?
+                    }
+                    .None => {}
+                }
+            }
+            return redirect_response("/wp-admin/edit-comments.php?message=reply")
+        }
+        if action == "editedcomment" || action == "editcomment" {
+            let cid = parse_uint(form_get(bpairs, "comment_ID"))
+            let author = form_get(bpairs, "newcomment_author")
+            let content_in = if action == "editcomment" { form_get(bpairs, "comment") } else { form_get(bpairs, "newcomment_content") }
+            let a2 = if action == "editcomment" { form_get(bpairs, "author") } else { author }
+            let _ = update_comment(mut db, cid, a2.trim(), form_get(bpairs, "newcomment_author_email").trim(), form_get(bpairs, "newcomment_author_url").trim(), content_in.trim())?
+            if action == "editcomment" {
+                let em = form_get(bpairs, "email")
+                let ur = form_get(bpairs, "url")
+                match get_comment(mut db, cid)? {
+                    .Some(ec) => {
+                        let _ = update_comment(mut db, cid, a2.trim(), em.trim(), ur.trim(), content_in.trim())?
+                        let _ = ec
+                    }
+                    .None => {}
+                }
+            }
+            return redirect_response("/wp-admin/edit-comments.php?message=edited")
+        }
+        let ids_in = form_all(bpairs, "delete_comments[]")
+        if ids_in.len() > 0u64 && (action == "approve" || action == "unapprove" || action == "spam" || action == "unspam" || action == "trash" || action == "untrash" || action == "delete") {
+            let msg = ""
+            for i in 0..ids_in.len() {
+                let m = apply_comment_action(mut db, action.clone(), parse_uint(ids_in[i]))?
+                if m.len() > 0u64 { msg = m }
+            }
+            return redirect_response("/wp-admin/edit-comments.php?message=${msg}")
+        }
+        // fall through: search/filter form submitted with no bulk action
+        return render_comments_page(req, bpairs, mut db, user, "")?
+    }
+    let action = form_get(pairs, "action")
+    if action == "approve" || action == "unapprove" || action == "spam" || action == "unspam" || action == "trash" || action == "untrash" || action == "delete" {
+        if form_get(pairs, "_wpnonce") != nv {
+            return forbidden()
+        }
+        let msg = apply_comment_action(mut db, action, parse_uint(form_get(pairs, "c")))?
+        return redirect_response("/wp-admin/edit-comments.php?message=${msg}")
+    }
+    render_comments_page(req, pairs, mut db, user, comment_notice(form_get(pairs, "message")))?
+}
+
+fn render_comments_page(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, user: User, notice: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = req
+    let site = site_title(mut db)?
+    let filter = form_get(pairs, "comment_status")
+    if filter.len() == 0u64 { filter = "all" }
+    if filter != "all" && filter != "mine" && filter != "moderated" && filter != "approved" && filter != "spam" && filter != "trash" {
+        filter = "all"
+    }
+    let search = form_get(pairs, "s").trim().clone()
+    let comment_type = form_get(pairs, "comment_type").trim().clone()
+    let all = list_comments_admin(mut db, filter.clone(), user.id)?
+    let mut_list: Vec<Comment> = Vec.new()
+    let search_l = std.text.ascii_lower_str(search.clone())
+    for i in 0..all.len() {
+        match all.get_view(i) {
+            .Some(c) => {
+                let ok = true
+                if comment_type.len() > 0u64 && c.comment_type != comment_type { ok = false }
+                if search_l.len() > 0u64 {
+                    let hay = std.text.ascii_lower_str("${c.author} ${c.email} ${c.url} ${c.content}")
+                    if !hay.contains(search_l) { ok = false }
+                }
+                if ok { mut_list.push(c.to_owned()) }
+            }
+            .None => {}
+        }
+    }
+    let posts = list_admin_posts(mut db, "post", "")?
+    let pages = list_admin_posts(mut db, "page", "")?
+    for i in 0..pages.len() {
+        match pages.get_view(i) {
+            .Some(p) => posts.push(p.to_owned()),
+            .None => {}
+        }
+    }
+    let action = form_get(pairs, "action")
+    let c_id = parse_uint(form_get(pairs, "c"))
+    let open_reply = if action == "reply" { c_id } else { 0i64 }
+    let open_quick = if action == "quickedit" { c_id } else { 0i64 }
+    let edit_id = if action == "editcomment" { c_id } else { 0i64 }
+    let c_all = count_comments_filter(mut db, "all", user.id)?
+    let c_mine = count_comments_filter(mut db, "mine", user.id)?
+    let c_pending = count_comments_filter(mut db, "moderated", user.id)?
+    let c_approved = count_comments_filter(mut db, "approved", user.id)?
+    let c_spam = count_comments_filter(mut db, "spam", user.id)?
+    let c_trash = count_comments_filter(mut db, "trash", user.id)?
+    html_response(200, render_comments_screen(site, user, mut_list.clone(), posts, filter, search, comment_type, open_reply, open_quick, edit_id, c_all, c_mine, c_pending, c_approved, c_spam, c_trash, notice))
+}
+
+fn discussion_values(mut db: bsqlite.Database) -> DiscussionSettings needs { std.sys.Fs } fails { bsqlite.Error } {
+    DiscussionSettings {
+        default_pingback_flag: get_option(mut db, "default_pingback_flag", "1")?,
+        default_ping_status: get_option(mut db, "default_ping_status", "open")?,
+        default_comment_status: get_option(mut db, "default_comment_status", "open")?,
+        require_name_email: get_option(mut db, "require_name_email", "1")?,
+        show_comments_cookies_opt_in: get_option(mut db, "show_comments_cookies_opt_in", "1")?,
+        thread_comments: get_option(mut db, "thread_comments", "1")?,
+        thread_comments_depth: get_option(mut db, "thread_comments_depth", "5")?,
+        comments_notify: get_option(mut db, "comments_notify", "1")?,
+        moderation_notify: get_option(mut db, "moderation_notify", "1")?,
+        wp_notes_notify: get_option(mut db, "wp_notes_notify", "1")?,
+        comment_previously_approved: get_option(mut db, "comment_previously_approved", "1")?,
+        show_avatars: get_option(mut db, "show_avatars", "1")?,
+        close_comments_for_old_posts: get_option(mut db, "close_comments_for_old_posts", "0")?,
+        close_comments_days_old: get_option(mut db, "close_comments_days_old", "14")?,
+        comment_registration: get_option(mut db, "comment_registration", "0")?,
+        page_comments: get_option(mut db, "page_comments", "0")?,
+        comments_per_page: get_option(mut db, "comments_per_page", "50")?,
+        default_comments_page: get_option(mut db, "default_comments_page", "newest")?,
+        comment_order: get_option(mut db, "comment_order", "asc")?,
+        comment_moderation: get_option(mut db, "comment_moderation", "0")?,
+        comment_max_links: get_option(mut db, "comment_max_links", "2")?,
+        moderation_keys: get_option(mut db, "moderation_keys", "")?,
+        disallowed_keys: get_option(mut db, "disallowed_keys", "")?,
+        avatar_rating: get_option(mut db, "avatar_rating", "G")?,
+        avatar_default: get_option(mut db, "avatar_default", "mystery")?,
+    }
+}
+
+fn handle_discussion_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let vals = discussion_values(mut db)?
+    let notice = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
+    html_response(200, render_discussion_settings(site, user, vals.clone(), notice))
+}
+
+fn handle_discussion_post(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let mut_ps = if form_get(pairs, "default_ping_status") == "open" { "open" } else { "closed" }
+    let mut_cs = if form_get(pairs, "default_comment_status") == "open" { "open" } else { "closed" }
+    set_option(mut db, "default_ping_status", mut_ps)?
+    set_option(mut db, "default_comment_status", mut_cs)?
+    let checks = ["default_pingback_flag", "require_name_email", "show_comments_cookies_opt_in", "thread_comments", "comments_notify", "moderation_notify", "wp_notes_notify", "comment_previously_approved", "show_avatars", "close_comments_for_old_posts", "comment_registration", "page_comments", "comment_moderation"]
+    for i in 0..checks.len() {
+        let key = checks[i]
+        let val = if form_get(pairs, key) == "1" { "1" } else { "0" }
+        set_option(mut db, key, val)?
+    }
+    let depth = parse_uint(form_get(pairs, "thread_comments_depth"))
+    set_option(mut db, "thread_comments_depth", "${if depth < 1i64 { 5i64 } else if depth > 10i64 { 10i64 } else { depth }}")?
+    let days_in = get_option(mut db, "close_comments_days_old", "14")?
+    let days = if form_has(pairs, "close_comments_days_old") { parse_uint(form_get(pairs, "close_comments_days_old")) } else { parse_uint(days_in) }
+    set_option(mut db, "close_comments_days_old", "${days}")?
+    let per_in = parse_uint(form_get(pairs, "comments_per_page"))
+    set_option(mut db, "comments_per_page", "${if per_in < 1i64 { 50i64 } else { per_in }}")?
+    let maxl = parse_uint(form_get(pairs, "comment_max_links"))
+    set_option(mut db, "comment_max_links", "${if maxl < 0i64 { 2i64 } else { maxl }}")?
+    let dcp = form_get(pairs, "default_comments_page")
+    set_option(mut db, "default_comments_page", if dcp == "oldest" { "oldest" } else { "newest" })?
+    let order = form_get(pairs, "comment_order")
+    set_option(mut db, "comment_order", if order == "desc" { "desc" } else { "asc" })?
+    let ar = form_get(pairs, "avatar_rating")
+    let ar_v = if ar == "G" || ar == "PG" || ar == "R" || ar == "X" { ar } else { "G" }
+    set_option(mut db, "avatar_rating", ar_v)?
+    let ad = form_get(pairs, "avatar_default")
+    let known_ad = ad == "mystery" || ad == "gravatar_default" || ad == "identicon" || ad == "wavatar" || ad == "monster_id" || ad == "retro"
+    set_option(mut db, "avatar_default", if known_ad { ad } else { "mystery" })?
+    set_option(mut db, "moderation_keys", form_get(pairs, "moderation_keys"))?
+    set_option(mut db, "disallowed_keys", form_get(pairs, "disallowed_keys"))?
+    redirect_response("/wp-admin/options-discussion.php?settings-updated=true")
+}
+
 fn handle_placeholder(req: http.Request, mut db: bsqlite.Database, cap: str, active: str, title: str, text: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
@@ -1376,6 +1837,12 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         }
         return http.Response.text(404, "Not Found")
     }
+    if path == "/wp-comments-post.php" {
+        if method is .Post {
+            return handle_comments_post(req, mut db)?
+        }
+        return http.Response.text(405, "Method Not Allowed")
+    }
     if path == "/wp-login.php" {
         let action = form_get(pairs, "action")
         if action == "logout" {
@@ -1476,7 +1943,14 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_placeholder(req, mut db, "manage_plugins", "plugins", "Plugins", "The Plugins screen is not available in this phase.")?
     }
     if path == "/wp-admin/edit-comments.php" {
-        return handle_placeholder(req, mut db, "manage_comments", "comments", "Comments", "The Comments screen is not available in this phase.")?
+        return handle_comments_admin(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/comment.php" {
+        let c = parse_uint(form_get(pairs, "c"))
+        return redirect_response("/wp-admin/edit-comments.php?action=editcomment&c=${c}")
+    }
+    if path == "/wp-admin/options-discussion.php" {
+        return handle_discussion_get(req, pairs, mut db)?
     }
     if path == "/wp-admin/upload.php" {
         return handle_media_library(req, pairs, mut db, db_path)?

@@ -240,6 +240,10 @@ pub fn render_single(
     nav: str,
     locked: bool,
     tags: Vec<Tag>,
+    comments_html: str,
+    form_html: str,
+    comment_count: i64,
+    unapproved: i64,
 ) -> str {
     let prefix = if locked { "Protected: " } else { private_prefix(post.status) }
     let title_esc = esc(post.title)
@@ -271,12 +275,28 @@ pub fn render_single(
             body.push("<div class=\"post-tags\">${tag_html}</div>\n")
         }
     }
+    let comments_section: str = ""
+    if !locked {
+        let awaiting = if unapproved > 0i64 {
+            "<p class=\"comment-awaiting-moderation\">Your comment is awaiting moderation.</p>"
+        } else { "" }
+        let word = if comment_count == 1i64 { "response" } else { "responses" }
+        comments_section = """
+        <section id="comments" class="comments-area">
+          ${awaiting}
+          <h2 class="comments-title">${comment_count} ${word} to “${title_esc}”</h2>
+          ${comments_html}
+          ${form_html}
+        </section>
+        """
+    }
     let content = """
     <article class="single-post">
       <h1 class="entry-title">${prefix}${title_esc}</h1>
       <div class="post-meta">${date}${cat}</div>
       <div class="entry-content">${body}</div>
     </article>
+    ${comments_section}
     """
     let fmt = if post.format.len() > 0u64 { post.format.clone() } else { "standard" }
     let classes = if logged_in {
@@ -556,6 +576,19 @@ const ADMIN_CSS: str = """
     textarea { min-height: 220px; line-height: 1.5; }
     .admin-footer { padding: 18px 32px; color: #646970; font-size: 13px; display: flex; gap: 16px; }
     .admin-footer p { margin: 0; }
+    .awaiting-mod { display: inline-block; background: #d63638; color: #fff; border-radius: 10px; padding: 0 6px; font-size: 11px; line-height: 18px; margin-left: 4px; }
+    tr.pending td { background: #fcf0f1; }
+    tr.pending td:first-child { border-left: 4px solid #d63638; }
+    .comment-list, .children { list-style: none; padding-left: 0; }
+    .children { margin-left: 32px; }
+    .comment-body { border-top: 1px solid #eadfd2; padding: 12px 0; }
+    .comment-meta { color: var(--muted); font-size: 14px; margin: 2px 0 6px; }
+    .comment-reply-to { font-size: 14px; color: var(--muted); margin: 4px 0; }
+    .comment-actions a { margin-right: 10px; }
+    .comment-form p { margin: 10px 0; }
+    .comment-form label { display: block; font-size: 14px; margin-bottom: 4px; }
+    .comment-form input[type=text], .comment-form input[type=email], .comment-form input[type=url], .comment-form textarea { width: 100%; max-width: 640px; padding: 8px 10px; border: 1px solid #8c8f94; border-radius: 3px; font-size: 14px; font-family: inherit; }
+    .comment-form textarea { min-height: 120px; }
 """
 
 pub fn admin_shell(
@@ -564,6 +597,7 @@ pub fn admin_shell(
     user: User,
     active: str,
     content: str,
+    pending_comments: i64,
 ) -> str {
     let doc_title = "${esc(page_title)} ‹ ${esc(site)} — WordPress"
     let site_esc = esc(site)
@@ -581,11 +615,19 @@ pub fn admin_shell(
     let media_menu = if is_admin {
         "<a class=\"${ml}\" href=\"/wp-admin/upload.php\">Library</a><a class=\"${ml}\" href=\"/wp-admin/media-new.php\">Add Media File</a>"
     } else { "" }
+    let c_act = if active == "comments" { "active" } else { "" }
+    let bubble = if pending_comments > 0i64 {
+        let word = if pending_comments == 1i64 { "Comment" } else { "Comments" }
+        "<span class=\"awaiting-mod\" title=\"${pending_comments} ${word} in moderation\">${pending_comments}</span>"
+    } else { "" }
+    let comments_menu = if user.role == "administrator" || user.role == "editor" {
+        "<a class=\"${c_act}\" href=\"/wp-admin/edit-comments.php\">Comments ${bubble}</a>"
+    } else { "" }
     let users_menu = if is_admin {
         let ul = if active == "users" { "active" } else { "" }
         let un = if active == "user-new" { "active" } else { "" }
-        let ug = if active == "general" || active == "reading" || active == "media-settings" { "active" } else { "" }
-        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${ug}\" href=\"/wp-admin/options-reading.php\">Reading</a><a class=\"${ug}\" href=\"/wp-admin/options-media.php\">Media</a>"
+        let ug = if active == "general" || active == "reading" || active == "media-settings" || active == "discussion" { "active" } else { "" }
+        "<a class=\"${ul}\" href=\"/wp-admin/users.php\">Users</a><a class=\"${un}\" href=\"/wp-admin/user-new.php\">Add User</a><a class=\"${ug}\" href=\"/wp-admin/options-general.php\">Settings</a><a class=\"${ug}\" href=\"/wp-admin/options-reading.php\">Reading</a><a class=\"${ug}\" href=\"/wp-admin/options-discussion.php\">Discussion</a><a class=\"${ug}\" href=\"/wp-admin/options-media.php\">Media</a>"
     } else { "" }
     let up = if active == "profile" { "active" } else { "" }
     let profile_menu = "<a class=\"${up}\" href=\"/wp-admin/profile.php\">Profile</a>"
@@ -612,6 +654,7 @@ pub fn admin_shell(
         <a class="${dash}" href="/wp-admin/">Dashboard</a>
         ${posts_menu}
         ${media_menu}
+        ${comments_menu}
         ${users_menu}
         ${profile_menu}
       </nav>
@@ -644,7 +687,7 @@ pub fn render_dashboard(
       <p><a class="button" href="/wp-admin/post-new.php">New Post</a></p>
     </div>
     """
-    admin_shell(site, "Dashboard", user, "dashboard", content)
+    admin_shell(site, "Dashboard", user, "dashboard", content, 0i64)
 }
 
 pub struct ListCounts {
@@ -785,7 +828,7 @@ pub fn render_posts_list(
         }
     }
     content.push("</tbody></table>\n")
-    admin_shell(site, heading, user, if is_page { "pages" } else { "posts" }, content)
+    admin_shell(site, heading, user, if is_page { "pages" } else { "posts" }, content, 0i64)
 }
 
 pub struct PostFormData {
@@ -937,7 +980,7 @@ pub fn render_post_form(
     </form>
     ${side_actions}
     """)
-    admin_shell(site, if is_new { if is_page { "Add New Page" } else { "Add New Post" } } else { if is_page { "Edit Page" } else { "Edit Post" } }, user, if is_page { if is_new { "page-new" } else { "pages" } } else { if is_new { "new" } else { "posts" } }, content)
+    admin_shell(site, if is_new { if is_page { "Add New Page" } else { "Add New Post" } } else { if is_page { "Edit Page" } else { "Edit Post" } }, user, if is_page { if is_new { "page-new" } else { "pages" } } else { if is_new { "new" } else { "posts" } }, content, 0i64)
 }
 
 pub struct ReadingValues {
@@ -1004,7 +1047,7 @@ pub fn render_reading_settings(
       <p><button type="submit" name="submit" class="button">Save Changes</button></p>
     </form>
     """
-    admin_shell(site, "Reading Settings", user, "reading", content)
+    admin_shell(site, "Reading Settings", user, "reading", content, 0i64)
 }
 
 pub fn render_terms_list(
@@ -1086,7 +1129,7 @@ pub fn render_terms_list(
     </form>
     ${table}
     """
-    admin_shell(site, title, user, if is_cat { "categories" } else { "tags" }, content)
+    admin_shell(site, title, user, if is_cat { "categories" } else { "tags" }, content, 0i64)
 }
 
 pub fn render_revisions(
@@ -1116,7 +1159,7 @@ pub fn render_revisions(
     ${rows}
     </tbody></table>
     """
-    admin_shell(site, "Revisions", user, if post.post_type == "page" { "pages" } else { "posts" }, content)
+    admin_shell(site, "Revisions", user, if post.post_type == "page" { "pages" } else { "posts" }, content, 0i64)
 }
 
 fn option_selected(cur: str, val: str) -> str {
@@ -1562,7 +1605,7 @@ pub fn render_users_list(
     }
     table.push("</tbody></table>\n")
     let content = "<h1>Users</h1>\n<p><a class=\"button\" href=\"/wp-admin/user-new.php\">Add New User</a></p>\n${filters}\n${table}"
-    admin_shell(site, "Users", user, "users", content)
+    admin_shell(site, "Users", user, "users", content, 0i64)
 }
 
 pub struct UserNewData {
@@ -1596,7 +1639,7 @@ pub fn render_user_new(site: str, user: User, nonce: str, data: UserNewData, err
       <p><button type="submit" name="createuser" class="button">Add New User</button></p>
     </form>
     """
-    admin_shell(site, "Add User", user, "user-new", content)
+    admin_shell(site, "Add User", user, "user-new", content, 0i64)
 }
 
 fn single_error(e: str) -> Vec<str> {
@@ -1676,7 +1719,7 @@ pub fn render_profile(
       <p><button type="submit" name="submit" class="button">Update Profile</button></p>
     </form>
     """
-    admin_shell(site, "Profile", user, "profile", content)
+    admin_shell(site, "Profile", user, "profile", content, 0i64)
 }
 
 pub struct GeneralSettings {
@@ -1777,12 +1820,12 @@ pub fn render_general_settings(
       <p><button type="submit" name="submit" class="button">Save Changes</button></p>
     </form>
     """
-    admin_shell(site, "General Settings", user, "general", content)
+    admin_shell(site, "General Settings", user, "general", content, 0i64)
 }
 
 pub fn render_placeholder(site: str, user: User, active: str, title: str, text: str) -> str {
     let content = "<h1>${esc(title)}</h1>\n<div class=\"card\"><p>${esc(text)}</p></div>"
-    admin_shell(site, title, user, active, content)
+    admin_shell(site, title, user, active, content, 0i64)
 }
 
 pub struct MediaSettingsValues {
@@ -1831,7 +1874,7 @@ pub fn render_media_settings(
       <p><button type="submit" name="submit" class="button">Save Changes</button></p>
     </form>
     """
-    admin_shell(site, "Media Settings", user, "media-settings", content)
+    admin_shell(site, "Media Settings", user, "media-settings", content, 0i64)
 }
 
 fn media_thumb_html(a: Attachment) -> str {
@@ -1935,7 +1978,7 @@ pub fn render_media_library(
     ${body_html}
     """
     let _ = (base, notice_html)
-    admin_shell(site, "Media Library", user, "media", content)
+    admin_shell(site, "Media Library", user, "media", content, 0i64)
 }
 
 pub fn render_media_new(site: str, user: User, nonce: str, error: str, notice: str) -> str {
@@ -1957,7 +2000,7 @@ pub fn render_media_new(site: str, user: User, nonce: str, error: str, notice: s
       <p><button type="submit" name="html-upload" id="html-upload" class="button">Upload</button></p>
     </form>
     """
-    admin_shell(site, "Upload Media", user, "media", content)
+    admin_shell(site, "Upload Media", user, "media", content, 0i64)
 }
 
 pub fn render_attachment_edit(
@@ -2010,5 +2053,522 @@ pub fn render_attachment_edit(
     </form>
     <p><a class="button secondary" href="/wp-admin/upload.php?action=delete&amp;media=${a.id}">Delete Permanently</a> <a class="button secondary" href="/wp-admin/upload.php">Back to Media Library</a></p>
     """
-    admin_shell(site, "Edit Media", user, "media", content)
+    admin_shell(site, "Edit Media", user, "media", content, 0i64)
+}
+
+
+// ---------- Phase 5: comments views ----------
+
+fn comment_find(comments: Vec<Comment>, id: i64) -> Option<Comment> {
+    for i in 0..comments.len() {
+        match comments.get_view(i) {
+            .Some(c) => {
+                if c.id == id { return Option.Some(c.to_owned()) }
+            }
+            .None => {}
+        }
+    }
+    Option.None
+}
+
+fn comment_has_approved_parent(comments: Vec<Comment>, c: Comment) -> bool {
+    if c.parent == 0i64 { return false }
+    match comment_find(comments, c.parent) {
+        .Some(p) => p.approved == "1",
+        .None => false,
+    }
+}
+
+fn comment_root_id(comments: Vec<Comment>, c: Comment) -> i64 {
+    let cur = c.id
+    let parent = c.parent
+    let steps = 0i64
+    while parent != 0i64 && steps < 10i64 {
+        match comment_find(comments, parent) {
+            .Some(p) => {
+                if p.approved != "1" { break }
+                cur = p.id
+                parent = p.parent
+            }
+            .None => break,
+        }
+        steps = steps + 1i64
+    }
+    cur
+}
+
+fn comment_author_html(c: Comment) -> str {
+    if c.url.len() > 0u64 {
+        "<a href=\"${esc(c.url)}\" rel=\"nofollow ugc\">${esc(c.author)}</a>"
+    } else {
+        "<b class=\"fn\">${esc(c.author)}</b>"
+    }
+}
+
+fn comment_item_html(c: Comment, post_id: i64, can_moderate: bool, depth: i64, reply_author: str) -> str {
+    let date = format_date_display(c.date_utc)
+    let link = "/?p=${post_id}#comment-${c.id}"
+    let reply_line = if c.parent > 0i64 && reply_author.len() > 0u64 {
+        "<p class=\"comment-reply-to\">In reply to <a href=\"#comment-${c.parent}\">${esc(reply_author)}</a></p>"
+    } else { "" }
+    let actions = if can_moderate {
+        let edit_link = "/wp-admin/edit-comments.php?action=editcomment&amp;c=${c.id}#comment-${c.id}"
+        let reply_link = "/?p=${post_id}&amp;replytocom=${c.id}#respond"
+        "<div class=\"comment-actions\"><a href=\"${edit_link}\">Edit</a> <a href=\"${reply_link}\">Reply</a></div>"
+    } else { "" }
+    let by_post_author = if c.user_id > 0i64 { " bypostauthor" } else { "" }
+    """
+    <li id="comment-${c.id}" class="comment even thread-even depth-${depth}${by_post_author}">
+      <article class="comment-body">
+        <footer class="comment-meta">
+          <div class="comment-author vcard">${comment_author_html(c.clone())}</div>
+          <a href="${link}"><time datetime="${esc(c.date_utc)}">${date}</time></a>
+        </footer>
+        ${reply_line}
+        <div class="comment-content">${paragraphs(c.content)}</div>
+        ${actions}
+      </article>
+    </li>
+    """
+}
+
+pub fn render_comment_list(comments: Vec<Comment>, post_id: i64, can_moderate: bool, order_desc: bool) -> str {
+    if comments.is_empty() {
+        return "<p class=\"no-comments\">No comments yet.</p>"
+    }
+    let out: str = "<ol class=\"comment-list\">"
+    for i in 0..comments.len() {
+        let idx = if order_desc { comments.len() - 1u64 - i } else { i }
+        match comments.get_view(idx) {
+            .Some(cv) => {
+                let c = cv.to_owned()
+                if comment_has_approved_parent(comments, c.clone()) { continue }
+                out.push(comment_item_html(c.clone(), post_id, can_moderate, 1i64, ""))
+                let kids: str = ""
+                for j in 0..comments.len() {
+                    match comments.get_view(j) {
+                        .Some(dv) => {
+                            let d = dv.to_owned()
+                            if d.id == c.id { continue }
+                            if comment_root_id(comments, d.clone()) == c.id {
+                                let parent_author = match comment_find(comments, d.parent) {
+                                    .Some(p) => p.author,
+                                    .None => "",
+                                }
+                                kids.push(comment_item_html(d, post_id, can_moderate, 2i64, parent_author))
+                            }
+                        }
+                        .None => {}
+                    }
+                }
+                if kids.len() > 0u64 {
+                    out.push("<ol class=\"children\">")
+                    out.push(kids)
+                    out.push("</ol>")
+                }
+            }
+            .None => {}
+        }
+    }
+    out.push("</ol>")
+    out
+}
+
+pub fn render_comment_form(
+    post_id: i64,
+    is_logged: bool,
+    user_login: str,
+    user_id: i64,
+    reply_to: i64,
+    reply_author: str,
+    author: str,
+    email: str,
+    url: str,
+    show_cookies: bool,
+    thread_comments: bool,
+    unfiltered_nonce: str,
+) -> str {
+    let reply_title = if reply_to > 0i64 {
+        let cancel = if thread_comments {
+            "<a rel=\"nofollow\" id=\"cancel-comment-reply-link\" href=\"/?p=${post_id}#respond\">Cancel reply</a>"
+        } else { "" }
+        "<p class=\"reply-to\">Replying to <b>${esc(reply_author)}</b> ${cancel}</p>"
+    } else { "" }
+    let parent = if thread_comments { reply_to } else { 0i64 }
+    if is_logged {
+        let logout = "/wp-login.php?action=logout&amp;_wpnonce=${logout_nonce(user_id)}"
+        return """
+        <div id="respond" class="comment-respond">
+          <h3 id="reply-title" class="comment-reply-title">Leave a Reply</h3>
+          ${reply_title}
+          <p class="logged-in-as">Logged in as <a href="/wp-admin/profile.php">${esc(user_login)}</a>. <a href="/wp-admin/profile.php">Edit your profile</a>. <a href="${logout}">Log out?</a></p>
+          <form id="commentform" class="comment-form" action="/wp-comments-post.php" method="post">
+            <p class="comment-form-comment"><label for="comment">Comment</label><textarea id="comment" name="comment" cols="45" rows="8" required></textarea></p>
+            <input type="hidden" name="comment_post_ID" value="${post_id}" id="comment_post_ID">
+            <input type="hidden" name="comment_parent" id="comment_parent" value="${parent}">
+            <input type="hidden" name="_wp_unfiltered_html_comment_disabled" value="${unfiltered_nonce}">
+            <button type="submit" name="submit" id="submit" class="submit button">Post Comment</button>
+          </form>
+        </div>
+        """
+    }
+    let consent = if show_cookies {
+        """
+        <p class="comment-form-cookies-consent">
+          <input id="wp-comment-cookies-consent" name="wp-comment-cookies-consent" type="checkbox" value="yes">
+          <label for="wp-comment-cookies-consent">Save my name, email, and website in this browser for the next time I comment.</label>
+        </p>
+        """
+    } else { "" }
+    """
+    <div id="respond" class="comment-respond">
+      <h3 id="reply-title" class="comment-reply-title">Leave a Reply</h3>
+      ${reply_title}
+      <form id="commentform" class="comment-form" action="/wp-comments-post.php" method="post">
+        <p class="comment-notes">Your email address will not be published. Required fields are marked *</p>
+        <p class="comment-form-author"><label for="author">Name</label> <input id="author" name="author" type="text" value="${esc(author)}" required></p>
+        <p class="comment-form-email"><label for="email">Email</label> <input id="email" name="email" type="email" value="${esc(email)}" required></p>
+        <p class="comment-form-url"><label for="url">Website</label> <input id="url" name="url" type="url" value="${esc(url)}"></p>
+        <p class="comment-form-comment"><label for="comment">Comment</label><textarea id="comment" name="comment" cols="45" rows="8" required></textarea></p>
+        ${consent}
+        <input type="hidden" name="comment_post_ID" value="${post_id}" id="comment_post_ID">
+        <input type="hidden" name="comment_parent" id="comment_parent" value="${parent}">
+        <button type="submit" name="submit" id="submit" class="submit button">Post Comment</button>
+      </form>
+    </div>
+    """
+}
+
+pub fn render_comment_failure(site: str, text: str) -> str {
+    let _ = site
+    """
+    <!DOCTYPE html>
+    <html lang="en-US">
+    <head><meta charset="utf-8"><title>Comment Submission Failure</title></head>
+    <body>
+      <h1>Comment Submission Failure</h1>
+      <p>${esc(text)}</p>
+      <p><a href="/">Back to site</a></p>
+    </body>
+    </html>
+    """
+}
+
+pub fn render_feed_comments_rss(site: str, home: str, description: str, comments: Vec<CommentWithPost>) -> str {
+    let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<channel>\n"
+    out.push("<title>${esc(site)} Comments</title>\n<link>${esc(home)}/</link>\n<description>${esc(description)}</description>\n<language>en-US</language>\n")
+    for i in 0..comments.len() {
+        match comments.get_view(i) {
+            .Some(cp) => {
+                let c = cp.comment.clone()
+                let link = "${home}/?p=${c.post_id}#comment-${c.id}"
+                let title = "Comment on ${cp.post_title}"
+                out.push("<item>\n<title>${esc(title)}</title>\n<link>${esc(link)}</link>\n<guid isPermaLink=\"false\">${esc(link)}</guid>\n<pubDate>${esc(c.date_utc)}</pubDate>\n<dc:creator>${esc(c.author)}</dc:creator>\n<description>${paragraphs(c.content)}</description>\n</item>\n")
+            }
+            .None => {}
+        }
+    }
+    out.push("</channel>\n</rss>\n")
+    out
+}
+
+
+// ---------- Phase 5: admin comments + discussion views ----------
+
+fn comment_post_title(posts: Vec<Post>, post_id: i64) -> str {
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                if p.id == post_id { return p.title.clone() }
+            }
+            .None => {}
+        }
+    }
+    "(unknown)"
+}
+
+pub fn render_comments_screen(
+    site: str,
+    user: User,
+    comments: Vec<Comment>,
+    posts: Vec<Post>,
+    filter: str,
+    search: str,
+    comment_type: str,
+    open_reply: i64,
+    open_quick: i64,
+    edit_id: i64,
+    count_all: i64,
+    count_mine: i64,
+    count_pending: i64,
+    count_approved: i64,
+    count_spam: i64,
+    count_trash: i64,
+    notice: str,
+) -> str {
+    let base = "/wp-admin/edit-comments.php"
+    let nv = nonce("moderate-comment", user.id)
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let all_cur = if filter == "all" || filter.len() == 0u64 { "current" } else { "" }
+    let mine_cur = if filter == "mine" { "current" } else { "" }
+    let pend_cur = if filter == "moderated" || filter == "pending" { "current" } else { "" }
+    let appr_cur = if filter == "approved" { "current" } else { "" }
+    let spam_cur = if filter == "spam" { "current" } else { "" }
+    let trash_cur = if filter == "trash" { "current" } else { "" }
+    let filters = "<ul class=\"subsubsub\"><li class=\"all\"><a class=\"${all_cur}\" href=\"${base}?comment_status=all\">All <span class=\"count\">(${count_all})</span></a> |</li><li class=\"mine\"><a class=\"${mine_cur}\" href=\"${base}?comment_status=mine\">Mine <span class=\"count\">(${count_mine})</span></a> |</li><li class=\"moderated\"><a class=\"${pend_cur}\" href=\"${base}?comment_status=moderated\">Pending <span class=\"count\">(${count_pending})</span></a> |</li><li class=\"approved\"><a class=\"${appr_cur}\" href=\"${base}?comment_status=approved\">Approved <span class=\"count\">(${count_approved})</span></a> |</li><li class=\"spam\"><a class=\"${spam_cur}\" href=\"${base}?comment_status=spam\">Spam <span class=\"count\">(${count_spam})</span></a> |</li><li class=\"trash\"><a class=\"${trash_cur}\" href=\"${base}?comment_status=trash\">Trash <span class=\"count\">(${count_trash})</span></a></li></ul>"
+    let ct_comment = if comment_type == "comment" || comment_type.len() == 0u64 { " selected" } else { "" }
+    let ct_ping = if comment_type == "pingback" { " selected" } else { "" }
+    let ct_track = if comment_type == "trackback" { " selected" } else { "" }
+    let ct_all = if comment_type.len() == 0u64 { " selected" } else { "" }
+    let type_select = "<select name=\"comment_type\"><option value=\"\"${ct_all}>All comment types</option><option value=\"comment\"${ct_comment}>Comment</option><option value=\"pingback\"${ct_ping}>Pingback</option><option value=\"trackback\"${ct_track}>Trackback</option></select>"
+    let toolbar = """
+    <h1 class="wp-heading-inline">Comments</h1>
+    <div class="screen-meta" style="margin:8px 0;"><span class="button secondary">Screen Options</span> <span class="button secondary">Help</span></div>
+    ${filters}
+    <form method="post" action="${base}" class="card" style="padding:12px;">
+      <input type="hidden" name="comment_status" value="${esc(filter)}">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <select name="action" id="bulk-action-selector-top"><option value="-1">Bulk actions</option><option value="approve">Approve</option><option value="unapprove">Unapprove</option><option value="spam">Move to Spam</option><option value="trash">Move to Trash</option><option value="delete">Delete Permanently</option></select>
+        <select name="action2" id="bulk-action-selector-bottom"><option value="-1">Bulk actions</option><option value="approve">Approve</option><option value="unapprove">Unapprove</option><option value="spam">Move to Spam</option><option value="trash">Move to Trash</option><option value="delete">Delete Permanently</option></select>
+        ${type_select}
+        <input type="search" name="s" value="${esc(search)}" placeholder="Search Comments" style="max-width:220px;">
+        <input type="hidden" name="_wpnonce" value="${nv}">
+        <button type="submit" class="button secondary">Search Comments</button>
+      </div>
+    </form>
+    """
+    let edit_card: str = ""
+    if edit_id > 0i64 {
+        match comment_find(comments, edit_id) {
+            .Some(ec) => {
+                let st_sel = if ec.approved == "1" { "1" } else { "0" }
+                edit_card = """
+                <div class="card" id="edit-comment-${ec.id}">
+                  <h2>Edit Comment</h2>
+                  <form method="post" action="${base}">
+                    <input type="hidden" name="action" value="editcomment">
+                    <input type="hidden" name="comment_ID" value="${ec.id}">
+                    <input type="hidden" name="comment_post_ID" value="${ec.post_id}">
+                    <input type="hidden" name="status" value="${st_sel}">
+                    <input type="hidden" name="_wpnonce" value="${nv}">
+                    <p><label>Author<br><input type="text" name="author" value="${esc(ec.author)}"></label></p>
+                    <p><label>Email<br><input type="email" name="email" value="${esc(ec.email)}"></label></p>
+                    <p><label>URL<br><input type="url" name="url" value="${esc(ec.url)}"></label></p>
+                    <p><label>Comment<br><textarea name="comment" rows="6">${esc(ec.content)}</textarea></label></p>
+                    <button type="submit" class="button">Update Comment</button>
+                  </form>
+                </div>
+                """
+            }
+            .None => {}
+        }
+    }
+    let rows: str = ""
+    if comments.is_empty() {
+        rows = "<tr><td colspan=\"6\">No comments found.</td></tr>"
+    }
+    for i in 0..comments.len() {
+        match comments.get_view(i) {
+            .Some(cv) => {
+                let c = cv.to_owned()
+                let row_class = if c.approved == "0" { "pending unapproved" } else if c.approved == "spam" { "spam" } else if c.approved == "trash" { "trash" } else { "approved" }
+                let post_title = comment_post_title(posts, c.post_id)
+                let post_link = "/?p=${c.post_id}"
+                let date = format_date_display(c.date_utc)
+                let url_line = if c.url.len() > 0u64 { "<a href=\"${esc(c.url)}\" rel=\"nofollow\">${esc(c.url)}</a>" } else { "" }
+                let view_link = "/?p=${c.post_id}&amp;unapproved=${c.id}#comment-${c.id}"
+                let actions: str = ""
+                if c.approved == "trash" {
+                    actions = "<a href=\"${base}?action=untrash&amp;c=${c.id}&amp;_wpnonce=${nv}\">Restore</a> | <a href=\"${base}?action=delete&amp;c=${c.id}&amp;_wpnonce=${nv}\">Delete Permanently</a>"
+                } else {
+                    let appr_action = if c.approved == "1" { "unapprove" } else { "approve" }
+                    let appr_label = if c.approved == "1" { "Unapprove" } else { "Approve" }
+                    let spam_action = if c.approved == "spam" { "unspam" } else { "spam" }
+                    let spam_label = if c.approved == "spam" { "Not Spam" } else { "Spam" }
+                    actions = "<a href=\"${base}?action=${appr_action}&amp;c=${c.id}&amp;_wpnonce=${nv}\">${appr_label}</a> | <a href=\"${base}?action=reply&amp;c=${c.id}#reply-row-${c.id}\">Reply</a> | <a href=\"${base}?action=quickedit&amp;c=${c.id}#quick-row-${c.id}\">Quick Edit</a> | <a href=\"${base}?action=editcomment&amp;c=${c.id}#comment-${c.id}\">Edit</a> | <a href=\"${base}?action=${spam_action}&amp;c=${c.id}&amp;_wpnonce=${nv}\">${spam_label}</a> | <a href=\"${base}?action=trash&amp;c=${c.id}&amp;_wpnonce=${nv}\">Trash</a> | <a href=\"${view_link}\">View</a>"
+                }
+                let reply_disp = if open_reply == c.id { "display:table-row;" } else { "display:none;" }
+                let quick_disp = if open_quick == c.id { "display:table-row;" } else { "display:none;" }
+                rows.push("""
+                <tr id="comment-${c.id}" class="comment-row ${row_class}">
+                  <th scope="row" class="check-column"><input type="checkbox" name="delete_comments[]" value="${c.id}"></th>
+                  <td class="author column-author"><strong>${esc(c.author)}</strong><br><a href="mailto:${esc(c.email)}">${esc(c.email)}</a><br>${url_line}</td>
+                  <td class="comment column-comment"><div class="comment-content">${paragraphs(c.content)}</div><div class="row-actions">${actions}</div></td>
+                  <td class="response column-response"><a href="${post_link}">${esc(post_title)}</a></td>
+                  <td class="date column-date">${date}</td>
+                  <td class="status column-status">${if c.approved == "0" { "Pending" } else if c.approved == "1" { "Approved" } else if c.approved == "spam" { "Spam" } else { "Trash" }}</td>
+                </tr>
+                <tr class="inline-edit-row" id="reply-row-${c.id}" style="${reply_disp}">
+                  <td colspan="6">
+                    <form method="post" action="${base}">
+                      <h3>Reply to ${esc(c.author)}</h3>
+                      <input type="hidden" name="action" value="replyto">
+                      <input type="hidden" name="comment_ID" value="${c.id}">
+                      <input type="hidden" name="comment_post_ID" value="${c.post_id}">
+                      <input type="hidden" name="status" value="1">
+                      <input type="hidden" name="_wpnonce" value="${nv}">
+                      <p><label>Author<br><input type="text" name="newcomment_author" value="${esc(user.display_name)}"></label></p>
+                      <p><label>Email<br><input type="email" name="newcomment_author_email" value="${esc(user.email)}"></label></p>
+                      <p><label>URL<br><input type="url" name="newcomment_author_url" value=""></label></p>
+                      <p><label>Reply<br><textarea name="replycontent" rows="4" required></textarea></label></p>
+                      <button type="submit" class="button">Submit Reply</button>
+                    </form>
+                  </td>
+                </tr>
+                <tr class="inline-edit-row" id="quick-row-${c.id}" style="${quick_disp}">
+                  <td colspan="6">
+                    <form method="post" action="${base}">
+                      <h3>Quick Edit</h3>
+                      <input type="hidden" name="action" value="editedcomment">
+                      <input type="hidden" name="comment_ID" value="${c.id}">
+                      <input type="hidden" name="comment_post_ID" value="${c.post_id}">
+                      <input type="hidden" name="status" value="${c.approved}">
+                      <input type="hidden" name="_wpnonce" value="${nv}">
+                      <p><label>Author<br><input type="text" name="newcomment_author" value="${esc(c.author)}"></label></p>
+                      <p><label>Email<br><input type="email" name="newcomment_author_email" value="${esc(c.email)}"></label></p>
+                      <p><label>URL<br><input type="url" name="newcomment_author_url" value="${esc(c.url)}"></label></p>
+                      <p><label>Comment<br><textarea name="newcomment_content" rows="4">${esc(c.content)}</textarea></label></p>
+                      <button type="submit" class="button">Update Comment</button>
+                    </form>
+                  </td>
+                </tr>
+                """)
+            }
+            .None => {}
+        }
+    }
+    let table = """
+    <table class="wp-list-table widefat fixed striped comments">
+      <thead><tr>
+        <td class="manage-column column-cb check-column"><input type="checkbox"></td>
+        <th scope="col" class="manage-column column-author">Author</th>
+        <th scope="col" class="manage-column column-comment">Comment</th>
+        <th scope="col" class="manage-column column-response">In response to</th>
+        <th scope="col" class="manage-column column-date">Submitted on</th>
+        <th scope="col" class="manage-column column-status">Status</th>
+      </tr></thead>
+      <tbody id="the-comment-list">
+        ${rows}
+      </tbody>
+    </table>
+    <div style="margin-top:10px;"><select name="action2" form=""><option value="-1">Bulk actions</option></select></div>
+    """
+    let content = "<h1>Comments</h1>\n${notice_html}${toolbar}${edit_card}${table}"
+    admin_shell(site, "Comments", user, "comments", content, count_pending)
+}
+
+pub struct DiscussionSettings {
+    pub default_pingback_flag: str,
+    pub default_ping_status: str,
+    pub default_comment_status: str,
+    pub require_name_email: str,
+    pub show_comments_cookies_opt_in: str,
+    pub thread_comments: str,
+    pub thread_comments_depth: str,
+    pub comments_notify: str,
+    pub moderation_notify: str,
+    pub wp_notes_notify: str,
+    pub comment_previously_approved: str,
+    pub show_avatars: str,
+    pub close_comments_for_old_posts: str,
+    pub close_comments_days_old: str,
+    pub comment_registration: str,
+    pub page_comments: str,
+    pub comments_per_page: str,
+    pub default_comments_page: str,
+    pub comment_order: str,
+    pub comment_moderation: str,
+    pub comment_max_links: str,
+    pub moderation_keys: str,
+    pub disallowed_keys: str,
+    pub avatar_rating: str,
+    pub avatar_default: str,
+}
+
+fn ck(v: str) -> str {
+    if v == "1" { " checked" } else { "" }
+}
+
+fn opt_sel(v: str, opt: str) -> str {
+    if v == opt { " selected" } else { "" }
+}
+
+pub fn render_discussion_settings(
+    site: str,
+    user: User,
+    d: DiscussionSettings,
+    notice: str,
+) -> str {
+    let nv = nonce("options-discussion", user.id)
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
+    let content = """
+    <h1>Discussion Settings</h1>
+    ${notice_html}
+    <form method="post" action="/wp-admin/options.php">
+      <input type="hidden" name="option_page" value="discussion">
+      <input type="hidden" name="_wpnonce" value="${nv}">
+      <h2>Discussion Settings</h2>
+      <table class="form-table" role="presentation">
+        <tr><th scope="row">Default post settings</th><td>
+          <label><input name="default_pingback_flag" type="checkbox" value="1"${ck(d.default_pingback_flag)}> Attempt to notify any blogs linked to from the post</label><br>
+          <label><input name="default_ping_status" type="checkbox" value="open"${if d.default_ping_status == "open" { " checked" } else { "" }}> Allow link notifications from other blogs (pingbacks and trackbacks) on new posts</label><br>
+          <label><input name="default_comment_status" type="checkbox" value="open"${if d.default_comment_status == "open" { " checked" } else { "" }}> Allow people to submit comments on new posts</label>
+        </td></tr>
+        <tr><th scope="row">Other comment settings</th><td>
+          <label><input name="require_name_email" type="checkbox" value="1"${ck(d.require_name_email)}> Comment author must fill out name and email</label><br>
+          <label><input name="comment_registration" type="checkbox" value="1"${ck(d.comment_registration)}> Users must be registered and logged in to comment</label><br>
+          <label><input name="close_comments_for_old_posts" type="checkbox" value="1"${ck(d.close_comments_for_old_posts)}> Automatically close comments on posts older than <input name="close_comments_days_old" type="number" min="0" value="${esc(d.close_comments_days_old)}" style="width:70px;"> days</label><br>
+          <label><input name="show_comments_cookies_opt_in" type="checkbox" value="1"${ck(d.show_comments_cookies_opt_in)}> Enable comment cookies opt-in checkbox</label><br>
+          <label><input name="thread_comments" type="checkbox" value="1"${ck(d.thread_comments)}> Enable threaded (nested) comments <input name="thread_comments_depth" type="number" min="1" max="10" value="${esc(d.thread_comments_depth)}" style="width:70px;"> levels deep</label><br>
+          <label><input name="page_comments" type="checkbox" value="1"${ck(d.page_comments)}> Break comments into pages with <input name="comments_per_page" type="number" min="1" value="${esc(d.comments_per_page)}" style="width:70px;"> top level comments per page and the <select name="default_comments_page"><option value="newest"${opt_sel(d.default_comments_page, "newest")}>last</option><option value="oldest"${opt_sel(d.default_comments_page, "oldest")}>first</option></select> page displayed by default</label><br>
+          <label>Comments should be displayed with the <select name="comment_order"><option value="asc"${opt_sel(d.comment_order, "asc")}>older</option><option value="desc"${opt_sel(d.comment_order, "desc")}>newer</option></select> comments at the top of each page</label>
+        </td></tr>
+        <tr><th scope="row">Email me whenever</th><td>
+          <label><input name="comments_notify" type="checkbox" value="1"${ck(d.comments_notify)}> Anyone posts a comment</label><br>
+          <label><input name="moderation_notify" type="checkbox" value="1"${ck(d.moderation_notify)}> A comment is held for moderation</label><br>
+          <label><input name="wp_notes_notify" type="checkbox" value="1"${ck(d.wp_notes_notify)}> Someone posts a note on a post</label>
+        </td></tr>
+        <tr><th scope="row">Before a comment appears</th><td>
+          <label><input name="comment_moderation" type="checkbox" value="1"${ck(d.comment_moderation)}> Comment must be manually approved</label><br>
+          <label><input name="comment_previously_approved" type="checkbox" value="1"${ck(d.comment_previously_approved)}> Comment author must have a previously approved comment</label>
+        </td></tr>
+        <tr><th scope="row">Comment Moderation</th><td>
+          <label><input name="comment_max_links" type="number" min="0" value="${esc(d.comment_max_links)}" style="width:70px;"> Hold a comment in the queue if it contains this many or more links.</label>
+          <p><label for="moderation_keys">When a comment contains any of these words in its content, author name, email, URL, or IP address, it will be held in moderation. One word or IP per line.</label></p>
+          <textarea name="moderation_keys" id="moderation_keys" rows="6" cols="50">${esc(d.moderation_keys)}</textarea>
+        </td></tr>
+        <tr><th scope="row">Disallowed Comment Keys</th><td>
+          <textarea name="disallowed_keys" id="disallowed_keys" rows="6" cols="50">${esc(d.disallowed_keys)}</textarea>
+        </td></tr>
+      </table>
+      <h2>Avatars</h2>
+      <table class="form-table" role="presentation">
+        <tr><th scope="row">Avatar Display</th><td>
+          <label><input name="show_avatars" type="checkbox" value="1"${ck(d.show_avatars)}> Show Avatars</label>
+        </td></tr>
+        <tr><th scope="row">Maximum Rating</th><td>
+          <label><input type="radio" name="avatar_rating" value="G"${if d.avatar_rating == "G" { " checked" } else { "" }}> G</label>
+          <label><input type="radio" name="avatar_rating" value="PG"${if d.avatar_rating == "PG" { " checked" } else { "" }}> PG</label>
+          <label><input type="radio" name="avatar_rating" value="R"${if d.avatar_rating == "R" { " checked" } else { "" }}> R</label>
+          <label><input type="radio" name="avatar_rating" value="X"${if d.avatar_rating == "X" { " checked" } else { "" }}> X</label>
+        </td></tr>
+        <tr><th scope="row">Default Avatar</th><td>
+          <select name="avatar_default">
+            <option value="mystery"${opt_sel(d.avatar_default, "mystery")}>Mystery Person</option>
+            <option value="gravatar_default"${opt_sel(d.avatar_default, "gravatar_default")}>Gravatar Logo</option>
+            <option value="identicon"${opt_sel(d.avatar_default, "identicon")}>Identicon (Generated)</option>
+            <option value="wavatar"${opt_sel(d.avatar_default, "wavatar")}>Wavatar (Generated)</option>
+            <option value="monster_id"${opt_sel(d.avatar_default, "monster_id")}>MonsterID (Generated)</option>
+            <option value="retro"${opt_sel(d.avatar_default, "retro")}>Retro (Generated)</option>
+          </select>
+        </td></tr>
+      </table>
+      <p class="submit"><button type="submit" name="submit" class="button">Save Changes</button></p>
+    </form>
+    """
+    admin_shell(site, "Discussion Settings", user, "discussion", content, 0i64)
 }

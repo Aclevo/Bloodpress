@@ -432,7 +432,8 @@ fn rest_index(mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fa
     mut_entries.push(route_entry("/wp/v2/users/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"},\"reassign\":{\"type\":\"integer\"}"))
     mut_entries.push(route_entry("/wp/v2/users/(?P<user_id>[\\\\d]+)/application-passwords", "wp/v2", "[\"GET\",\"POST\"]", "\"user_id\":{\"type\":\"integer\"}"))
     mut_entries.push(route_entry("/wp/v2/settings", "wp/v2", "[\"GET\",\"POST\",\"PUT\",\"PATCH\"]", ""))
-    mut_entries.push(route_entry("/wp/v2/comments", "wp/v2", crud, page_args("")))
+    mut_entries.push(route_entry("/wp/v2/comments", "wp/v2", crud, page_args("\"post\":{\"type\":\"integer\"},\"status\":{\"type\":\"string\"}")))
+    mut_entries.push(route_entry("/wp/v2/comments/(?P<id>[\\\\d]+)", "wp/v2", item, "\"id\":{\"type\":\"integer\"},\"force\":{\"type\":\"boolean\"},\"status\":{\"type\":\"string\"}"))
     mut_entries.push(route_entry("/wp/v2/types", "wp/v2", get_m, ""))
     mut_entries.push(route_entry("/wp/v2/taxonomies", "wp/v2", get_m, ""))
     mut_entries.push(route_entry("/wp/v2/statuses", "wp/v2", get_m, ""))
@@ -1636,8 +1637,262 @@ pub fn handle_rest(
         if res == "statuses" && segs.len() == 3u64 && method is .Get {
             return rest_json(200u16, rest_statuses())
         }
-        if res == "comments" && segs.len() == 3u64 && method is .Get {
-            return collection_response(Vec.new(), 0i64, 1i64, 10i64)
+        if res == "comments" {
+            return rest_comments(mut db, req, all_pairs, segs, method, auth, user)?
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+
+// ---------- Phase 5: comments REST ----------
+
+fn comment_status_name(a: str) -> str {
+    if a == "1" || a == "approve" || a == "approved" { return "approved" }
+    if a == "0" || a == "hold" { return "hold" }
+    if a == "spam" { return "spam" }
+    if a == "trash" { return "trash" }
+    "approved"
+}
+
+fn comment_status_code(v: str) -> str {
+    if v == "approve" || v == "approved" || v == "1" { return "1" }
+    if v == "hold" || v == "0" { return "0" }
+    if v == "spam" { return "spam" }
+    if v == "trash" { return "trash" }
+    ""
+}
+
+fn comment_json(mut db: bsqlite.Database, c: Comment, include_email: bool) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let home = home_url(mut db)?
+    let link = "${home}/?p=${c.post_id}#comment-${c.id}"
+    let status = comment_status_name(c.approved.clone())
+    let email = if include_email { ",\"author_email\":\"${json_esc(c.email)}\"" } else { "" }
+    let raw = json_esc(c.content)
+    "{\"id\":${c.id},\"post\":${c.post_id},\"parent\":${c.parent},\"author\":${c.user_id},\"author_name\":\"${json_esc(c.author)}\"${email},\"author_url\":\"${json_esc(c.url)}\",\"date\":\"${iso_date(c.date_utc)}\",\"date_gmt\":\"${iso_date(c.date_utc)}\",\"content\":{\"rendered\":\"<p>${raw}</p>\",\"raw\":\"${raw}\"},\"link\":\"${json_esc(link)}\",\"status\":\"${status}\",\"type\":\"comment\",\"author_avatar_urls\":{\"24\":\"${json_esc(home)}/wp-content/uploads/avatar-24.png\",\"48\":\"${json_esc(home)}/wp-content/uploads/avatar-48.png\",\"96\":\"${json_esc(home)}/wp-content/uploads/avatar-96.png\"}}"
+}
+
+fn can_moderate_comments(user: Option<User>) -> bool {
+    match user {
+        .Some(u) => role_can(u.role, "moderate_comments"),
+        .None => false,
+    }
+}
+
+fn comment_public_json(mut db: bsqlite.Database, c: Comment) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    comment_json(mut db, c, false)?
+}
+
+fn rest_comments(
+    mut db: bsqlite.Database,
+    req: http.Request,
+    pairs: Vec<(str, str)>,
+    segs: Vec<str>,
+    method: http.Method,
+    auth: RestAuth,
+    user: Option<User>,
+) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let is_json = is_json_req(req)
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_anon = match auth { RestAuth.Anon => true, _ => false }
+    let is_mod = can_moderate_comments(user.clone())
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let post_filter = param_i64(body, pairs, is_json, "post", 0i64)
+            let status_in = form_get(pairs, "status")
+            let status_filter = "1"
+            if status_in == "hold" || status_in == "0" { status_filter = "0" }
+            else if status_in == "approve" || status_in == "approved" || status_in == "1" { status_filter = "1" }
+            else if status_in == "spam" { status_filter = "spam" }
+            else if status_in == "trash" { status_filter = "trash" }
+            else if status_in.len() > 0u64 && status_in != "all" {
+                return rest_invalid_param("status", "rest_invalid_comment_status", "Invalid comment status.", 400u16)
+            }
+            if (status_filter != "1" || status_in == "all") && !is_mod {
+                if is_anon {
+                    return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to view comments.", "")
+                }
+                return rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to view comments.", "")
+            }
+            let all = if status_in == "all" {
+                list_comments_admin(mut db, "all", 0i64)?
+            } else {
+                list_comments_admin(mut db, if status_filter == "1" { "approved" } else if status_filter == "0" { "moderated" } else if status_filter == "spam" { "spam" } else { "trash" }, 0i64)?
+            }
+            let search = std.text.ascii_lower_str(form_get(pairs, "search"))
+            let mut_list: Vec<Comment> = Vec.new()
+            for i in 0..all.len() {
+                match all.get_view(i) {
+                    .Some(cv) => {
+                        let c = cv.to_owned()
+                        let ok = true
+                        if post_filter > 0i64 && c.post_id != post_filter { ok = false }
+                        if search.len() > 0u64 {
+                            let hay = std.text.ascii_lower_str("${c.author} ${c.content}")
+                            if !hay.contains(search) { ok = false }
+                        }
+                        if ok { mut_list.push(c) }
+                    }
+                    .None => {}
+                }
+            }
+            let (page, per) = paginate_params(pairs)
+            let total = mut_list.len().to_i64()
+            let start = ((page - 1i64) * per).to_u64()
+            let items: Vec<str> = Vec.new()
+            if start < mut_list.len() {
+                let end0 = start + per.to_u64()
+                let end = if end0 > mut_list.len() { mut_list.len() } else { end0 }
+                let k = start
+                while k < end {
+                    match mut_list.get_view(k) {
+                        .Some(cv) => items.push(comment_json(mut db, cv.to_owned(), is_mod)?),
+                        .None => {}
+                    }
+                    k = k + 1u64
+                }
+            }
+            return collection_response(items, total, page, per)
+        }
+        if method is .Post {
+            let content = if param_has(body, pairs, is_json, "content") { param_str(body, pairs, is_json, "content", "").trim().clone() } else { "" }
+            if content.len() == 0u64 {
+                return rest_error(400u16, "rest_comment_content_invalid", "Invalid comment content.", "")
+            }
+            let post_id = param_i64(body, pairs, is_json, "post", 0i64)
+            let post_ok = match get_post(mut db, post_id)? {
+                .Some(p) => p.post_type == "post" && p.status != "trash" && (p.status == "publish" || is_mod),
+                .None => false,
+            }
+            if !post_ok {
+                return rest_error(403u16, "rest_comment_invalid_post_id", "Sorry, you are not allowed to create this comment without a post.", "")
+            }
+            let parent = if param_has(body, pairs, is_json, "parent") { param_i64(body, pairs, is_json, "parent", 0i64) } else { 0i64 }
+            if parent > 0i64 {
+                match get_comment(mut db, parent)? {
+                    .Some(pc) => {
+                        if pc.post_id != post_id {
+                            return rest_invalid_param("parent", "rest_comment_invalid_parent", "Invalid comment parent.", 400u16)
+                        }
+                    }
+                    .None => return rest_invalid_param("parent", "rest_comment_invalid_parent", "Invalid comment parent.", 400u16),
+                }
+            } else {
+                parent = 0i64
+            }
+            match find_duplicate_comment(mut db, post_id, content.clone(), 0i64)? {
+                .Some(_) => return rest_error(409u16, "comment_duplicate", "Duplicate comment detected; it looks as though you&#8217;ve already said that!", ""),
+                .None => {}
+            }
+            let author = if param_has(body, pairs, is_json, "author_name") { param_str(body, pairs, is_json, "author_name", "").trim().clone() } else { "" }
+            let email = if param_has(body, pairs, is_json, "author_email") { param_str(body, pairs, is_json, "author_email", "").trim().clone() } else { "" }
+            let url = if param_has(body, pairs, is_json, "author_url") { param_str(body, pairs, is_json, "author_url", "").trim().clone() } else { "" }
+            let uid = 0i64
+            match user.clone() {
+                .Some(u) => {
+                    if author.len() == 0u64 { author = u.display_name.clone() }
+                    if email.len() == 0u64 { email = u.email.clone() }
+                    if url.len() == 0u64 { url = u.url.clone() }
+                    uid = u.id
+                }
+                .None => {
+                    if author.len() == 0u64 { author = "Anonymous" }
+                }
+            }
+            let status_req = if param_has(body, pairs, is_json, "status") { param_str(body, pairs, is_json, "status", "") } else { "" }
+            let approved = "0"
+            if is_mod {
+                if status_req.len() > 0u64 {
+                    let sc = comment_status_code(status_req)
+                    if sc.len() == 0u64 {
+                        return rest_invalid_param("status", "rest_invalid_comment_status", "status is not one of approve, hold, spam, and trash.", 400u16)
+                    }
+                    approved = sc
+                } else {
+                    approved = "1"
+                }
+            } else {
+                if status_req.len() > 0u64 {
+                    let sc = comment_status_code(status_req)
+                    if sc.len() == 0u64 {
+                        return rest_invalid_param("status", "rest_invalid_comment_status", "status is not one of approve, hold, spam, and trash.", 400u16)
+                    }
+                }
+                let prev = get_option(mut db, "comment_previously_approved", "1")?
+                let moderation = get_option(mut db, "comment_moderation", "0")?
+                if moderation == "1" || (prev == "1" && !email_has_approved_comment(mut db, email.clone())?) {
+                    approved = "0"
+                } else {
+                    approved = "1"
+                }
+            }
+            let cid = create_comment(mut db, post_id, parent, author, email, url, "127.0.0.1", content, approved, now_utc(), uid, "comment")?
+            let home = home_url(mut db)?
+            match get_comment(mut db, cid)? {
+                .Some(saved) => return rest_json(201u16, comment_json(mut db, saved, is_mod)?).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/comments/${cid}"),
+                .None => return rest_error(500u16, "rest_comment_invalid_id", "Invalid comment ID.", ""),
+            }
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    if segs.len() == 4u64 {
+        let id = parse_uint(segs[3])
+        let found = get_comment(mut db, id)?
+        if method is .Get {
+            let .Some(c) = found else { return rest_error(404u16, "rest_comment_invalid_id", "Invalid comment ID.", "") }
+            if c.approved != "1" && !is_mod {
+                if is_anon {
+                    return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to view this comment.", "")
+                }
+                return rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to view this comment.", "")
+            }
+            return rest_json(200u16, comment_json(mut db, c, is_mod)?)
+        }
+        if method is .Post || method is .Put || method is .Patch {
+            if !is_mod {
+                if is_anon {
+                    return rest_error(401u16, "rest_cannot_edit", "Sorry, you are not allowed to edit this comment.", "")
+                }
+                return rest_error(403u16, "rest_cannot_edit", "Sorry, you are not allowed to edit this comment.", "")
+            }
+            let .Some(c) = found else { return rest_error(404u16, "rest_comment_invalid_id", "Invalid comment ID.", "") }
+            let content = if param_has(body, pairs, is_json, "content") { param_str(body, pairs, is_json, "content", "").trim().clone() } else { c.content.clone() }
+            if content.len() == 0u64 {
+                return rest_error(400u16, "rest_comment_content_invalid", "Invalid comment content.", "")
+            }
+            let author = if param_has(body, pairs, is_json, "author_name") { param_str(body, pairs, is_json, "author_name", "").trim().clone() } else { c.author.clone() }
+            let email = if param_has(body, pairs, is_json, "author_email") { param_str(body, pairs, is_json, "author_email", "").trim().clone() } else { c.email.clone() }
+            let url = if param_has(body, pairs, is_json, "author_url") { param_str(body, pairs, is_json, "author_url", "").trim().clone() } else { c.url.clone() }
+            let _ = update_comment(mut db, id, author, email, url, content)?
+            if param_has(body, pairs, is_json, "status") {
+                let sc = comment_status_code(param_str(body, pairs, is_json, "status", ""))
+                if sc.len() == 0u64 {
+                    return rest_invalid_param("status", "rest_invalid_comment_status", "status is not one of approve, hold, spam, and trash.", 400u16)
+                }
+                let _ = set_comment_status(mut db, id, sc)?
+            }
+            match get_comment(mut db, id)? {
+                .Some(saved) => return rest_json(200u16, comment_json(mut db, saved, true)?),
+                .None => return rest_error(404u16, "rest_comment_invalid_id", "Invalid comment ID.", ""),
+            }
+        }
+        if method is .Delete {
+            if !is_mod {
+                if is_anon {
+                    return rest_error(401u16, "rest_cannot_delete", "Sorry, you are not allowed to delete this comment.", "")
+                }
+                return rest_error(403u16, "rest_cannot_delete", "Sorry, you are not allowed to delete this comment.", "")
+            }
+            let .Some(c) = found else { return rest_error(404u16, "rest_comment_invalid_id", "Invalid comment ID.", "") }
+            let force = form_get(pairs, "force") == "true" || form_get(pairs, "force") == "1"
+            let prev = comment_json(mut db, c.clone(), true)?
+            if force {
+                let _ = delete_comment_permanent(mut db, id)?
+            } else {
+                let _ = set_comment_status(mut db, id, "trash")?
+            }
+            return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
         }
         return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
     }

@@ -356,7 +356,36 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     if !has_description {
         let _ = db.exec("ALTER TABLE users ADD COLUMN description TEXT NOT NULL DEFAULT ''")?
     }
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, comment_post_ID INTEGER NOT NULL, comment_author TEXT NOT NULL, comment_author_email TEXT NOT NULL DEFAULT '', comment_content TEXT NOT NULL, comment_approved TEXT NOT NULL DEFAULT '1', comment_date TEXT NOT NULL, comment_type TEXT NOT NULL DEFAULT 'comment')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY AUTOINCREMENT, comment_post_ID INTEGER NOT NULL, comment_author TEXT NOT NULL, comment_author_email TEXT NOT NULL DEFAULT '', comment_author_url TEXT NOT NULL DEFAULT '', comment_author_IP TEXT NOT NULL DEFAULT '', comment_content TEXT NOT NULL, comment_approved TEXT NOT NULL DEFAULT '1', comment_date TEXT NOT NULL, comment_type TEXT NOT NULL DEFAULT 'comment', comment_parent INTEGER NOT NULL DEFAULT 0, user_id INTEGER NOT NULL DEFAULT 0)")?
+    let ccols = db.query_params("PRAGMA table_info(comments)", [])?
+    let has_curl = false
+    let has_cip = false
+    let has_cparent = false
+    let has_cuser = false
+    for i in 0..ccols.len() {
+        match ccols.get(i) {
+            .Some(row) => {
+                let n = cell_text(row, 1)
+                if n == "comment_author_url" { has_curl = true }
+                if n == "comment_author_IP" { has_cip = true }
+                if n == "comment_parent" { has_cparent = true }
+                if n == "user_id" { has_cuser = true }
+            }
+            .None => {}
+        }
+    }
+    if !has_curl {
+        let _ = db.exec("ALTER TABLE comments ADD COLUMN comment_author_url TEXT NOT NULL DEFAULT ''")?
+    }
+    if !has_cip {
+        let _ = db.exec("ALTER TABLE comments ADD COLUMN comment_author_IP TEXT NOT NULL DEFAULT ''")?
+    }
+    if !has_cparent {
+        let _ = db.exec("ALTER TABLE comments ADD COLUMN comment_parent INTEGER NOT NULL DEFAULT 0")?
+    }
+    if !has_cuser {
+        let _ = db.exec("ALTER TABLE comments ADD COLUMN user_id INTEGER NOT NULL DEFAULT 0")?
+    }
     let _ = db.exec("CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, post_title TEXT NOT NULL, post_content TEXT NOT NULL, post_name TEXT NOT NULL UNIQUE, post_status TEXT NOT NULL, post_type TEXT NOT NULL DEFAULT 'post', post_author INTEGER NOT NULL DEFAULT 1, post_category INTEGER NOT NULL DEFAULT 1, post_date TEXT NOT NULL, post_modified TEXT NOT NULL, post_password TEXT NOT NULL DEFAULT '', post_format TEXT NOT NULL DEFAULT 'standard', post_parent INTEGER NOT NULL DEFAULT 0, menu_order INTEGER NOT NULL DEFAULT 0, page_template TEXT NOT NULL DEFAULT 'default', post_prev_status TEXT NOT NULL DEFAULT '')")?
     let pcols = db.query_params("PRAGMA table_info(posts)", [])?
     let has_pw = false
@@ -464,6 +493,29 @@ fn seed_base_options(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('use_smilies', '1')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_ping_status', 'open')")?
     let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_comment_status', 'open')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_pingback_flag', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('require_name_email', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('show_comments_cookies_opt_in', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('thread_comments', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('thread_comments_depth', '5')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('comments_notify', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('moderation_notify', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('wp_notes_notify', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('comment_previously_approved', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('show_avatars', '1')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('close_comments_for_old_posts', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('close_comments_days_old', '14')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('comment_registration', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('page_comments', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('comments_per_page', '50')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('default_comments_page', 'newest')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('comment_order', 'asc')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('comment_moderation', '0')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('comment_max_links', '2')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('moderation_keys', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('disallowed_keys', '')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('avatar_rating', 'G')")?
+    let _ = db.exec("INSERT OR IGNORE INTO options (name, value) VALUES ('avatar_default', 'mystery')")?
     ()
 }
 
@@ -1509,6 +1561,9 @@ pub fn role_can(role: str, cap: str) -> bool {
     if cap == "manage_options" || cap == "list_users" || cap == "manage_plugins" || cap == "manage_comments" || cap == "upload_files" {
         return role == "administrator"
     }
+    if cap == "moderate_comments" {
+        return role == "administrator" || role == "editor"
+    }
     false
 }
 
@@ -1740,4 +1795,263 @@ pub fn open_db(path: str) -> Option<bsqlite.Database> needs { std.sys.Fs } {
 pub fn random_password() -> str needs { std.sys.Clock } {
     let tok = random_token()
     tok[0..16].clone()
+}
+
+
+// ---------- Comments ----------
+
+pub struct Comment {
+    pub id: i64,
+    pub post_id: i64,
+    pub author: str,
+    pub email: str,
+    pub url: str,
+    pub content: str,
+    pub approved: str,
+    pub date_utc: str,
+    pub parent: i64,
+    pub user_id: i64,
+    pub comment_type: str,
+}
+
+pub struct CommentWithPost {
+    pub comment: Comment,
+    pub post_title: str,
+}
+
+const COMMENT_COLUMNS: str = "c.id, c.comment_post_ID, c.comment_author, c.comment_author_email, c.comment_author_url, c.comment_content, c.comment_approved, c.comment_date, c.comment_parent, c.user_id, c.comment_type"
+
+fn row_to_comment(row: view bsqlite.OutRow) -> Comment {
+    Comment {
+        id: cell_i64(row, 0),
+        post_id: cell_i64(row, 1),
+        author: cell_text(row, 2),
+        email: cell_text(row, 3),
+        url: cell_text(row, 4),
+        content: cell_text(row, 5),
+        approved: cell_text(row, 6),
+        date_utc: cell_text(row, 7),
+        parent: cell_i64(row, 8),
+        user_id: cell_i64(row, 9),
+        comment_type: cell_text(row, 10),
+    }
+}
+
+fn query_comments(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(sql, params)?
+    let out: Vec<Comment> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(row_to_comment(row)),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn get_comment(mut db: bsqlite.Database, id: i64) -> Option<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.id = ?", [pv_int(id)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_comment(row)),
+        .None => Option.None,
+    }
+}
+
+pub fn list_approved_comments_for_post(mut db: bsqlite.Database, post_id: i64, order_desc: bool) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if order_desc {
+        return query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_post_ID = ? AND c.comment_approved = '1' ORDER BY c.comment_date DESC, c.id DESC", [pv_int(post_id)])?
+    }
+    query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_post_ID = ? AND c.comment_approved = '1' ORDER BY c.comment_date ASC, c.id ASC", [pv_int(post_id)])?
+}
+
+pub fn list_comments_for_post_all(mut db: bsqlite.Database, post_id: i64) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_post_ID = ? AND c.comment_approved != 'trash' ORDER BY c.comment_date ASC, c.id ASC", [pv_int(post_id)])?
+}
+
+pub fn count_approved_comments(mut db: bsqlite.Database, post_id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_post_ID = ? AND comment_approved = '1'", [pv_int(post_id)])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
+pub fn list_comments_admin(mut db: bsqlite.Database, filter: str, user_id: i64) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if filter == "trash" {
+        return query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_approved = 'trash' ORDER BY c.comment_date DESC, c.id DESC", [])?
+    }
+    if filter == "spam" {
+        return query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_approved = 'spam' ORDER BY c.comment_date DESC, c.id DESC", [])?
+    }
+    if filter == "moderated" || filter == "pending" {
+        return query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_approved = '0' ORDER BY c.comment_date DESC, c.id DESC", [])?
+    }
+    if filter == "approved" {
+        return query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_approved = '1' ORDER BY c.comment_date DESC, c.id DESC", [])?
+    }
+    if filter == "mine" {
+        return query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.user_id = ? AND c.comment_approved != 'trash' ORDER BY c.comment_date DESC, c.id DESC", [pv_int(user_id)])?
+    }
+    query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_approved != 'trash' ORDER BY c.comment_date DESC, c.id DESC", [])?
+}
+
+pub fn count_comments_filter(mut db: bsqlite.Database, filter: str, user_id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    if filter == "trash" {
+        let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_approved = 'trash'", [])?
+        return match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    }
+    if filter == "spam" {
+        let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_approved = 'spam'", [])?
+        return match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    }
+    if filter == "moderated" || filter == "pending" {
+        let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_approved = '0'", [])?
+        return match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    }
+    if filter == "approved" {
+        let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_approved = '1'", [])?
+        return match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    }
+    if filter == "mine" {
+        let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE user_id = ? AND comment_approved != 'trash'", [pv_int(user_id)])?
+        return match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    }
+    let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_approved != 'trash'", [])?
+    match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+}
+
+pub fn count_pending_comments(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    count_comments_filter(mut db, "moderated", 0i64)?
+}
+
+pub fn recent_approved_comments(mut db: bsqlite.Database, limit: i64) -> Vec<CommentWithPost> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = "SELECT ${COMMENT_COLUMNS}, p.post_title FROM comments c JOIN posts p ON p.id = c.comment_post_ID WHERE c.comment_approved = '1' AND p.post_status = 'publish' ORDER BY c.comment_date DESC, c.id DESC LIMIT ?"
+    let rs = db.query_params(sql, [pv_int(limit)])?
+    let out: Vec<CommentWithPost> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => {
+                let c = row_to_comment(row)
+                out.push(CommentWithPost { comment: c, post_title: cell_text(row, 11) })
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn create_comment(
+    mut db: bsqlite.Database,
+    post_id: i64,
+    parent: i64,
+    author: str,
+    email: str,
+    url: str,
+    ip: str,
+    content: str,
+    approved: str,
+    date_utc: str,
+    user_id: i64,
+    comment_type: str,
+) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "INSERT INTO comments (comment_post_ID, comment_author, comment_author_email, comment_author_url, comment_author_IP, comment_content, comment_approved, comment_date, comment_type, comment_parent, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            pv_int(post_id), pv_text(author), pv_text(email), pv_text(url), pv_text(ip), pv_text(content),
+            pv_text(approved), pv_text(date_utc), pv_text(comment_type), pv_int(parent), pv_int(user_id),
+        ],
+    )?
+    db.last_insert_rowid()
+}
+
+pub fn update_comment(mut db: bsqlite.Database, id: i64, author: str, email: str, url: str, content: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_comment(mut db, id)? {
+        .None => false
+        .Some(_) => {
+            let _ = db.exec_params("UPDATE comments SET comment_author = ?, comment_author_email = ?, comment_author_url = ?, comment_content = ? WHERE id = ?", [pv_text(author), pv_text(email), pv_text(url), pv_text(content), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn set_comment_status(mut db: bsqlite.Database, id: i64, status: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_comment(mut db, id)? {
+        .None => false
+        .Some(_) => {
+            let _ = db.exec_params("UPDATE comments SET comment_approved = ? WHERE id = ?", [pv_text(status), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn delete_comment_permanent(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_comment(mut db, id)? {
+        .None => false
+        .Some(c) => {
+            let _ = db.exec_params("UPDATE comments SET comment_parent = ? WHERE comment_parent = ?", [pv_int(c.parent), pv_int(id)])?
+            let _ = db.exec_params("DELETE FROM comments WHERE id = ?", [pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn find_duplicate_comment(mut db: bsqlite.Database, post_id: i64, content: str, exclude_id: i64) -> Option<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_post_ID = ? AND c.comment_content = ? AND c.comment_approved != 'trash' AND c.comment_approved != 'spam' AND c.id != ? LIMIT 1", [pv_int(post_id), pv_text(content), pv_int(exclude_id)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_comment(row)),
+        .None => Option.None,
+    }
+}
+
+pub fn email_has_approved_comment(mut db: bsqlite.Database, email: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if email.len() == 0u64 {
+        return false
+    }
+    let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_author_email = ? AND comment_approved = '1'", [pv_text(email)])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0) > 0i64,
+        .None => false,
+    }
+}
+
+fn days_from_civil(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2i64 { y0 - 1i64 } else { y0 }
+    let era = if y >= 0i64 { y } else { y - 399i64 } / 400i64
+    let yoe = y - era * 400i64
+    let mp = if m > 2i64 { m - 3i64 } else { m + 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + d - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+pub fn epoch_from_utc(s: str) -> i64 {
+    if s.len() < 19u64 {
+        return 0i64
+    }
+    let y = parse_uint(s[0..4].clone())
+    let m = parse_uint(s[5..7].clone())
+    let d = parse_uint(s[8..10].clone())
+    let hh = parse_uint(s[11..13].clone())
+    let mm = parse_uint(s[14..16].clone())
+    let ss = parse_uint(s[17..19].clone())
+    days_from_civil(y, m, d) * 86400i64 + hh * 3600i64 + mm * 60i64 + ss
+}
+
+pub fn recent_comment_from_ip(mut db: bsqlite.Database, ip: str, seconds: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT comment_date FROM comments WHERE comment_author_IP = ? ORDER BY id DESC LIMIT 1", [pv_text(ip)])?
+    match rs.get(0) {
+        .Some(row) => {
+            let diff = now_secs() - epoch_from_utc(cell_text(row, 0))
+            diff >= 0i64 && diff < seconds
+        }
+        .None => false,
+    }
+}
+
+pub fn date_older_than_days(mut db: bsqlite.Database, date_utc: str, days: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT CASE WHEN strftime('%s', ?) <= strftime('%s','now', '-' || ? || ' days') THEN 1 ELSE 0 END", [pv_text(date_utc), pv_int(days)])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0) > 0i64,
+        .None => false,
+    }
 }
