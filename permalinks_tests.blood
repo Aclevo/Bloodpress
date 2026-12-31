@@ -1,0 +1,194 @@
+namespace bloodpress
+
+fn m20_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => ""
+    }
+}
+
+fn m20_has(hay: str, needle: str) -> bool {
+    match try hay.find(needle) {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+}
+
+fn m20_header(headers: str, name: str) -> str {
+    let lname = std.text.ascii_lower_str(name)
+    for line in headers.lines() {
+        let l = line.trim()
+        if std.text.ascii_lower_str(l).starts_with("${lname}:") {
+            return l[name.len() + 1u64..].trim().clone()
+        }
+    }
+    ""
+}
+
+fn m20_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn m20_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(m20_enc(kv.0))
+                out.push("=")
+                out.push(m20_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn m20_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn m20_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", m20_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    m20_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn m20_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+    let cid = create_category(mut db, "Spec Category", "spec-category", "Spec category", 0i64)?
+    let _ = cid
+}
+
+fn m20_set_option(path: str, name: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(db) = open_db(path) else { return }
+    defer db.close()
+    set_option(mut db, name, value)?
+}
+
+fn m20_admin_post(token: str, path: str, fields: Vec<(str, str)>) -> http.Response needs { http.App } {
+    http.call(.Post, path, "Cookie: wordpress_logged_in_bloodpress=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", m20_form(fields))
+}
+
+test "m20 permalinks canonical redirect rewrite routing and plain restore" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp20")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m20_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m20_login()
+            // Save custom /archives/%post_id%/ structure through the Permalink Settings form.
+            let saved = m20_admin_post(token.clone(), "/wp-admin/options-permalink.php", [
+                ("_wpnonce", nonce("options-permalink", 1i64)),
+                ("selection", "custom"),
+                ("permalink_structure", "/archives/%post_id%/"),
+                ("category_base", ""),
+                ("tag_base", ""),
+                ("wp_random_base", ""),
+            ].to_vec())
+            assert saved.status == 302
+            assert m20_header(saved.headers, "Location") == "/wp-admin/options-permalink.php?settings-updated=true"
+            let settings = http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", "Cookie: wordpress_logged_in_bloodpress=${token}\r\n")
+            assert settings.status == 200
+            let sh = m20_body(settings)
+            assert m20_has(sh, "Permalink structure updated.")
+            assert m20_has(sh, "value=\"/archives/%post_id%/\"")
+            assert m20_has(sh, "/archives/1")
+
+            // REST link follows the custom structure.
+            let rest_post = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert rest_post.status == 200
+            assert m20_has(m20_body(rest_post), "\"link\":\"http://127.0.0.1:8080/archives/1\"")
+
+            // Plain ?p= redirects once to the pretty path; pretty paths 404 without rewrite mode.
+            let redir = http.call(.Get, "/?p=1", "")
+            assert redir.status == 301
+            assert m20_header(redir.headers, "Location") == "/archives/1"
+            assert http.call(.Get, "/archives/1", "").status == 404
+            assert http.call(.Get, "/archives/1/", "").status == 404
+
+            // /index.php front queries render content, not REST JSON or auth 403.
+            let idx = http.call(.Get, "/index.php?p=1", "")
+            assert idx.status == 200
+            let ib = m20_body(idx)
+            assert m20_has(ib, "Hello world!")
+            assert !m20_has(ib, "\"namespaces\"")
+            assert !m20_has(ib, "rest_forbidden")
+            let rest_root = http.call(.Get, "/index.php?rest_route=/", "")
+            assert rest_root.status == 200
+            assert m20_has(m20_body(rest_root), "\"namespaces\"")
+
+            // Enable rewrite mode: pretty paths, proxy rewrites, archives, pages and feeds work.
+            m20_set_option(db_path.clone(), "rewrite_support", "1")?
+            let pretty = http.call(.Get, "/archives/1", "")
+            assert pretty.status == 200 && m20_has(m20_body(pretty), "Hello world!")
+            let pretty_slash = http.call(.Get, "/archives/1/", "")
+            assert pretty_slash.status == 200 && m20_has(m20_body(pretty_slash), "Hello world!")
+            let via_home = http.call(.Get, "/?p=1", "X-Forwarded-Uri: /archives/1/\r\n")
+            assert via_home.status == 200 && m20_has(m20_body(via_home), "Hello world!")
+            let via_index = http.call(.Get, "/index.php?p=1", "X-Forwarded-Uri: /archives/1/\r\n")
+            assert via_index.status == 200 && m20_has(m20_body(via_index), "Hello world!")
+            let still_redir = http.call(.Get, "/?p=1", "")
+            assert still_redir.status == 301 && m20_header(still_redir.headers, "Location") == "/archives/1"
+            let page = http.call(.Get, "/sample-page/", "")
+            assert page.status == 200 && m20_has(m20_body(page), "Sample Page")
+            let cat = http.call(.Get, "/category/spec-category/", "")
+            assert cat.status == 200 && m20_has(m20_body(cat), "Spec Category")
+            let cat_feed = http.call(.Get, "/category/spec-category/feed/", "")
+            assert cat_feed.status == 200 && m20_has(m20_body(cat_feed), "<rss")
+            let author = http.call(.Get, "/author/admin/", "")
+            assert author.status == 200 && m20_has(m20_body(author), "Hello world!")
+            let feed = http.call(.Get, "/feed/", "")
+            assert feed.status == 200 && m20_has(m20_body(feed), "<rss")
+            assert feed.header("Content-Type") == Option.Some("application/rss+xml; charset=UTF-8")
+            assert http.call(.Get, "/wp-json/", "").status == 404
+            assert http.call(.Get, "/no/such/path/", "").status == 404
+
+            // Plain structure restore keeps plain links working.
+            let restored = m20_admin_post(token.clone(), "/wp-admin/options-permalink.php", [
+                ("_wpnonce", nonce("options-permalink", 1i64)),
+                ("selection", ""),
+                ("permalink_structure", ""),
+                ("category_base", ""),
+                ("tag_base", ""),
+                ("wp_random_base", ""),
+            ].to_vec())
+            assert restored.status == 302
+            let plain = http.call(.Get, "/?p=1", "")
+            assert plain.status == 200 && m20_has(m20_body(plain), "Hello world!")
+            let plain_rest = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert m20_has(m20_body(plain_rest), "\"link\":\"http://127.0.0.1:8080/?p=1\"")
+            assert http.call(.Get, "/archives/1/", "").status == 404
+        }
+    }
+}
