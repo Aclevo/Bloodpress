@@ -212,6 +212,7 @@ test "phase8 settings tools privacy export and import" {
             let allex = http.call(.Get, "/wp-admin/export.php?download=true&content=all", cookie.clone())
             assert allex.status == 200
             assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.Bloodpress.2026-12-31.xml"
+            assert p8_header(allex.headers, "Content-Description") == "File Transfer"
             let ax = p8_body(allex)
             for el in ["<rss version=\"2.0\"", "<wp:wxr_version>1.2</wp:wxr_version>", "<wp:base_site_url>", "<wp:base_blog_url>", "<generator>Bloodpress/7.2</generator>", "<wp:author>", "<wp:author_login>admin</wp:author_login>", "<wp:category>", "<wp:tag>", "Spec Probe Post", "Sample Page", "Privacy Policy", "spec-pixel", "<wp:post_type>attachment</wp:post_type>", "<wp:status>inherit</wp:status>", "<wp:comment>", "<dc:creator>", "<content:encoded>", "<excerpt:encoded>", "<wp:postmeta>", "domain=\"category\"", "domain=\"post_tag\"", "domain=\"post_format\""].to_vec() {
                 assert p8_contains(ax, el)
@@ -226,6 +227,13 @@ test "phase8 settings tools privacy export and import" {
             let fx = p8_body(filtex)
             assert p8_contains(fx, "Spec Probe Post") && p8_contains(fx, "spec-pixel") && p8_contains(fx, "<wp:post_type>attachment</wp:post_type>")
             assert p8_index(fx, "Other Month Post") < 0i64 && p8_index(fx, "Draft Probe Post") < 0i64
+            let badmonth = http.call(.Get, "/wp-admin/export.php?download=true&content=posts&post_start_date=12", cookie.clone())
+            assert badmonth.status == 400
+            let bmb = p8_body(badmonth)
+            assert p8_contains(bmb, "Invalid date filter. Use the YYYY-MM format.")
+            assert p8_index(bmb, "<rss") < 0i64
+            let badmonth2 = http.call(.Get, "/wp-admin/export.php?download=true&content=posts&post_start_date=2026-13", cookie.clone())
+            assert badmonth2.status == 400 && p8_index(p8_body(badmonth2), "<rss") < 0i64
             let pageex = http.call(.Get, "/wp-admin/export.php?download=true&content=pages", cookie.clone())
             let pgx = p8_body(pageex)
             assert pageex.status == 200 && p8_contains(pgx, "Sample Page") && p8_contains(pgx, "Privacy Policy") && p8_index(pgx, "Spec Probe Post") < 0i64

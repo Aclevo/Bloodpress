@@ -4296,7 +4296,7 @@ fn export_status_select(name: str) -> str {
     "<select name=\"${name}\"><option value=\"0\">All</option><option value=\"publish\">Published</option><option value=\"future\">Scheduled</option><option value=\"draft\">Draft</option><option value=\"pending\">Pending</option><option value=\"private\">Private</option></select>"
 }
 
-pub fn render_export(site: str, user: User, months: Vec<str>, cats: Vec<Term>, users: Vec<UserRow>) -> str {
+pub fn render_export(site: str, user: User, months: Vec<str>, cats: Vec<Term>, users: Vec<UserRow>, error: str) -> str {
     let cat_opts = "<option value=\"0\">All</option>"
     for i in 0..cats.len() {
         match cats.get_view(i) {
@@ -4321,8 +4321,10 @@ pub fn render_export(site: str, user: User, months: Vec<str>, cats: Vec<Term>, u
     let pge = export_month_select("page_end_date", "page_end_date", months.clone())
     let ats = export_month_select("attachment_start_date", "attachment_start_date", months.clone())
     let ate = export_month_select("attachment_end_date", "attachment_end_date", months)
+    let error_html = if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }
     let content = """
     <h1>Export</h1>
+    ${error_html}
     <p>Export your site content as a Bloodpress eXtended RSS (WXR) file.</p>
     <form method="get" action="/wp-admin/export.php" class="card">
       <input type="hidden" name="download" value="true">
@@ -4475,7 +4477,8 @@ pub fn render_site_health(site: str, user: User, tab: str, info_sections: Vec<(s
         function rows(items) {
             var h = '';
             for (var i = 0; i < items.length; i++) {
-                h += '<li>' + items[i].title + '</li>';
+                var badge = items[i].badge && items[i].badge.label ? ' <span class="health-badge">' + items[i].badge.label + '</span>' : '';
+                h += '<li>' + items[i].title + badge + '</li>';
             }
             return h;
         }
@@ -4489,7 +4492,7 @@ pub fn render_site_health(site: str, user: User, tab: str, info_sections: Vec<(s
             var rec = data.recommended || [];
             var pas = data.passed || [];
             if (note) { note.style.display = 'none'; }
-            var sizeHtml = '<p>Application size: ' + sizes.wordpress_size.size + '; Themes size: ' + sizes.themes_size.size + '; Plugins size: ' + sizes.plugins_size.size + '; Uploads size: ' + sizes.uploads_size.size + '; Database size: ' + sizes.database_size.size + '</p>';
+            var sizeHtml = '<p>Application size: ' + sizes.wordpress_size.size + '; Themes size: ' + sizes.themes_size.size + '; Plugins size: ' + sizes.plugins_size.size + '; Uploads size: ' + sizes.uploads_size.size + '; Fonts size: ' + sizes.fonts_size.size + '; Database size: ' + sizes.database_size.size + '; Total size: ' + sizes.total_size.size + '</p>';
             var rating = (crit.length > 0 || rec.length > 0) ? 'Should be improved' : 'Good';
             var recWord = rec.length === 1 ? ' recommended improvement' : ' recommended improvements';
             root.innerHTML = '<div class="health-rating"><h2>' + rating + '</h2></div>' +

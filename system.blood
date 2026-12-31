@@ -91,6 +91,28 @@ pub fn format_bytes(bytes: i64) -> str {
     "${tenths / 10u64}.${tenths % 10u64} ${label}"
 }
 
+pub fn format_bytes_2(bytes: i64) -> str {
+    if bytes <= 0i64 { return "0.00 B" }
+    let v = bytes.to_u64()
+    let unit = 1u64
+    let label = "B"
+    if v >= 1099511627776u64 {
+        unit = 1099511627776u64
+        label = "TB"
+    } else if v >= 1073741824u64 {
+        unit = 1073741824u64
+        label = "GB"
+    } else if v >= 1048576u64 {
+        unit = 1048576u64
+        label = "MB"
+    } else if v >= 1024u64 {
+        unit = 1024u64
+        label = "KB"
+    }
+    let hundredths = (v * 100u64 + unit / 2u64) / unit
+    "${hundredths / 100u64}.${if hundredths % 100u64 < 10u64 { "0" } else { "" }}${hundredths % 100u64} ${label}"
+}
+
 fn format_duration(secs: u64) -> str {
     if secs >= 3600u64 {
         return "${secs / 3600u64}h ${(secs % 3600u64) / 60u64}m"
@@ -311,6 +333,64 @@ pub fn self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Cloc
     self_request_path("/", db_path)?
 }
 
+pub fn background_updates_ok(mut db: bsqlite.Database, db_path: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !database_writable(mut db) || !uploads_writable(db_path) { return false }
+    let flag = get_option(mut db, "bloodpress_automatic_updates_disabled", "0")?
+    let low = std.text.ascii_lower_str(flag.trim())
+    !(low == "1" || low == "true" || low == "on" || low == "yes")
+}
+
+pub fn update_service_ok(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let url = get_option(mut db, "bloodpress_update_url", "")?
+    let t = url.trim()
+    if t.len() == 0u64 { return true }
+    t.starts_with("https://")
+}
+
+fn has_cache_header(headers: str) -> bool {
+    let names = ["age", "last-modified", "etag", "via", "x-cache-enabled", "x-cache-disabled", "cf-cache-status", "x-cache", "x-cache-status", "x-proxy-cache", "x-varnish", "x-litespeed-cache", "x-srcache-store-status", "x-srcache-fetch-status"].to_vec()
+    for line in headers.lines() {
+        let l = line.trim()
+        let idx = match try l.find(":") {
+            .Ok(k) => k
+            .Err(_) => continue
+        }
+        let name = std.text.ascii_lower_str(l[0..idx].trim())
+        for n in 0..names.len() {
+            let target = names[n]
+            if name == target || (target == "x-varnish" && name.starts_with("x-varnish")) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn self_request_headers(path: str, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
+    raw.push_str("GET ")
+    raw.push_str(path)
+    raw.push_str(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    let scan = 0u64
+    let parsed = http.next_request(raw.view_of(), mut scan, 0u64)
+    match parsed {
+        .Whole { req: wire } => {
+            let req = http.Request.from_wire(wire, move raw)
+            let res = dispatch(req, db_path)?
+            res.headers
+        }
+        _ => ""
+    }
+}
+
+pub fn home_cache_header_present(db_path: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let headers: Option<str> = try self_request_headers("/", db_path)
+    match headers {
+        .Some(h) => has_cache_header(h),
+        .None => false,
+    }
+}
+
 pub fn rest_self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     self_request_path("/index.php?rest_route=/", db_path)?
 }
@@ -333,12 +413,17 @@ fn self_request_path(path: str, db_path: str) -> u16 needs { std.sys.Fs, std.sys
     }
 }
 
-fn health_check_item(title: str, status: str, description: str) -> str {
-    "{\"title\":\"${json_esc(title)}\",\"label\":\"${json_esc(title)}\",\"status\":\"${status}\",\"description\":\"${json_esc(description)}\"}"
+fn health_check_item(title: str, status: str, badge_label: str, description: str) -> str {
+    "{\"title\":\"${json_esc(title)}\",\"label\":\"${json_esc(title)}\",\"status\":\"${status}\",\"badge\":{\"label\":\"${badge_label}\",\"color\":\"blue\"},\"description\":\"${json_esc(description)}\"}"
 }
 
 fn health_size_entry(bytes: i64) -> str {
-    "{\"size\":\"${format_bytes(bytes)}\",\"raw\":${bytes}}"
+    let pretty = format_bytes_2(bytes)
+    "{\"size\":\"${pretty}\",\"debug\":\"${pretty} (${bytes} bytes)\",\"raw\":${bytes}}"
+}
+
+fn health_missing_dir_entry() -> str {
+    "{\"size\":\"The directory does not exist.\",\"debug\":\"directory not found\"}"
 }
 
 fn json_array_join(items: Vec<str>) -> str {
@@ -357,43 +442,44 @@ pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<s
     let pas: Vec<str> = Vec.new()
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
     if home.starts_with("http://") {
-        rec.push(health_check_item("Your website does not use HTTPS", "recommended", "Your website does not use HTTPS."))
+        rec.push(health_check_item("Your website does not use HTTPS", "recommended", "Security", "Your website does not use HTTPS."))
     } else if home.starts_with("https://") {
-        pas.push(health_check_item("Your website uses HTTPS", "good", "Your website uses HTTPS."))
+        pas.push(health_check_item("Your website uses HTTPS", "good", "Security", "Your website uses HTTPS."))
     }
     if database_writable(mut db) {
-        pas.push(health_check_item("Your database is writable", "good", "A write transaction on the SQLite database started and rolled back successfully."))
+        pas.push(health_check_item("Your database is writable", "good", "Security", "A write transaction on the SQLite database started and rolled back successfully."))
     } else {
-        crit.push(health_check_item("Your database is not writable", "critical", "The SQLite database refused a write transaction."))
+        crit.push(health_check_item("Your database is not writable", "critical", "Security", "The SQLite database refused a write transaction."))
     }
     if uploads_writable(db_path) {
-        pas.push(health_check_item("Your uploads folder is writable", "good", "A test file was created in the uploads folder and removed."))
+        pas.push(health_check_item("Your uploads folder is writable", "good", "Security", "A test file was created in the uploads folder and removed."))
     } else {
-        crit.push(health_check_item("Your uploads folder is not writable", "critical", "A test file could not be created in the uploads folder."))
+        crit.push(health_check_item("Your uploads folder is not writable", "critical", "Security", "A test file could not be created in the uploads folder."))
     }
     let uploads_bytes = measure_dir_bytes(uploads_base(db_path))
     let uploads_limit = UPLOADS_SIZE_LIMIT_BYTES
     if uploads_bytes <= uploads_limit {
-        pas.push(health_check_item("Your uploads folder is within its size limit", "good", "The uploads folder is ${format_bytes(uploads_bytes)}; the limit is ${format_bytes(UPLOADS_SIZE_LIMIT_BYTES)}."))
+        pas.push(health_check_item("Your uploads folder is within its size limit", "good", "Security", "The uploads folder is ${format_bytes(uploads_bytes)}; the limit is ${format_bytes(UPLOADS_SIZE_LIMIT_BYTES)}."))
     } else {
-        crit.push(health_check_item("Your uploads folder is over its size limit", "critical", "The uploads folder is ${format_bytes(uploads_bytes)}; the limit is ${format_bytes(UPLOADS_SIZE_LIMIT_BYTES)}."))
+        crit.push(health_check_item("Your uploads folder is over its size limit", "critical", "Security", "The uploads folder is ${format_bytes(uploads_bytes)}; the limit is ${format_bytes(UPLOADS_SIZE_LIMIT_BYTES)}."))
     }
     if debug_is_on(mut db)? {
-        crit.push(health_check_item("Debug mode is on", "critical", "The debug mode option is enabled."))
+        crit.push(health_check_item("Debug mode is on", "critical", "Security", "The debug mode option is enabled."))
     } else {
-        pas.push(health_check_item("Debug mode is off", "good", "The debug mode option is not enabled."))
+        pas.push(health_check_item("Debug mode is off", "good", "Security", "The debug mode option is not enabled."))
     }
+    let loop_desc = "Loopback requests are used to run scheduled events, and are also used by the built-in editors for themes and plugins to verify code stability."
     let loop_status = self_request_status(db_path)?
     if loop_status == 200u16 {
-        pas.push(health_check_item("Your site can complete a self-request", "good", "A self-request to the site front page returned HTTP 200."))
+        pas.push(health_check_item("Your site can perform loopback requests", "good", "Performance", loop_desc))
     } else {
-        crit.push(health_check_item("Your site could not complete a loopback request", "critical", "A self-request to the site front page returned HTTP ${loop_status}."))
+        crit.push(health_check_item("Your site could not complete a loopback request", "critical", "Performance", "${loop_desc} A self-request to the site front page returned HTTP ${loop_status}."))
     }
     let rest_status = rest_self_request_status(db_path)?
     if rest_status == 200u16 {
-        pas.push(health_check_item("The REST API is reachable", "good", "A self-request to the REST API root returned HTTP 200."))
+        pas.push(health_check_item("The REST API is reachable", "good", "Security", "A self-request to the REST API root returned HTTP 200."))
     } else {
-        crit.push(health_check_item("The REST API encountered an error", "critical", "A self-request to the REST API root returned HTTP ${rest_status}."))
+        crit.push(health_check_item("The REST API encountered an error", "critical", "Security", "A self-request to the REST API root returned HTTP ${rest_status}."))
     }
     (crit, rec, pas)
 }
@@ -413,8 +499,16 @@ pub fn site_health_directory_sizes_json(db_path: str) -> str needs { std.sys.Fs 
     let theme_bytes = measure_dir_bytes("wp-content/themes")
     let plugin_bytes = measure_dir_bytes("wp-content/plugins")
     let uploads_bytes = measure_dir_bytes(uploads_base(db_path))
+    let fonts_dir = "wp-content/fonts"
+    let fonts_exists = match try std.sys.Fs.exists(fonts_dir) {
+        .Ok(v) => v
+        .Err(_) => false
+    }
+    let fonts_bytes = if fonts_exists { measure_dir_bytes(fonts_dir) } else { 0i64 }
+    let fonts_entry = if fonts_exists { health_size_entry(fonts_bytes) } else { health_missing_dir_entry() }
     let db_bytes = file_size_bytes(db_path)
-    "{\"wordpress_size\":${health_size_entry(app_bytes)},\"themes_size\":${health_size_entry(theme_bytes)},\"plugins_size\":${health_size_entry(plugin_bytes)},\"uploads_size\":${health_size_entry(uploads_bytes)},\"database_size\":${health_size_entry(db_bytes)}}"
+    let total_bytes = app_bytes + theme_bytes + plugin_bytes + uploads_bytes + fonts_bytes + db_bytes
+    "{\"raw\":0,\"wordpress_size\":${health_size_entry(app_bytes)},\"themes_size\":${health_size_entry(theme_bytes)},\"plugins_size\":${health_size_entry(plugin_bytes)},\"uploads_size\":${health_size_entry(uploads_bytes)},\"fonts_size\":${fonts_entry},\"database_size\":${health_size_entry(db_bytes)},\"total_size\":${health_size_entry(total_bytes)}}"
 }
 
 pub fn site_health_info_fields(mut db: bsqlite.Database, db_path: str) -> Vec<(str, Vec<(str, str)>)> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {

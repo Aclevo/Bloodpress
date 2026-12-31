@@ -117,10 +117,10 @@ async function main() {
     assert(await evaluate(`!!document.querySelector('a.nav-tab[href="/wp-admin/site-health.php?tab=info"]')`), 'info tab link');
     await waitFor(`document.querySelector('#health-results').textContent.includes('Should be improved')`, 'site health JS results');
     let health = await evaluate(`document.querySelector('#health-results').textContent`);
-    for (const t of ['Should be improved', '0 critical issues', '1 recommended improvement', '6 items with no issues detected', 'Your website does not use HTTPS', 'Your database is writable', 'Your uploads folder is writable', 'Your uploads folder is within its size limit', 'Debug mode is off', 'Your site can complete a self-request', 'The REST API is reachable', 'Application size: ', 'Database size: ']) {
+    for (const t of ['Should be improved', '0 critical issues', '1 recommended improvement', '6 items with no issues detected', 'Your website does not use HTTPS', 'Your database is writable', 'Your uploads folder is writable', 'Your uploads folder is within its size limit', 'Debug mode is off', 'Your site can perform loopback requests', 'The REST API is reachable', 'Security', 'Performance', 'Application size: ', 'Fonts size: ', 'Database size: ', 'Total size: ']) {
       assert(health.includes(t), 'site health result ' + t);
     }
-    for (const t of ['PHP', 'SQL server', 'WordPress', 'scheduled event', 'page cache', 'inactive plugins', 'inactive themes', '48.2 MB']) {
+    for (const t of ['PHP', 'SQL server', 'WordPress', 'page cache', 'inactive plugins', 'inactive themes', '48.2 MB']) {
       assert(!health.includes(t), 'site health false text ' + t);
     }
     assert(await evaluate(`getComputedStyle(document.querySelector('#health-js-note')).display === 'none'`), 'no-JS note hidden after checks');
@@ -172,6 +172,10 @@ async function main() {
     assert(embed.s === 200 && (embed.ct || '').includes('text/html'), 'embed route html');
     const opts = await evaluate(`fetch('/index.php?rest_route=/wp/v2/posts', {method: 'OPTIONS'}).then(r => ({s: r.status, ao: r.headers.get('access-control-allow-origin'), am: r.headers.get('access-control-allow-methods')}))`);
     assert(opts.s === 200 && opts.ao && opts.am, 'REST OPTIONS CORS');
+    const nonce = await evaluate(`document.querySelector('meta[name="wp-api-nonce"]').content`);
+    const htests = await evaluate(`Promise.all(['background-updates','loopback-requests','https-status','dotorg-communication','authorization-header','page-cache'].map(n => fetch('/index.php?rest_route=/wp-site-health/v1/tests/' + n, {headers: {'X-WP-Nonce': ${JSON.stringify('')} + document.querySelector('meta[name="wp-api-nonce"]').content}}).then(r => r.json())))`);
+    assert(htests.every(t => t.badge && t.badge.color === 'blue' && (t.badge.label === 'Security' || t.badge.label === 'Performance') && typeof t.actions === 'string' && typeof t.test === 'string'), 'site health test shape and badges');
+    assert(htests[4].status === 'recommended' && htests[4].label === 'The authorization header is missing', 'authorization header missing is recommended');
 
     if (errors.length > 0) {
       throw new Error(`JavaScript errors:\n${errors.join('\n')}`);
