@@ -1,0 +1,508 @@
+namespace bloodpress
+
+pub const SITE_TITLE_DEFAULT: str = "Bloodpress Lab"
+pub const SESSION_COOKIE: str = "wordpress_logged_in_bloodpress"
+pub const TEST_COOKIE: str = "wordpress_test_cookie"
+pub const ADMIN_LOGIN: str = "admin"
+pub const ADMIN_PASSWORD: str = "admin123"
+pub const ADMIN_EMAIL: str = "admin@example.test"
+pub const SESSION_LIFETIME: i64 = 172800
+
+pub struct User {
+    pub id: i64,
+    pub login: str,
+    pub email: str,
+    pub display_name: str,
+    pub role: str,
+}
+
+pub struct Account {
+    pub user: User,
+    pub pass_hash: str,
+}
+
+pub struct Post {
+    pub id: i64,
+    pub title: str,
+    pub content: str,
+    pub slug: str,
+    pub status: str,
+    pub author_id: i64,
+    pub category_id: i64,
+    pub date_utc: str,
+    pub modified_utc: str,
+    pub category_name: str,
+}
+
+fn pv_text(s: str) -> bsqlite.OwnedVal { .Text(std.bytes.of_str(s)) }
+fn pv_int(n: i64) -> bsqlite.OwnedVal { .Int(n) }
+
+fn cell_text(row: view bsqlite.OutRow, col: u64) -> str {
+    match row.vals.get_view(col) {
+        .Some(v) => match v {
+            .Text(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+            _ => ""
+        }
+        .None => ""
+    }
+}
+
+fn cell_i64(row: view bsqlite.OutRow, col: u64) -> i64 {
+    match row.vals.get_view(col) {
+        .Some(.Int(n)) => n
+        _ => 0i64
+    }
+}
+
+pub fn parse_uint(s: str) -> i64 {
+    let t = s.trim()
+    let n = 0i64
+    for i in 0..t.len() {
+        let b: u8 = t.byte(i)
+        if b >= 48u8 && b <= 57u8 {
+            n = n * 10i64 + (b - 48u8).to_i64()
+        } else {
+            break
+        }
+    }
+    n
+}
+
+fn two(n: i64) -> str {
+    if n < 10i64 { "0${n}" } else { "${n}" }
+}
+
+fn civil_from_days(z0: i64) -> (i64, i64, i64) {
+    let z = z0 + 719468i64
+    let era = if z >= 0i64 { z } else { z - 146096i64 } / 146097i64
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let d = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let yy = if m <= 2i64 { y + 1i64 } else { y }
+    (yy, m, d)
+}
+
+fn utc_from_epoch(secs: i64) -> str {
+    let days = secs / 86400i64
+    let rem = secs - days * 86400i64
+    let hh = rem / 3600i64
+    let mm = (rem - hh * 3600i64) / 60i64
+    let ss = rem - hh * 3600i64 - mm * 60i64
+    let (y, m, d) = civil_from_days(days)
+    "${y}-${two(m)}-${two(d)} ${two(hh)}:${two(mm)}:${two(ss)}"
+}
+
+pub fn now_secs() -> i64 needs { std.sys.Clock } {
+    std.time.wall_ns() / 1_000_000_000i64
+}
+
+pub fn now_utc() -> str needs { std.sys.Clock } {
+    utc_from_epoch(now_secs())
+}
+
+pub fn normalize_date(input: str) -> str needs { std.sys.Clock } {
+    let s = input.trim()
+    if s.len() == 0 {
+        return now_utc()
+    }
+    let base = s.replace("T", " ")
+    if base.len() == 10 {
+        return "${base} 00:00:00"
+    }
+    if base.len() == 16 {
+        return "${base}:00"
+    }
+    if base.len() > 19 {
+        return base[0..19].clone()
+    }
+    base
+}
+
+const MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+pub fn format_date_display(utc: str) -> str {
+    if utc.len() < 10 {
+        return utc.clone()
+    }
+    let y = parse_uint(utc[0..4])
+    let m = parse_uint(utc[5..7])
+    let d = parse_uint(utc[8..10])
+    let name = if m >= 1i64 && m <= 12i64 { MONTHS[(m - 1i64).to_u64()] } else { "" }
+    if name.len() == 0 {
+        return utc.clone()
+    }
+    "${name} ${d}, ${y}"
+}
+
+pub fn date_input_value(utc: str) -> str {
+    if utc.len() >= 16 {
+        let d = utc[0..10].clone()
+        let t = utc[11..16].clone()
+        return "${d}T${t}"
+    }
+    utc.clone()
+}
+
+fn random_token() -> str needs { std.sys.Clock } {
+    let ns = std.time.wall_ns()
+    let seed: u64 = if ns < 0i64 { 0u64 } else { ns.to_u64() }
+    let bytes = std.rand.stream_bytes(seed, 24u64)
+    std.enc.hex_str(bytes.view_of())
+}
+
+pub fn hash_password(salt: str, password: str) -> str {
+    let data = "$salt:$password"
+    let digest = std.crypto.blake2b_512(std.bytes.of_str(data))
+    let hex = std.enc.hex_str(digest)
+    "$salt:$hex"
+}
+
+pub fn verify_password(stored: str, password: str) -> bool {
+    let parts = stored.split(":")
+    if parts.len() != 2u64 {
+        return false
+    }
+    let salt = parts.get_view(0) ?? ""
+    let hash = parts.get_view(1) ?? ""
+    let digest = std.crypto.blake2b_512(std.bytes.of_str("${salt}:${password}"))
+    std.enc.hex_str(digest) == hash
+}
+
+pub fn sanitize_slug(input: str) -> str {
+    let out: str = ""
+    let pending_dash = false
+    for i in 0..input.len() {
+        let b: u8 = input.byte(i)
+        let ch = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+        if (ch >= 97u8 && ch <= 122u8) || (ch >= 48u8 && ch <= 57u8) {
+            if pending_dash && out.len() > 0u64 {
+                out.push("-")
+            }
+            pending_dash = false
+            out.push(std.text.from_utf8_slice([ch]) ?? "")
+        } else {
+            pending_dash = true
+        }
+    }
+    out
+}
+
+fn slug_taken(mut db: bsqlite.Database, slug: str, exclude_id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT id FROM posts WHERE post_name = ? AND id != ?",
+        [pv_text(slug), pv_int(exclude_id)],
+    )?
+    !rs.is_empty()
+}
+
+pub fn generate_slug(
+    mut db: bsqlite.Database,
+    title: str,
+    input: str,
+    exclude_id: i64,
+) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let base = sanitize_slug(input)
+    let from_title = sanitize_slug(title)
+    let chosen = if base.len() > 0u64 { base } else if from_title.len() > 0u64 { from_title } else { "post" }
+    let candidate = chosen.clone()
+    let n = 2i64
+    loop {
+        if !slug_taken(mut db, candidate, exclude_id)? {
+            return candidate
+        }
+        candidate = "${chosen}-${n}"
+        n = n + 1i64
+    }
+    "post"
+}
+
+fn row_to_user(row: view bsqlite.OutRow) -> User {
+    User {
+        id: cell_i64(row, 0),
+        login: cell_text(row, 1),
+        email: cell_text(row, 2),
+        display_name: cell_text(row, 3),
+        role: cell_text(row, 4),
+    }
+}
+
+fn row_to_post(row: view bsqlite.OutRow) -> Post {
+    Post {
+        id: cell_i64(row, 0),
+        title: cell_text(row, 1),
+        content: cell_text(row, 2),
+        slug: cell_text(row, 3),
+        status: cell_text(row, 4),
+        author_id: cell_i64(row, 5),
+        category_id: cell_i64(row, 6),
+        date_utc: cell_text(row, 7),
+        modified_utc: cell_text(row, 8),
+        category_name: cell_text(row, 9),
+    }
+}
+
+const POST_COLUMNS: str = "SELECT p.id, p.post_title, p.post_content, p.post_name, p.post_status, p.post_author, p.post_category, p.post_date, p.post_modified, COALESCE(c.name, '') FROM posts p LEFT JOIN categories c ON c.term_id = p.post_category"
+
+pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, user_login TEXT NOT NULL UNIQUE, user_email TEXT NOT NULL UNIQUE, user_pass TEXT NOT NULL, display_name TEXT NOT NULL, role TEXT NOT NULL)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, post_title TEXT NOT NULL, post_content TEXT NOT NULL, post_name TEXT NOT NULL UNIQUE, post_status TEXT NOT NULL, post_type TEXT NOT NULL DEFAULT 'post', post_author INTEGER NOT NULL DEFAULT 1, post_category INTEGER NOT NULL DEFAULT 1, post_date TEXT NOT NULL, post_modified TEXT NOT NULL)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS categories (term_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS options (name TEXT PRIMARY KEY, value TEXT NOT NULL)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL)")?
+    ()
+}
+
+pub fn drop_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec("DROP TABLE IF EXISTS sessions")?
+    let _ = db.exec("DROP TABLE IF EXISTS options")?
+    let _ = db.exec("DROP TABLE IF EXISTS categories")?
+    let _ = db.exec("DROP TABLE IF EXISTS posts")?
+    let _ = db.exec("DROP TABLE IF EXISTS users")?
+    ()
+}
+
+pub fn seed(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "INSERT OR IGNORE INTO categories (term_id, name, slug) VALUES (1, 'Uncategorized', 'uncategorized')",
+        [],
+    )?
+    let _ = db.exec_params("INSERT OR IGNORE INTO options (name, value) VALUES ('blogname', ?)", [pv_text(SITE_TITLE_DEFAULT)])?
+    let _ = db.exec_params("INSERT OR IGNORE INTO options (name, value) VALUES ('date_format', 'F j, Y')", [])?
+    let _ = db.exec_params("INSERT OR IGNORE INTO options (name, value) VALUES ('default_category', '1')", [])?
+
+    let rs = db.query_params("SELECT id FROM users WHERE user_login = ?", [pv_text(ADMIN_LOGIN)])?
+    if rs.is_empty() {
+        let salt = random_token()
+        let hash = hash_password(salt, ADMIN_PASSWORD)
+        let _ = db.exec_params(
+            "INSERT INTO users (user_login, user_email, user_pass, display_name, role) VALUES (?, ?, ?, ?, 'administrator')",
+            [pv_text(ADMIN_LOGIN), pv_text(ADMIN_EMAIL), pv_text(hash), pv_text("admin")],
+        )?
+    }
+
+    let prs = db.query_params("SELECT id FROM posts WHERE post_name = ?", [pv_text("hello-world")])?
+    if prs.is_empty() {
+        let now = now_utc()
+        let _ = db.exec_params(
+            "INSERT INTO posts (post_title, post_content, post_name, post_status, post_type, post_author, post_category, post_date, post_modified) VALUES (?, ?, ?, 'publish', 'post', 1, 1, ?, ?)",
+            [
+                pv_text("Hello world!"),
+                pv_text("Welcome to Bloodpress. This is your first post. Edit or delete it, then start writing!"),
+                pv_text("hello-world"),
+                pv_text(now),
+                pv_text(now),
+            ],
+        )?
+    }
+    ()
+}
+
+pub fn reset_and_seed(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    drop_schema(mut db)?
+    create_schema(mut db)?
+    seed(mut db)?
+    ()
+}
+
+pub fn find_account(mut db: bsqlite.Database, ident: str) -> Option<Account> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT id, user_login, user_email, display_name, role, user_pass FROM users WHERE user_login = ? OR user_email = ?",
+        [pv_text(ident), pv_text(ident)],
+    )?
+    match rs.get(0) {
+        .Some(row) => Option.Some(Account {
+            user: row_to_user(row),
+            pass_hash: cell_text(row, 5),
+        }),
+        .None => Option.None,
+    }
+}
+
+pub fn find_user(mut db: bsqlite.Database, id: i64) -> Option<User> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT id, user_login, user_email, display_name, role FROM users WHERE id = ?",
+        [pv_int(id)],
+    )?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_user(row)),
+        .None => Option.None,
+    }
+}
+
+pub fn create_session(mut db: bsqlite.Database, user_id: i64) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let token = random_token()
+    let expires = now_secs() + SESSION_LIFETIME
+    let _ = db.exec_params(
+        "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+        [pv_text(token), pv_int(user_id), pv_int(expires)],
+    )?
+    token
+}
+
+pub fn delete_session(mut db: bsqlite.Database, token: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("DELETE FROM sessions WHERE token = ?", [pv_text(token)])?
+    ()
+}
+
+pub fn user_from_token(mut db: bsqlite.Database, token: str) -> Option<User> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    if token.len() == 0u64 {
+        return Option.None
+    }
+    let rs = db.query_params(
+        "SELECT u.id, u.user_login, u.user_email, u.display_name, u.role, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?",
+        [pv_text(token)],
+    )?
+    match rs.get(0) {
+        .Some(row) => {
+            let expires = cell_i64(row, 5)
+            if expires < now_secs() {
+                Option.None
+            } else {
+                Option.Some(row_to_user(row))
+            }
+        }
+        .None => Option.None,
+    }
+}
+
+pub fn get_post(mut db: bsqlite.Database, id: i64) -> Option<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("${POST_COLUMNS} WHERE p.id = ?", [pv_int(id)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_post(row)),
+        .None => Option.None,
+    }
+}
+
+priv fn get_post_by_slug(mut db: bsqlite.Database, slug: str) -> Option<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("${POST_COLUMNS} WHERE p.post_name = ?", [pv_text(slug)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_post(row)),
+        .None => Option.None,
+    }
+}
+
+fn query_posts(mut db: bsqlite.Database, sql: str, params: [bsqlite.OwnedVal]) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(sql, params)?
+    let out: Vec<Post> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(row_to_post(row)),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn list_published(mut db: bsqlite.Database) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = 'publish' ORDER BY p.post_date DESC, p.id DESC", [])?
+}
+
+pub fn list_front(mut db: bsqlite.Database, include_private: bool) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if include_private {
+        return query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status IN ('publish', 'private') ORDER BY p.post_date DESC, p.id DESC", [])?
+    }
+    list_published(mut db)?
+}
+
+pub fn search_published(mut db: bsqlite.Database, q: str) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let like = "%${q}%"
+    query_posts(
+        mut db,
+        "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = 'publish' AND (p.post_title LIKE ? OR p.post_content LIKE ?) ORDER BY p.post_date DESC, p.id DESC",
+        [pv_text(like.clone()), pv_text(like)],
+    )?
+}
+
+pub fn list_all_posts(mut db: bsqlite.Database, status_filter: str) -> Vec<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if status_filter.len() > 0u64 {
+        return query_posts(
+            mut db,
+            "${POST_COLUMNS} WHERE p.post_type = 'post' AND p.post_status = ? ORDER BY p.post_date DESC, p.id DESC",
+            [pv_text(status_filter)],
+        )?
+    }
+    query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type = 'post' ORDER BY p.post_date DESC, p.id DESC", [])?
+}
+
+pub fn count_posts(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM posts WHERE post_type = 'post'", [])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
+pub fn count_posts_status(mut db: bsqlite.Database, status: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM posts WHERE post_type = 'post' AND post_status = ?", [pv_text(status)])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
+pub fn create_post(
+    mut db: bsqlite.Database,
+    title: str,
+    content: str,
+    slug_input: str,
+    status: str,
+    date_utc: str,
+) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let slug = generate_slug(mut db, title, slug_input, 0i64)?
+    let _ = db.exec_params(
+        "INSERT INTO posts (post_title, post_content, post_name, post_status, post_type, post_author, post_category, post_date, post_modified) VALUES (?, ?, ?, ?, 'post', 1, 1, ?, ?)",
+        [pv_text(title), pv_text(content), pv_text(slug), pv_text(status), pv_text(date_utc), pv_text(date_utc)],
+    )?
+    db.last_insert_rowid()
+}
+
+pub fn update_post(
+    mut db: bsqlite.Database,
+    id: i64,
+    title: str,
+    content: str,
+    slug_input: str,
+    status: str,
+    date_utc: str,
+) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_post(mut db, id)? {
+        .None => return false
+        .Some(existing) => {
+            let slug = generate_slug(mut db, title, slug_input, id)?
+            let now = now_utc()
+            let _ = db.exec_params(
+                "UPDATE posts SET post_title = ?, post_content = ?, post_name = ?, post_status = ?, post_date = ?, post_modified = ? WHERE id = ?",
+                [pv_text(title), pv_text(content), pv_text(slug), pv_text(status), pv_text(date_utc), pv_text(now), pv_int(id)],
+            )?
+            let _ = existing
+            true
+        }
+    }
+}
+
+pub fn get_option(mut db: bsqlite.Database, name: str, fallback: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT value FROM options WHERE name = ?", [pv_text(name)])?
+    match rs.get(0) {
+        .Some(row) => cell_text(row, 0),
+        .None => fallback,
+    }
+}
+
+pub fn site_title(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let t = get_option(mut db, "blogname", SITE_TITLE_DEFAULT)?
+    if t.len() == 0u64 { SITE_TITLE_DEFAULT } else { t }
+}
+
+pub fn open_db(path: str) -> Option<bsqlite.Database> needs { std.sys.Fs } {
+    match try bsqlite.Database.open_rw(path) {
+        .Ok(db) => Option.Some(db)
+        .Err(_) => Option.None
+    }
+}

@@ -1,0 +1,376 @@
+namespace bloodpress
+
+fn form_get(pairs: Vec<(str, str)>, key: str) -> str {
+    http.Form.get_cloned(pairs, key) ?? ""
+}
+
+fn html_response(status: u16, body: str) -> http.Response {
+    http.Response.text(status, body.clone()).with_content_type("text/html; charset=UTF-8")
+}
+
+fn redirect_response(location: str) -> http.Response {
+    http.Response.empty(302).with_added_header("Location", location)
+}
+
+fn set_cookie(name: str, value: str, path: str, http_only: bool, max_age: i64) -> str {
+    let out = "${name}=${value}; Path=${path}"
+    if max_age >= 0i64 {
+        out.push("; Max-Age=${max_age}")
+    }
+    out.push("; SameSite=Lax")
+    if http_only {
+        out.push("; HttpOnly")
+    }
+    out
+}
+
+fn request_user(mut db: bsqlite.Database, req: http.Request) -> Option<User> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), SESSION_COOKIE) ?? ""
+    user_from_token(mut db, token)?
+}
+
+fn is_admin_option(user: Option<User>) -> bool {
+    match user {
+        .Some(u) => u.role == "administrator"
+        .None => false
+    }
+}
+
+fn not_found(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let site = site_title(mut db)?
+    let user = request_user(mut db, req)?
+    let admin_bar = match user {
+        .Some(u) => if u.role == "administrator" { admin_bar_html(site, u, 0i64) } else { "" }
+        .None => ""
+    }
+    html_response(404, render_404(site, admin_bar, is_admin_option(user)))
+}
+
+fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let p_str = form_get(pairs, "p")
+    if p_str.len() > 0u64 {
+        return handle_single(mut db, req, p_str)?
+    }
+    let site = site_title(mut db)?
+    let user = request_user(mut db, req)?
+    let admin_bar = match user {
+        .Some(u) => if u.role == "administrator" { admin_bar_html(site, u, 0i64) } else { "" }
+        .None => ""
+    }
+    let logged = is_admin_option(user)
+    let s = form_get(pairs, "s")
+    if s.trim().len() > 0u64 {
+        let posts = search_published(mut db, s.trim())?
+        return html_response(200, render_home(site, posts, admin_bar, logged, true, s.trim()))
+    }
+    let posts = list_front(mut db, logged)?
+    html_response(200, render_home(site, posts, admin_bar, logged, false, ""))
+}
+
+fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let id = parse_uint(p_str)
+    let found = get_post(mut db, id)?
+    let .Some(post) = found else { return not_found(req, mut db)? }
+    let site = site_title(mut db)?
+    let user = request_user(mut db, req)?
+    let is_admin = is_admin_option(user)
+    if post.status != "publish" && !is_admin {
+        return not_found(req, mut db)?
+    }
+    let admin_bar = match user {
+        .Some(u) => if u.role == "administrator" { admin_bar_html(site, u, post.id) } else { "" }
+        .None => ""
+    }
+    html_response(200, render_single(site, post, admin_bar, is_admin))
+}
+
+fn handle_login_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let action = form_get(pairs, "action")
+    if action == "logout" {
+        let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), SESSION_COOKIE) ?? ""
+        delete_session(mut db, token)?
+        let res = redirect_response("/wp-login.php?loggedout=true")
+        res.with_added_header("Set-Cookie", set_cookie(SESSION_COOKIE, "", "/", true, 0i64))
+    } else {
+        let site = site_title(mut db)?
+        let notice = if form_get(pairs, "loggedout") == "true" { "You are now logged out." } else { "" }
+        let redirect_to = form_get(pairs, "redirect_to")
+        html_response(200, render_login(site, "", false, notice, redirect_to))
+    }
+}
+
+fn safe_redirect(target: str) -> str {
+    let t = target.trim()
+    if t.len() > 1u64 && t.starts_with("/") && !t.starts_with("//") {
+        t.clone()
+    } else {
+        "/wp-admin/"
+    }
+}
+
+fn handle_login_post(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let site = site_title(mut db)?
+    let ident = form_get(pairs, "log")
+    if ident.len() == 0u64 {
+        ident = form_get(pairs, "user_login")
+    }
+    let pwd = form_get(pairs, "pwd")
+    if pwd.len() == 0u64 {
+        pwd = form_get(pairs, "user_pass")
+    }
+    let redirect_to = form_get(pairs, "redirect_to")
+    if ident.trim().len() == 0u64 {
+        return html_response(200, render_login(site, "Error: The username field is empty.", false, "", redirect_to))
+    }
+    if pwd.len() == 0u64 {
+        return html_response(200, render_login(site, "Error: The password field is empty.", false, "", redirect_to))
+    }
+    let ident_clean = ident.trim().clone()
+    let account = find_account(mut db, ident_clean)?
+    match account {
+        .Some(acc) => {
+            if verify_password(acc.pass_hash, pwd) {
+                let token = create_session(mut db, acc.user.id)?
+                let target = safe_redirect(redirect_to)
+                let res = redirect_response(target)
+                let c1 = set_cookie(SESSION_COOKIE, token, "/", true, SESSION_LIFETIME)
+                let c2 = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", false, -1i64)
+                res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2)
+            } else {
+                let err = "Error: The password you entered for the username ${ident_clean} is incorrect."
+                html_response(200, render_login(site, err, true, "", redirect_to))
+            }
+        }
+        .None => {
+            let err = "Error: The password you entered for the username ${ident_clean} is incorrect."
+            html_response(200, render_login(site, err, true, "", redirect_to))
+        }
+    }
+}
+
+fn guard_admin(req: http.Request, mut db: bsqlite.Database) -> Option<User> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    request_user(mut db, req)?
+}
+
+fn forbidden() -> http.Response {
+    html_response(403, "<!DOCTYPE html><html><head><title>WordPress › Error</title></head><body><p>Sorry, you are not allowed to access this page.</p></body></html>")
+}
+
+fn login_redirect() -> http.Response {
+    redirect_response("/wp-login.php?redirect_to=%2Fwp-admin%2F")
+}
+
+fn handle_dashboard(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if user.role != "administrator" {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let total = count_posts(mut db)?
+    let published = count_posts_status(mut db, "publish")?
+    let drafts = count_posts_status(mut db, "draft")?
+    html_response(200, render_dashboard(site, user, total, published, drafts))
+}
+
+fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if user.role != "administrator" {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let filter = form_get(pairs, "post_status")
+    let posts = list_all_posts(mut db, filter)?
+    let total = count_posts(mut db)?
+    let published = count_posts_status(mut db, "publish")?
+    let drafts = count_posts_status(mut db, "draft")?
+    html_response(200, render_posts_list(site, user, posts, filter, total, published, drafts))
+}
+
+fn handle_post_new(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if user.role != "administrator" {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let data = PostFormData {
+        id: 0i64,
+        title: "",
+        content: "",
+        slug: "",
+        status: "draft",
+        date_input: date_input_value(now_utc()),
+    }
+    let notices = PostFormNotice { notice: "", error: "" }
+    html_response(200, render_post_form(site, user, data, notices, true))
+}
+
+fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if user.role != "administrator" {
+        return forbidden()
+    }
+    let id = parse_uint(form_get(pairs, "post"))
+    let found = get_post(mut db, id)?
+    let .Some(post) = found else { return not_found(req, mut db)? }
+    let site = site_title(mut db)?
+    let message = form_get(pairs, "message")
+    let notice = match message {
+        "publish" => "Post published."
+        "draft" => "Draft saved."
+        "saved" => "Post updated."
+        _ => ""
+    }
+    let status = if post.status == "publish" { "publish" } else { "draft" }
+    let data = PostFormData {
+        id: post.id,
+        title: post.title.clone(),
+        content: post.content.clone(),
+        slug: post.slug.clone(),
+        status: status,
+        date_input: date_input_value(post.date_utc),
+    }
+    let notices = PostFormNotice { notice: notice, error: "" }
+    html_response(200, render_post_form(site, user, data, notices, false))
+}
+
+fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if user.role != "administrator" {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    let post_id = parse_uint(form_get(pairs, "post_id"))
+    let title = form_get(pairs, "post_title")
+    let content = form_get(pairs, "post_content")
+    let slug_input = form_get(pairs, "post_name")
+    let status = form_get(pairs, "post_status")
+    if status.len() == 0u64 {
+        status = "draft"
+    }
+    let date_input = form_get(pairs, "post_date")
+    let date_utc = normalize_date(date_input)
+
+    let error = ""
+    if title.trim().len() == 0u64 {
+        error = "Title is required."
+    } else if status != "draft" && status != "publish" {
+        error = "Invalid post status."
+    }
+    if error.len() > 0u64 {
+        let data = PostFormData {
+            id: post_id,
+            title: title.clone(),
+            content: content.clone(),
+            slug: slug_input.clone(),
+            status: if status == "publish" { "publish" } else { "draft" },
+            date_input: if date_input.len() > 0u64 { date_input.clone() } else { date_input_value(date_utc) },
+        }
+        let notices = PostFormNotice { notice: "", error: error }
+        return html_response(200, render_post_form(site, user, data, notices, post_id == 0i64))
+    }
+
+    let title_clean = title.trim().clone()
+    let slug_clean = slug_input.trim().clone()
+    let saved_id = if post_id > 0i64 {
+        if !update_post(mut db, post_id, title_clean, content, slug_clean, status, date_utc)? {
+            return not_found(req, mut db)?
+        }
+        post_id
+    } else {
+        create_post(mut db, title_clean, content, slug_clean, status, date_utc)?
+    }
+    let msg = if status == "publish" { "publish" } else { "draft" }
+    redirect_response("/wp-admin/post.php?post=${saved_id}&action=edit&message=${msg}")
+}
+
+fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
+    let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
+    let pairs = http.Form.parse(query)
+    let method = http.Request.method(req)
+    let db_opt = open_db(db_path)
+    let .Some(db) = db_opt else {
+        return http.Response.text(500, "Internal Server Error")
+    }
+    defer db.close()
+
+    if path == "/" {
+        if method is .Get {
+            return handle_home(req, pairs, mut db)?
+        }
+        return not_found(req, mut db)?
+    }
+    if path == "/wp-login.php" {
+        if method is .Post {
+            let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+            let bpairs = http.Form.parse(body)
+            return handle_login_post(bpairs, mut db)?
+        }
+        return handle_login_get(req, pairs, mut db)?
+    }
+    if path == "/wp-admin" || path == "/wp-admin/" {
+        return handle_dashboard(req, mut db)?
+    }
+    if path == "/wp-admin/edit.php" {
+        return handle_posts_list(req, pairs, mut db)?
+    }
+    if path == "/wp-admin/post-new.php" {
+        return handle_post_new(req, mut db)?
+    }
+    if path == "/wp-admin/post.php" {
+        if method is .Post {
+            let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+            let bpairs = http.Form.parse(body)
+            return handle_post_save(req, bpairs, mut db)?
+        }
+        return handle_post_edit(req, pairs, mut db)?
+    }
+    not_found(req, mut db)?
+}
+
+layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/*rest", 1)?
+        b.add(.Post, "/*rest", 2)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        match try dispatch(req, db_path) {
+            .Ok(res) => res
+            .Err(_) => http.Response.text(500, "Internal Server Error")
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, bsqlite.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let cmd = if args.len() > 0u64 { args[0].clone() } else { "serve" }
+        let db_path = if args.len() > 1u64 { args[1].clone() } else { "bloodpress.db" }
+        if cmd == "seed" || cmd == "reset" {
+            let .Some(db) = open_db(db_path.clone()) else {
+                std.sys.Stdio.eprintln("Cannot open database: $db_path")
+                return
+            }
+            defer db.close()
+            if cmd == "reset" {
+                reset_and_seed(mut db)?
+            } else {
+                create_schema(mut db)?
+                seed(mut db)?
+            }
+            std.sys.Stdio.eprintln("Seeded $db_path (user: admin, password: admin123, email: admin@example.test)")
+            return
+        }
+        let port: u16 = if args.len() > 2u64 { parse_uint(args[2]).to_u16() } else { 8080u16 }
+        std.sys.Stdio.eprintln("Bloodpress running at http://127.0.0.1:${port}/ (db: $db_path)")
+        provide { Web.Live(db_path.clone()) } {
+            http.serve(port)?
+        }
+    }
+}

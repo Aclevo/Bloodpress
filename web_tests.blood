@@ -1,0 +1,412 @@
+namespace bloodpress
+
+fn body_of(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+        .SizedEmpty(_) => ""
+    }
+}
+
+fn index_of(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64
+    }
+}
+
+fn form_encode_value(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let is_safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if is_safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn form_body(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 {
+            out.push("&")
+        }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(form_encode_value(kv.0))
+                out.push("=")
+                out.push(form_encode_value(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn seed_db(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn login_cookie() -> str needs { http.App } {
+    let body = form_body([
+        ("log", "admin"),
+        ("pwd", "admin123"),
+    ])
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", body)
+    assert r.status == 302
+    let headers = r.headers
+    let marker = "wordpress_logged_in_bloodpress="
+    let idx = match try headers.find(marker) {
+        .Ok(i) => i
+        .Err(_) => return ""
+    }
+    let start = idx + marker.len()
+    let out: str = ""
+    let at = start
+    loop {
+        if at >= headers.len() {
+            break
+        }
+        let b: u8 = headers.byte(at)
+        if b == 59u8 || b == 13u8 || b == 10u8 {
+            break
+        }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+        at = at + 1u64
+    }
+    out
+}
+
+fn cookie_header(token: str) -> str {
+    "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+}
+
+fn find_post_in_db(path: str, slug: str) -> Option<Post> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let .Some(db) = open_db(path) else { return Option.None }
+    defer db.close()
+    get_post_by_slug(mut db, slug)?
+}
+
+test "phase1 slug sanitizer and generation helpers" {
+    assert sanitize_slug("Spec Probe Post") == "spec-probe-post"
+    assert sanitize_slug("  Hello, World! (Again)  ") == "hello-world-again"
+    assert sanitize_slug("---") == ""
+    assert parse_uint("42abc") == 42i64
+    assert format_date_display("2026-12-31 09:30:00") == "December 31, 2026"
+    assert date_input_value("2026-12-31 09:30:00") == "2026-12-31T09:30"
+}
+
+test "phase1 seed creates admin, category and hello world" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        seed_db(db_path.clone())?
+        let .Some(db) = open_db(db_path.clone()) else { assert false; return }
+        defer db.close()
+        let account = find_account(mut db, "admin")?
+        let .Some(acc) = account else { assert false; return }
+        assert acc.user.role == "administrator"
+        assert verify_password(acc.pass_hash, "admin123")
+        assert !verify_password(acc.pass_hash, "wrong")
+        let posts = list_published(mut db)?
+        assert posts.len() == 1u64
+        match posts.get_view(0) {
+            .Some(p) => {
+                assert p.title == "Hello world!"
+                assert p.slug == "hello-world"
+                assert p.status == "publish"
+                assert p.category_name == "Uncategorized"
+            }
+            .None => assert false
+        }
+    }
+}
+test "phase1 login, cookie, admin guard and logout" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        seed_db(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let get_login = http.call(.Get, "/wp-login.php")
+            assert get_login.status == 200
+            let login_html = body_of(get_login)
+            assert index_of(login_html, "Log In ‹ Bloodpress Lab — WordPress") >= 0i64
+            assert index_of(login_html, "name=\"log\"") >= 0i64
+            assert index_of(login_html, "name=\"pwd\"") >= 0i64
+            assert index_of(login_html, "Remember Me") >= 0i64
+
+            let wrong_body = form_body([("log", "admin"), ("pwd", "badpass")])
+            let wrong = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", wrong_body)
+            assert wrong.status == 200
+            let wrong_html = body_of(wrong)
+            assert index_of(wrong_html, "Error: The password you entered for the username admin is incorrect.") >= 0i64
+            assert index_of(wrong_html, "Lost your password?") >= 0i64
+
+            let empty_user_body = form_body([("log", ""), ("pwd", "x")])
+            let empty_user = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", empty_user_body)
+            assert empty_user.status == 200
+            assert index_of(body_of(empty_user), "Error: The username field is empty.") >= 0i64
+
+            let empty_pass_body = form_body([("log", "admin"), ("pwd", "")])
+            let empty_pass = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", empty_pass_body)
+            assert empty_pass.status == 200
+            assert index_of(body_of(empty_pass), "Error: The password field is empty.") >= 0i64
+
+            let ok_body = form_body([("log", "admin"), ("pwd", "admin123")])
+            let ok = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", ok_body)
+            assert ok.status == 302
+            match ok.header("Location") {
+                .Some(loc) => assert loc == "/wp-admin/"
+                .None => assert false
+            }
+            match ok.header("Set-Cookie") {
+                .Some(c) => {
+                    assert index_of(c, "wordpress_logged_in_bloodpress=") >= 0i64
+                    assert index_of(c, "HttpOnly") >= 0i64
+                }
+                .None => assert false
+            }
+            let token = login_cookie()
+            assert token.len() > 10u64
+
+            let no_cookie = http.call(.Get, "/wp-admin/")
+            assert no_cookie.status == 302
+            match no_cookie.header("Location") {
+                .Some(loc) => assert index_of(loc, "/wp-login.php") == 0i64
+                .None => assert false
+            }
+
+            let dash = http.call(.Get, "/wp-admin/", cookie_header(token.clone()))
+            assert dash.status == 200
+            let dash_html = body_of(dash)
+            assert index_of(dash_html, "Dashboard ‹ Bloodpress Lab — WordPress") >= 0i64
+            assert index_of(dash_html, "Thank you for creating with WordPress.") >= 0i64
+            assert index_of(dash_html, "Version 7.2") >= 0i64
+
+            let logout = http.call(.Get, "/wp-login.php?action=logout", cookie_header(token.clone()))
+            assert logout.status == 302
+            match logout.header("Location") {
+                .Some(loc) => assert loc == "/wp-login.php?loggedout=true"
+                .None => assert false
+            }
+            match logout.header("Set-Cookie") {
+                .Some(c) => assert index_of(c, "Max-Age=0") >= 0i64
+                .None => assert false
+            }
+            let after_logout = http.call(.Get, "/wp-admin/", cookie_header(token))
+            assert after_logout.status == 302
+        }
+    }
+}
+test "phase1 publish and read, draft privacy, ordering and slug generation" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        seed_db(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = login_cookie()
+            let cookie = cookie_header(token.clone())
+            let create_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "0"),
+                ("post_title", "My First Post"),
+                ("post_content", "This is the body of my first post."),
+                ("post_name", ""),
+                ("post_status", "draft"),
+                ("post_date", "2026-12-30T10:00"),
+            ])
+            let created = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", create_body)
+            assert created.status == 302
+            let draft = match find_post_in_db(db_path.clone(), "my-first-post")? {
+                .Some(p) => p
+                .None => { assert false; return }
+            }
+            assert draft.status == "draft"
+            assert draft.category_id == 1i64
+            assert draft.author_id == 1i64
+
+            let anon_single = http.call(.Get, "/?p=${draft.id}")
+            assert anon_single.status == 404
+            let anon_home = http.call(.Get, "/")
+            assert anon_home.status == 200
+            assert index_of(body_of(anon_home), "My First Post") < 0i64
+
+            let admin_single = http.call(.Get, "/?p=${draft.id}", cookie.clone())
+            assert admin_single.status == 200
+            assert index_of(body_of(admin_single), "My First Post") >= 0i64
+
+            let list = http.call(.Get, "/wp-admin/edit.php", cookie.clone())
+            assert list.status == 200
+            let list_html = body_of(list)
+            assert index_of(list_html, "Posts ‹ Bloodpress Lab — WordPress") >= 0i64
+            assert index_of(list_html, "My First Post") >= 0i64
+            assert index_of(list_html, "Draft") >= 0i64
+
+            let edit = http.call(.Get, "/wp-admin/post.php?post=${draft.id}&action=edit", cookie.clone())
+            assert edit.status == 200
+            let edit_html = body_of(edit)
+            assert index_of(edit_html, "Edit Post ‹ Bloodpress Lab — WordPress") >= 0i64
+            assert index_of(edit_html, "value=\"My First Post\"") >= 0i64
+            assert index_of(edit_html, "value=\"my-first-post\"") >= 0i64
+
+            let publish_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "${draft.id}"),
+                ("post_title", "My First Post"),
+                ("post_content", "This is the body of my first post."),
+                ("post_name", ""),
+                ("post_status", "publish"),
+                ("post_date", "2026-12-30T10:00"),
+            ])
+            let published = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", publish_body)
+            assert published.status == 302
+
+            let pub_single = http.call(.Get, "/?p=${draft.id}")
+            assert pub_single.status == 200
+            let pub_html = body_of(pub_single)
+            assert index_of(pub_html, "<title>My First Post – Bloodpress Lab</title>") >= 0i64
+            assert index_of(pub_html, "December 30, 2026") >= 0i64
+            assert index_of(pub_html, "Uncategorized") >= 0i64
+            assert index_of(pub_html, "This is the body of my first post.") >= 0i64
+            assert index_of(pub_html, "wp-theme-ipsum") >= 0i64
+
+            let home_after = http.call(.Get, "/")
+            assert home_after.status == 200
+            assert index_of(body_of(home_after), "My First Post") >= 0i64
+
+            let older_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "0"),
+                ("post_title", "Older Post"),
+                ("post_content", "Older body."),
+                ("post_name", ""),
+                ("post_status", "publish"),
+                ("post_date", "2030-01-01T00:00"),
+            ])
+            let older = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", older_body)
+            assert older.status == 302
+            let newer_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "0"),
+                ("post_title", "Newer Post"),
+                ("post_content", "Newer body."),
+                ("post_name", ""),
+                ("post_status", "publish"),
+                ("post_date", "2030-02-01T00:00"),
+            ])
+            let newer = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", newer_body)
+            assert newer.status == 302
+            let ordered = http.call(.Get, "/")
+            let ordered_html = body_of(ordered)
+            let newer_at = index_of(ordered_html, "Newer Post")
+            let older_at = index_of(ordered_html, "Older Post")
+            assert newer_at >= 0i64
+            assert older_at >= 0i64
+            assert newer_at < older_at
+
+            let dup1_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "0"),
+                ("post_title", "Hello, World! (Again)"),
+                ("post_content", "First duplicate title."),
+                ("post_name", ""),
+                ("post_status", "draft"),
+                ("post_date", "2026-12-29T10:00"),
+            ])
+            let dup1 = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", dup1_body)
+            assert dup1.status == 302
+            let dup2_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "0"),
+                ("post_title", "Hello, World! (Again)"),
+                ("post_content", "Second duplicate title."),
+                ("post_name", ""),
+                ("post_status", "draft"),
+                ("post_date", "2026-12-28T10:00"),
+            ])
+            let dup2 = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", dup2_body)
+            assert dup2.status == 302
+        }
+        match find_post_in_db(db_path.clone(), "hello-world-again")? {
+            .Some(p) => assert p.title == "Hello, World! (Again)",
+            .None => assert false
+        }
+        match find_post_in_db(db_path.clone(), "hello-world-again-2")? {
+            .Some(p) => assert p.title == "Hello, World! (Again)",
+            .None => assert false
+        }
+    }
+}
+test "phase1 unknown id and unknown route return 404 page with search form" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        seed_db(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let r = http.call(.Get, "/?p=99999")
+            assert r.status == 404
+            let body = body_of(r)
+            assert index_of(body, "<title>Page not found – Bloodpress Lab</title>") >= 0i64
+            assert index_of(body, "Page not found.") >= 0i64
+            assert index_of(body, "The page you are looking for doesn't exist, or it has been moved. Please try searching using the form below.") >= 0i64
+            assert index_of(body, "<form role=\"search\"") >= 0i64
+            assert index_of(body, "name=\"s\"") >= 0i64
+            assert index_of(body, "error404") >= 0i64
+
+            let route = http.call(.Get, "/archives/9/")
+            assert route.status == 404
+            assert index_of(body_of(route), "Page not found.") >= 0i64
+        }
+    }
+}
+test "phase1 validation rejects empty title and bad status" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        seed_db(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = login_cookie()
+            let cookie = cookie_header(token)
+            let empty_title_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "0"),
+                ("post_title", "   "),
+                ("post_content", "body"),
+                ("post_name", ""),
+                ("post_status", "draft"),
+                ("post_date", "2026-12-30T10:00"),
+            ])
+            let r = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", empty_title_body)
+            assert r.status == 200
+            assert index_of(body_of(r), "Title is required.") >= 0i64
+
+            let bad_status_body = form_body([
+                ("action", "editpost"),
+                ("post_id", "0"),
+                ("post_title", "Some Title"),
+                ("post_content", "body"),
+                ("post_name", ""),
+                ("post_status", "pending"),
+                ("post_date", "2026-12-30T10:00"),
+            ])
+            let r2 = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded", bad_status_body)
+            assert r2.status == 200
+            assert index_of(body_of(r2), "Invalid post status.") >= 0i64
+        }
+    }
+}
