@@ -628,7 +628,7 @@ fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
     let notices = PostFormNotice { notice: "", error: "" }
     let categories = list_categories(mut db)?
     let parents = list_admin_posts(mut db, "page", "")?
-    html_response(200, render_post_form(site, user, data, notices, true, categories, parents, 0i64, ""))
+    html_response(200, render_post_form(site, user, data, notices, true, categories, parents, 0i64, nonce("post_action", user.id)))
 }
 
 fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {

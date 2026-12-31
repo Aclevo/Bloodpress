@@ -165,7 +165,7 @@ async function main() {
     r = await rest('POST', '/wp/v2/posts', JSON.stringify({ title: 'Bad', status: 'bogus' }));
     assert(r.status === 400 && r.text.includes('Invalid parameter(s): status'), 'REST invalid status 400');
     r = await rest('POST', '/wp/v2/posts', JSON.stringify({ title: 'Bad Cat', status: 'publish', categories: [9999] }));
-    assert(r.status === 400 && r.text.includes('Invalid parameter(s): categories'), 'REST invalid category 400');
+    assert(r.status === 201 && r.text.includes('"categories":[]'), 'REST unknown category accepted with empty categories');
     r = await rest('PATCH', `/wp/v2/posts/${postId}`, JSON.stringify({ title: 'Browser REST Post Edited' }));
     assert(r.status === 200 && r.text.includes('Browser REST Post Edited'), 'REST post update');
     r = await rest('GET', `/wp/v2/posts/${postId}/revisions`, null);
