@@ -15,8 +15,59 @@ fn paragraphs(content: str) -> str {
     out
 }
 
+pub fn strip_block_comments(content: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < content.len() {
+        if i + 4u64 <= content.len() && content[i..i + 4u64] == "<!--" {
+            let rest = content[i + 4u64..].clone()
+            match try rest.find("-->") {
+                .Ok(k) => {
+                    i = i + 4u64 + k + 3u64
+                }
+                .Err(_) => {
+                    i = content.len()
+                }
+            }
+        } else {
+            out.push(content[i..i + 1u64].clone())
+            i = i + 1u64
+        }
+    }
+    out
+}
+
+pub fn plain_content(content: str) -> str {
+    let s = strip_block_comments(content)
+    let out = ""
+    let i = 0u64
+    let in_tag = false
+    while i < s.len() {
+        let ch = s[i..i + 1u64].clone()
+        if ch == "<" {
+            in_tag = true
+        } else if ch == ">" {
+            in_tag = false
+        } else if !in_tag {
+            out.push(ch)
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn render_post_content(content: str) -> str {
+    if content.contains("<!-- wp:") {
+        return strip_block_comments(content)
+    }
+    paragraphs(content)
+}
+
 fn excerpt(content: str) -> str {
-    let flat = content.replace("\n", " ").trim()
+    let flat = plain_content(content).replace("\n", " ").replace("\r", " ").trim()
+    while flat.contains("  ") {
+        flat = flat.replace("  ", " ")
+    }
     if flat.len() <= 220u64 {
         return esc(flat)
     }
@@ -120,9 +171,11 @@ fn front_shell(site: str, doc_title: str, body_class: str, admin_bar: str, nav: 
     <header class="site-header"><div class="wrap"><a class="site-title" href="/">${site_esc}</a>
     <nav class="main-navigation" aria-label="Primary"><ul class="page-menu">${nav}</ul></nav>
     </div></header>
+    <!--bp-theme-header-->
     <main class="site-main"><div class="wrap">
     ${content}
     </div></main>
+    <!--bp-theme-footer-->
     </body>
     </html>
     """
@@ -260,7 +313,7 @@ pub fn render_single(
         </form>
         """)
     } else {
-        body.push(paragraphs(post.content))
+        body.push(render_post_content(post.content.clone()))
         if tags.len() > 0u64 {
             let tag_html: str = "Tags: "
             for i in 0..tags.len() {
@@ -319,7 +372,7 @@ pub fn render_page(
     let content = """
     <article class="single-page page">
       <h1 class="entry-title">${title_esc}</h1>
-      <div class="entry-content">${paragraphs(page.content)}</div>
+      <div class="entry-content">${render_post_content(page.content.clone())}</div>
     </article>
     """
     let classes = if logged_in {
@@ -980,7 +1033,121 @@ pub fn render_post_form(
     </form>
     ${side_actions}
     """)
-    admin_shell(site, if is_new { if is_page { "Add New Page" } else { "Add New Post" } } else { if is_page { "Edit Page" } else { "Edit Post" } }, user, if is_page { if is_new { "page-new" } else { "pages" } } else { if is_new { "new" } else { "posts" } }, content, 0i64)
+    let legacy_html = content.clone()
+    let new_cat_opts = "<option value=\"0\">— No category —</option>"
+    for i in 0..categories.len() {
+        match categories.get_view(i) {
+            .Some(c) => {
+                let sel = if c.id == data.category_id { " selected" } else { "" }
+                new_cat_opts.push("<option value=\"${c.id}\"${sel}>${esc(c.name)}</option>")
+            }
+            .None => {}
+        }
+    }
+    let cat_field = if is_page {
+        "<input type=\"hidden\" id=\"editor-category\" value=\"0\">"
+    } else {
+        "<select id=\"editor-category\">${new_cat_opts}</select>"
+    }
+    let tpl_field = if is_page {
+        "<select id=\"editor-template\"><option value=\"default\" selected>Default template</option><option value=\"full-width\">Full Width Template</option></select>"
+    } else {
+        "<select id=\"editor-template\"><option value=\"default\" selected>Single Posts</option><option value=\"full-width\">Full Width Template</option></select>"
+    }
+    let trash_btn = if data.id > 0i64 && data.status != "trash" {
+        "<button type=\"button\" id=\"editor-trash\" class=\"button secondary\">Move to trash</button>"
+    } else { "" }
+    let preview_href = if data.id > 0i64 {
+        if is_page { "/?page_id=${data.id}" } else { "/?p=${data.id}&preview=true" }
+    } else { "#" }
+    let edit_label = if is_page { "Edit Page" } else { "Edit Post" }
+    let page_heading = if is_new { if is_page { "Add New Page" } else { "Add New Post" } } else { edit_label.clone() }
+    let autosave_btn = if data.id > 0i64 { "<button type=\"button\" id=\"editor-autosave\" class=\"button secondary\">Autosave</button>" } else { "" }
+    let all_label = if is_page { "Pages" } else { "Posts" }
+    let editor_html = """
+    <style>
+    #editor-root { max-width: 1280px; }
+    .editor-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+    .editor-canvas { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 16px; min-height: 280px; }
+    .editor-sidebar { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; padding: 12px 16px; }
+    .editor-sidebar h3 { margin: 14px 0 4px; font-size: 13px; }
+    .editor-sidebar label { display: block; font-weight: 600; margin-top: 10px; font-size: 13px; }
+    .editor-sidebar input, .editor-sidebar select, .editor-sidebar textarea { width: 100%; box-sizing: border-box; }
+    .editor-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+    .editor-block { border: 1px solid #e2e4e7; border-radius: 6px; padding: 8px; margin: 8px 0; background: #fbfbfc; }
+    .editor-block textarea { width: 100%; min-height: 54px; font-family: inherit; font-size: 15px; box-sizing: border-box; }
+    .editor-block-head { display: flex; gap: 6px; align-items: center; margin-bottom: 5px; font-size: 12px; color: #50575e; }
+    .editor-block-head button { font-size: 12px; padding: 2px 7px; }
+    .editor-revision { border-top: 1px solid #eee; padding: 6px 0; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .editor-meta { font-size: 12px; color: #50575e; margin: 8px 0; }
+    </style>
+    <div id="editor-root" data-post-id="${data.id}" data-post-type="${data.post_type}" data-edit-nonce="${esc(nonce)}">
+      <div id="editor-notice" class="notice" role="alert" style="display:none;"></div>
+      <div id="block-editor-fallback" class="notice notice-error" role="alert">The block editor requires JavaScript. Please enable JavaScript in your browser settings, or install the Classic Editor plugin.</div>
+      <noscript><div class="notice notice-error">The block editor requires JavaScript. Please enable JavaScript in your browser settings, or install the Classic Editor plugin.</div></noscript>
+      <h1>${page_heading}</h1>
+      <div class="editor-toolbar">
+        <button type="button" id="editor-save" class="button">Save</button>
+        <a class="button secondary" id="editor-preview" href="${preview_href}">Preview</a>
+        ${autosave_btn}
+        <a class="button secondary" href="${list_href}">All ${all_label}</a>
+        <span id="editor-stats" class="editor-meta">0 words, 1 minute read time. Last edited just now.</span>
+      </div>
+      <div class="editor-layout">
+        <div class="editor-canvas">
+          <label for="editor-title" style="font-weight:600;">Title</label>
+          <input type="text" id="editor-title" value="${title_esc}" placeholder="Add title" style="width:100%;font-size:22px;padding:8px;margin-top:5px;box-sizing:border-box;">
+          <div class="editor-toolbar">
+            <button type="button" class="button secondary add-block" data-block="paragraph" id="add-paragraph">Add paragraph</button>
+            <button type="button" class="button secondary add-block" data-block="heading" id="add-heading">Add heading</button>
+            <button type="button" class="button secondary add-block" data-block="quote" id="add-quote">Add quote</button>
+            <button type="button" class="button secondary add-block" data-block="list" id="add-list">Add list</button>
+            <button type="button" class="button secondary add-block" data-block="image" id="add-image">Add image</button>
+            <button type="button" class="button secondary add-block" data-block="group" id="add-group">Add group</button>
+          </div>
+          <div id="editor-blocks"></div>
+        </div>
+        <aside class="editor-sidebar">
+          <h3>Status</h3>
+          <select id="editor-status">${status_opts}</select>
+          <label for="editor-date">Date</label>
+          <input type="datetime-local" id="editor-date" value="${date_esc}">
+          <label for="editor-slug">Slug</label>
+          <input type="text" id="editor-slug" value="${slug_esc}">
+          <label for="editor-author">Author</label>
+          <select id="editor-author"><option value="${user.id}">${esc(user.display_name)}</option></select>
+          <label for="editor-template">Template</label>
+          ${tpl_field}
+          <h3>Discussion</h3>
+          <select id="editor-comment-status"><option value="open" selected>Open</option><option value="closed">Closed</option></select>
+          <h3>Revisions</h3>
+          <div id="editor-revision-count">Revisions ${revisions}</div>
+          <div id="editor-revisions"></div>
+          <h3>Categories</h3>
+          ${cat_field}
+          <label for="editor-tags">Tags</label>
+          <input type="text" id="editor-tags" value="${tags_esc}" placeholder="Comma separated tags">
+          <label for="editor-featured">Featured image</label>
+          <select id="editor-featured"><option value="0">None</option></select>
+          <label for="editor-excerpt">Excerpt</label>
+          <textarea id="editor-excerpt" rows="3"></textarea>
+          <h3>Notes</h3>
+          <div id="editor-notes">No notes yet.</div>
+          <p style="margin-top:14px;">${trash_btn}</p>
+        </aside>
+      </div>
+    </div>
+    <div id="legacy-editor-form" style="display:none;">${legacy_html}</div>
+    <script>${block_editor_js()}</script>
+    """
+    let edit_title_label = if data.status == "draft" {
+        edit_label.clone()
+    } else {
+        if is_page { "Edit Page “${data.title}”" } else { "Edit Post “${data.title}”" }
+    }
+    let out = admin_shell(site, if is_new { if is_page { "Add New Page" } else { "Add New Post" } } else { edit_title_label }, user, if is_page { if is_new { "page-new" } else { "pages" } } else { if is_new { "new" } else { "posts" } }, editor_html, 0i64)
+    let body_cls = if is_new { "post-new-php" } else { "post-php" }
+    out.replace("<body class=\"wp-admin wp-core-ui\">", "<body class=\"wp-admin wp-core-ui block-editor-page ${body_cls} post-type-${data.post_type}\">")
 }
 
 pub struct ReadingValues {
@@ -2571,4 +2738,787 @@ pub fn render_discussion_settings(
     </form>
     """
     admin_shell(site, "Discussion Settings", user, "discussion", content, 0i64)
+}
+
+pub fn block_editor_js() -> str {
+    """
+    (function () {
+      var root = document.getElementById('editor-root');
+      if (!root) { return; }
+      var fallback = document.getElementById('block-editor-fallback');
+      if (fallback) { fallback.style.display = 'none'; }
+      var postId = parseInt(root.getAttribute('data-post-id') || '0', 10);
+      var postType = root.getAttribute('data-post-type') || 'post';
+      var collection = postType === 'page' ? 'pages' : 'posts';
+      var meta = document.querySelector('meta[name="wp-api-nonce"]');
+    var restNonce = meta ? meta.getAttribute('content') : '';
+      var editNonce = root.getAttribute('data-edit-nonce') || '';
+      var state = { post: null, media: [], users: [], templates: [], notes: [], revisions: [] };
+
+      function showNotice(message, isError) {
+        var el = document.getElementById('editor-notice');
+        if (!el) { return; }
+        el.textContent = message;
+        el.className = 'notice ' + (isError ? 'notice-error' : 'notice-success');
+        el.style.display = 'block';
+      }
+      function apiUrl(path) {
+        var q = path.indexOf('?');
+        if (q >= 0) { return '/index.php?rest_route=' + path.slice(0, q) + '&' + path.slice(q + 1); }
+        return '/index.php?rest_route=' + path;
+      }
+      async function api(path, opts) {
+        opts = opts || {};
+        var headers = opts.headers || {};
+        headers['X-WP-Nonce'] = restNonce;
+        if (opts.body && !headers['Content-Type']) { headers['Content-Type'] = 'application/json'; }
+        opts.headers = headers;
+        var res = await fetch(apiUrl(path), opts);
+        var text = await res.text();
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          var msg = (data && data.message) ? data.message : ('HTTP ' + res.status);
+          var err = new Error(msg);
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      }
+      async function loadSafe(label, path, apply) {
+        try {
+          var data = await api(path);
+          if (apply) { apply(data); }
+          return data;
+        } catch (e) {
+          showNotice('Could not load ' + label + ': ' + e.message, true);
+          return null;
+        }
+      }
+
+      function escHtml(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+      function decodeHtml(s) {
+        var ta = document.createElement('textarea');
+        ta.innerHTML = s;
+        return ta.value;
+      }
+      function stripTags(html) {
+        var d = document.createElement('div');
+        d.innerHTML = html;
+        return d.textContent || '';
+      }
+      function blocksFromHtml(html) {
+        var out = [];
+        var re = /<!--\\s*wp:([a-z0-9-]+)(?:\\s+(\\{[\\s\\S]*?\\}))?\\s*-->([\\s\\S]*?)<!--\\s*\\/wp:\\1\\s*-->/gi;
+        var last = 0;
+        var m;
+        while ((m = re.exec(html)) !== null) {
+          var before = html.slice(last, m.index);
+          if (stripTags(before).trim() !== '') {
+            out.push({ type: 'paragraph', text: stripTags(before).trim() });
+          }
+          var type = m[1].toLowerCase();
+          var inner = m[3] || '';
+          var attrs = m[2] || '';
+          if (type === 'paragraph') {
+            out.push({ type: 'paragraph', text: stripTags(inner) });
+          } else if (type === 'heading') {
+            var level = 2;
+            var lm = inner.match(/<h([1-6])/i);
+            if (lm) { level = parseInt(lm[1], 10); }
+            out.push({ type: 'heading', text: stripTags(inner), level: level });
+          } else if (type === 'quote') {
+            out.push({ type: 'quote', text: stripTags(inner) });
+          } else if (type === 'list') {
+            var items = [];
+            var ire = /<li[^>]*>([\\s\\S]*?)<\\/li>/gi;
+            var im;
+            while ((im = ire.exec(inner)) !== null) { items.push(stripTags(im[1])); }
+            out.push({ type: 'list', text: items.length ? items.join('\\n') : stripTags(inner), ordered: inner.toLowerCase().indexOf('<ol') >= 0 });
+          } else if (type === 'image') {
+            var src = '';
+            var alt = '';
+            var sm = inner.match(/src=["']([^"']*)["']/i);
+            if (sm) { src = sm[1]; }
+            var am = inner.match(/alt=["']([^"']*)["']/i);
+            if (am) { alt = am[1]; }
+            out.push({ type: 'image', text: src, alt: alt });
+          } else if (type === 'group') {
+            out.push({ type: 'group', text: stripTags(inner) });
+          } else {
+            out.push({ type: 'paragraph', text: stripTags(inner) });
+          }
+          last = re.lastIndex;
+        }
+        var rest = html.slice(last);
+        if (stripTags(rest).trim() !== '') {
+          out.push({ type: 'paragraph', text: stripTags(rest).trim() });
+        }
+        if (!out.length) { out.push({ type: 'paragraph', text: '' }); }
+        return out;
+      }
+      function parseContent(content) {
+        if (!content) { return [{ type: 'paragraph', text: '' }]; }
+        if (content.indexOf('<!-- wp:') >= 0) { return blocksFromHtml(content); }
+        var lines = content.replace(/\\r/g, '').split('\\n');
+        var out = [];
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i].trim() !== '') { out.push({ type: 'paragraph', text: lines[i].trim() }); }
+        }
+        if (!out.length) { out.push({ type: 'paragraph', text: '' }); }
+        return out;
+      }
+      function serializeBlock(b) {
+        var text = b.text || '';
+        if (b.type === 'paragraph') { return '<!-- wp:paragraph --><p>' + escHtml(text).replace(/\\n/g, '<br>') + '</p><!-- /wp:paragraph -->'; }
+        if (b.type === 'heading') {
+          var lv = parseInt(b.level || '2', 10);
+          if (lv < 1 || lv > 6) { lv = 2; }
+          var t = String(lv);
+          return '<!-- wp:heading --><h' + t + '>' + escHtml(text) + '</h' + t + '><!-- /wp:heading -->';
+        }
+        if (b.type === 'quote') { return '<!-- wp:quote --><blockquote class="wp-block-quote"><p>' + escHtml(text) + '</p></blockquote><!-- /wp:quote -->'; }
+        if (b.type === 'list') {
+          var tag = b.ordered ? 'ol' : 'ul';
+          var items = text.split('\\n');
+          var lis = '';
+          for (var i = 0; i < items.length; i++) {
+            if (items[i].trim() !== '') { lis += '<li>' + escHtml(items[i].trim()) + '</li>'; }
+          }
+          return '<!-- wp:list --><' + tag + ' class="wp-block-list">' + lis + '</' + tag + '><!-- /wp:list -->';
+        }
+        if (b.type === 'image') { return '<!-- wp:image --><figure class="wp-block-image"><img src="' + escHtml(text) + '" alt="' + escHtml(b.alt || '') + '"/></figure><!-- /wp:image -->'; }
+        if (b.type === 'group') { return '<!-- wp:group --><div class="wp-block-group"><p>' + escHtml(text) + '</p></div><!-- /wp:group -->'; }
+        return '<!-- wp:paragraph --><p>' + escHtml(text) + '</p><!-- /wp:paragraph -->';
+      }
+      function renderBlocks(blocks) {
+        var host = document.getElementById('editor-blocks');
+        host.innerHTML = '';
+        for (var i = 0; i < blocks.length; i++) { host.appendChild(makeBlock(blocks[i], i, blocks.length)); }
+        updateStats();
+      }
+      function makeBlock(b, index, total) {
+        var wrap = document.createElement('div');
+        wrap.className = 'editor-block';
+        wrap.setAttribute('data-type', b.type);
+        var head = document.createElement('div');
+        head.className = 'editor-block-head';
+        var label = document.createElement('span');
+        label.textContent = b.type.charAt(0).toUpperCase() + b.type.slice(1);
+        head.appendChild(label);
+        if (b.type === 'heading') {
+          var sel = document.createElement('select');
+          sel.className = 'block-level';
+          for (var l = 1; l <= 6; l++) {
+            var o = document.createElement('option');
+            o.value = String(l);
+            o.textContent = 'H' + l;
+            if (l === (b.level || 2)) { o.selected = true; }
+            sel.appendChild(o);
+          }
+          head.appendChild(sel);
+        }
+        if (b.type === 'list') {
+          var chk = document.createElement('input');
+          chk.type = 'checkbox';
+          chk.className = 'block-ordered';
+          if (b.ordered) { chk.checked = true; }
+          var cl = document.createElement('label');
+          cl.textContent = 'Numbered';
+          cl.appendChild(chk);
+          head.appendChild(cl);
+        }
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'block-delete';
+        del.textContent = 'Remove';
+        head.appendChild(del);
+        var up = document.createElement('button');
+        up.type = 'button';
+        up.className = 'block-up';
+        up.textContent = 'Up';
+        up.disabled = index === 0;
+        head.appendChild(up);
+        var down = document.createElement('button');
+        down.type = 'button';
+        down.className = 'block-down';
+        down.textContent = 'Down';
+        down.disabled = index === total - 1;
+        head.appendChild(down);
+        wrap.appendChild(head);
+        var ta = document.createElement('textarea');
+        ta.className = 'block-text';
+        ta.value = b.text || '';
+        if (b.type === 'image') {
+          ta.placeholder = 'Image URL';
+          var alt = document.createElement('input');
+          alt.type = 'text';
+          alt.className = 'block-alt';
+          alt.placeholder = 'Alt text';
+          alt.value = b.alt || '';
+          wrap.appendChild(ta);
+          wrap.appendChild(alt);
+        } else if (b.type === 'list') {
+          ta.placeholder = 'One item per line';
+          wrap.appendChild(ta);
+        } else {
+          ta.placeholder = b.type === 'heading' ? 'Heading text' : (b.type === 'quote' ? 'Quote text' : (b.type === 'group' ? 'Group text' : 'Paragraph text'));
+          wrap.appendChild(ta);
+        }
+        ta.addEventListener('input', updateStats);
+        del.addEventListener('click', function () { wrap.parentNode.removeChild(wrap); updateStats(); });
+        up.addEventListener('click', function () {
+          var prev = wrap.previousElementSibling;
+          if (prev) { wrap.parentNode.insertBefore(wrap, prev); renderBlockStates(); }
+        });
+        down.addEventListener('click', function () {
+          var next = wrap.nextElementSibling;
+          if (next) { wrap.parentNode.insertBefore(next, wrap); renderBlockStates(); }
+        });
+        return wrap;
+      }
+      function renderBlockStates() {
+        var host = document.getElementById('editor-blocks');
+        var blocks = host.querySelectorAll('.editor-block');
+        for (var i = 0; i < blocks.length; i++) {
+          var b = blocks[i];
+          var up = b.querySelector('.block-up');
+          var down = b.querySelector('.block-down');
+          if (up) { up.disabled = i === 0; }
+          if (down) { down.disabled = i === blocks.length - 1; }
+        }
+      }
+      function collectBlocks() {
+        var host = document.getElementById('editor-blocks');
+        var nodes = host.querySelectorAll('.editor-block');
+        var out = [];
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          var type = n.getAttribute('data-type') || 'paragraph';
+          var ta = n.querySelector('.block-text');
+          var text = ta ? ta.value : '';
+          var b = { type: type, text: text };
+          if (type === 'heading') {
+            var sel = n.querySelector('.block-level');
+            b.level = sel ? parseInt(sel.value, 10) : 2;
+          }
+          if (type === 'list') {
+            var chk = n.querySelector('.block-ordered');
+            b.ordered = !!(chk && chk.checked);
+          }
+          if (type === 'image') {
+            var alt = n.querySelector('.block-alt');
+            b.alt = alt ? alt.value : '';
+          }
+          out.push(b);
+        }
+        return out;
+      }
+      function serializeAll() {
+        var blocks = collectBlocks();
+        var parts = [];
+        for (var i = 0; i < blocks.length; i++) { parts.push(serializeBlock(blocks[i])); }
+        return parts.join('\\n');
+      }
+      function countWords() {
+        var blocks = collectBlocks();
+        var text = '';
+        for (var i = 0; i < blocks.length; i++) { text += ' ' + blocks[i].text; }
+        text = text.replace(/<[^>]*>/g, ' ').trim();
+        if (!text) { return 0; }
+        return text.split(/\\s+/).length;
+      }
+      function updateStats() {
+        var el = document.getElementById('editor-stats');
+        if (!el) { return; }
+        var words = countWords();
+        el.textContent = words + ' words, 1 minute read time. Last edited just now.';
+      }
+      function addBlock(type) {
+        var host = document.getElementById('editor-blocks');
+        var existing = host.querySelectorAll('.editor-block');
+        var b = { type: type, text: '' };
+        if (type === 'heading') { b.level = 2; }
+        if (type === 'list') { b.ordered = false; }
+        if (type === 'image') { b.alt = ''; }
+        var node = makeBlock(b, existing.length, existing.length);
+        host.appendChild(node);
+        renderBlockStates();
+        var ta = node.querySelector('.block-text');
+        if (ta) { ta.focus(); }
+        updateStats();
+      }
+
+      function fillSelect(id, items, labelFn, selectedValue) {
+        var sel = document.getElementById(id);
+        if (!sel) { return; }
+        sel.innerHTML = '';
+        if (id === 'editor-featured') {
+          var none = document.createElement('option');
+          none.value = '0';
+          none.textContent = 'None';
+          sel.appendChild(none);
+        }
+        for (var i = 0; i < items.length; i++) {
+          var o = document.createElement('option');
+          o.value = String(items[i].id);
+          o.textContent = labelFn(items[i]);
+          sel.appendChild(o);
+        }
+        if (selectedValue != null) { sel.value = String(selectedValue); }
+      }
+      function renderRevisions() {
+        var countEl = document.getElementById('editor-revision-count');
+        if (countEl) { countEl.textContent = 'Revisions ' + state.revisions.length; }
+        var host = document.getElementById('editor-revisions');
+        if (!host) { return; }
+        host.innerHTML = '';
+        if (!state.revisions.length) {
+          host.textContent = 'No revisions yet.';
+          return;
+        }
+        for (var i = 0; i < state.revisions.length; i++) {
+          var r = state.revisions[i];
+          var row = document.createElement('div');
+          row.className = 'editor-revision';
+          var label = document.createElement('span');
+          var title = (r.title && r.title.rendered) ? r.title.rendered : 'Revision';
+          var when = r.modified || '';
+          label.textContent = (r.is_autosave ? 'Autosave' : 'Revision #' + r.id) + ' - ' + title + ' ' + when;
+          row.appendChild(label);
+          if (!r.is_autosave) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'button secondary revision-restore';
+            btn.setAttribute('data-revision', String(r.id));
+            btn.textContent = 'Restore';
+            btn.addEventListener('click', function (ev) {
+              var rid = ev.currentTarget.getAttribute('data-revision');
+              restoreRevision(rid);
+            });
+            row.appendChild(btn);
+          }
+          host.appendChild(row);
+        }
+      }
+      async function loadRevisions() {
+        if (!postId) { return; }
+        try {
+          var revs = await api('/wp/v2/' + collection + '/' + postId + '/revisions?per_page=100&context=edit');
+          state.revisions = Array.isArray(revs) ? revs : [];
+          renderRevisions();
+        } catch (e) {
+          showNotice('Could not load revisions: ' + e.message, true);
+        }
+      }
+      async function restoreRevision(rid) {
+        try {
+          await api('/wp/v2/' + collection + '/' + postId + '/revisions/' + rid + '/restore', { method: 'POST', body: '{}' });
+          showNotice('Revision restored.', false);
+          window.location.href = '/wp-admin/post.php?post=' + postId + '&action=edit&message=restored';
+        } catch (e) {
+          showNotice('Could not restore revision: ' + e.message, true);
+        }
+      }
+
+      function applyPost(post) {
+        state.post = post;
+        var titleEl = document.getElementById('editor-title');
+        if (titleEl) { titleEl.value = (post.title && post.title.raw != null) ? post.title.raw : ((post.title && post.title.rendered) ? post.title.rendered : titleEl.value); }
+        var excerptEl = document.getElementById('editor-excerpt');
+        if (excerptEl) { excerptEl.value = post.excerpt && post.excerpt.rendered != null ? post.excerpt.rendered : ''; }
+        var statusEl = document.getElementById('editor-status');
+        if (statusEl && post.status) { statusEl.value = post.status; }
+        var dateEl = document.getElementById('editor-date');
+        if (dateEl && post.date) { dateEl.value = post.date.slice(0, 16); }
+        var slugEl = document.getElementById('editor-slug');
+        if (slugEl && post.slug) { slugEl.value = post.slug; }
+        var catEl = document.getElementById('editor-category');
+        if (catEl && post.categories && post.categories.length) { catEl.value = String(post.categories[0]); }
+        var tmplEl = document.getElementById('editor-template');
+        if (tmplEl) { tmplEl.value = post.template ? post.template : 'default'; if (!tmplEl.value) { tmplEl.value = 'default'; } }
+        var csEl = document.getElementById('editor-comment-status');
+        if (csEl && post.comment_status) { csEl.value = post.comment_status; }
+        var featEl = document.getElementById('editor-featured');
+        if (featEl) { featEl.value = String(post.featured_media || 0); }
+        var authorEl = document.getElementById('editor-author');
+        if (authorEl && post.author) { authorEl.value = String(post.author); }
+        var raw = (post.content && post.content.raw != null) ? post.content.raw : ((post.content && post.content.rendered) ? post.content.rendered : '');
+        renderBlocks(parseContent(raw));
+      }
+
+      async function loadInitial() {
+        if (postId) {
+          await loadSafe('post', '/wp/v2/' + collection + '/' + postId + '?context=edit', applyPost);
+        } else {
+          renderBlocks([{ type: 'paragraph', text: '' }]);
+        }
+        await Promise.all([
+          loadSafe('templates', '/wp/v2/templates?context=edit&per_page=100', function (t) { state.templates = t || []; }),
+          loadSafe('template parts', '/wp/v2/template-parts?context=edit&per_page=100', function (t) { state.parts = t || []; }),
+          loadSafe('notes', '/wp/v2/comments?type=note&status=all&context=edit' + (postId ? '&post=' + postId : ''), function (n) {
+            state.notes = Array.isArray(n) ? n : [];
+            var host = document.getElementById('editor-notes');
+            if (host) {
+              if (!state.notes.length) { host.textContent = 'No notes yet.'; }
+              else {
+                host.innerHTML = '';
+                for (var i = 0; i < state.notes.length; i++) {
+                  var p = document.createElement('p');
+                  var raw = state.notes[i].content && state.notes[i].content.raw ? state.notes[i].content.raw : ((state.notes[i].content && state.notes[i].content.rendered) ? stripTags(state.notes[i].content.rendered) : '');
+                  p.textContent = raw;
+                  host.appendChild(p);
+                }
+              }
+            }
+          }),
+          loadSafe('media', '/wp/v2/media?context=edit&per_page=100', function (m) {
+            state.media = Array.isArray(m) ? m : [];
+            fillSelect('editor-featured', state.media, function (x) { return (x.title && x.title.rendered) ? x.title.rendered : ('Media #' + x.id); }, state.post ? state.post.featured_media : 0);
+          }),
+          loadSafe('users', '/wp/v2/users?context=edit&per_page=100', function (u) {
+            state.users = Array.isArray(u) ? u : [];
+            fillSelect('editor-author', state.users, function (x) { return x.name || x.slug || ('User #' + x.id); }, state.post ? state.post.author : null);
+          })
+        ]);
+        if (postId) { await loadRevisions(); }
+      }
+
+      function payload() {
+        var titleEl = document.getElementById('editor-title');
+        var statusEl = document.getElementById('editor-status');
+        var dateEl = document.getElementById('editor-date');
+        var slugEl = document.getElementById('editor-slug');
+        var catEl = document.getElementById('editor-category');
+        var tagsEl = document.getElementById('editor-tags');
+        var featEl = document.getElementById('editor-featured');
+        var authorEl = document.getElementById('editor-author');
+        var tmplEl = document.getElementById('editor-template');
+        var excerptEl = document.getElementById('editor-excerpt');
+        var csEl = document.getElementById('editor-comment-status');
+        var body = {
+          title: titleEl ? titleEl.value : '',
+          content: serializeAll(),
+          status: statusEl ? statusEl.value : 'draft',
+          slug: slugEl ? slugEl.value : '',
+          excerpt: excerptEl ? excerptEl.value : '',
+          template: tmplEl ? tmplEl.value : 'default',
+          comment_status: csEl ? csEl.value : 'open',
+          ping_status: 'open'
+        };
+        if (dateEl && dateEl.value) { body.date = dateEl.value; }
+        if (catEl) { body.categories = [parseInt(catEl.value || '0', 10)]; }
+        if (tagsEl) {
+          var rawTags = tagsEl.value.split(',');
+          var tags = [];
+          for (var i = 0; i < rawTags.length; i++) { if (rawTags[i].trim() !== '') { tags.push(rawTags[i].trim()); } }
+          body.tags = tags;
+        }
+        if (featEl) { body.featured_media = parseInt(featEl.value || '0', 10); }
+        if (authorEl && authorEl.value) { body.author = parseInt(authorEl.value, 10); }
+        return body;
+      }
+      async function savePost() {
+        try {
+          showNotice('Saving...', false);
+          var body = payload();
+          var saved;
+          if (postId) {
+            saved = await api('/wp/v2/' + collection + '/' + postId, { method: 'PUT', body: JSON.stringify(body) });
+            state.post = saved;
+            postId = saved.id;
+            showNotice('Post saved.', false);
+            var rid = document.getElementById('editor-root');
+            if (rid) { rid.setAttribute('data-post-id', String(postId)); }
+            await loadRevisions();
+            updateStats();
+          } else {
+            saved = await api('/wp/v2/' + collection, { method: 'POST', body: JSON.stringify(body) });
+            var msg = saved.status === 'publish' ? 'publish' : (saved.status === 'pending' ? 'pending' : (saved.status === 'future' ? 'future' : 'draft'));
+            window.location.href = '/wp-admin/post.php?post=' + saved.id + '&action=edit&message=' + msg;
+          }
+        } catch (e) {
+          showNotice('Save failed: ' + e.message, true);
+        }
+      }
+      async function saveAutosave() {
+        if (!postId) { showNotice('Save the post first before autosaving.', true); return; }
+        try {
+          var titleEl = document.getElementById('editor-title');
+          var body = { title: titleEl ? titleEl.value : '', content: serializeAll() };
+          await api('/wp/v2/' + collection + '/' + postId + '/autosaves', { method: 'POST', body: JSON.stringify(body) });
+          showNotice('Autosave saved.', false);
+          await loadRevisions();
+        } catch (e) {
+          showNotice('Autosave failed: ' + e.message, true);
+        }
+      }
+      async function trashPost() {
+        if (!postId) { return; }
+        try {
+          await api('/wp/v2/' + collection + '/' + postId, { method: 'DELETE' });
+          showNotice('Moved to trash.', false);
+          var statusEl = document.getElementById('editor-status');
+          if (statusEl) { statusEl.value = 'trash'; }
+        } catch (e) {
+          showNotice('Trash failed: ' + e.message, true);
+        }
+      }
+
+      var addButtons = document.querySelectorAll('.add-block');
+      for (var i = 0; i < addButtons.length; i++) {
+        addButtons[i].addEventListener('click', function (ev) { addBlock(ev.currentTarget.getAttribute('data-block')); });
+      }
+      var saveBtn = document.getElementById('editor-save');
+      if (saveBtn) { saveBtn.addEventListener('click', savePost); }
+      var autoBtn = document.getElementById('editor-autosave');
+      if (autoBtn) { autoBtn.addEventListener('click', saveAutosave); }
+      var trashBtn = document.getElementById('editor-trash');
+      if (trashBtn) { trashBtn.addEventListener('click', trashPost); }
+      var titleInput = document.getElementById('editor-title');
+      if (titleInput) { titleInput.addEventListener('input', updateStats); }
+      loadInitial();
+    })();
+    """
+}
+
+pub fn render_site_editor(site: str, user: User) -> str {
+    let content = """
+    <div id="site-editor-root">
+      <div id="site-editor-notice" class="notice" role="alert" style="display:none;"></div>
+      <h1>Site Editor</h1>
+      <div style="display:grid;grid-template-columns:240px minmax(0,1fr);gap:18px;">
+        <nav class="site-editor-nav" aria-label="Site Editor" style="background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+          <h2>Design</h2>
+          <p>Customize the appearance of your website using the block editor.</p>
+          <ul style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px;">
+            <li><a href="#identity">Identity</a></li>
+            <li><a href="#styles">Styles</a></li>
+            <li><a href="#pages">Pages</a></li>
+            <li><a href="#navigation">Navigation</a></li>
+            <li><a href="#patterns">Patterns</a></li>
+            <li><a href="#templates">Templates</a></li>
+            <li><a href="#parts">Template Parts</a></li>
+            <li><a href="#saved">Saved</a></li>
+          </ul>
+        </nav>
+        <div>
+          <div class="editor-canvas" style="background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:18px;">
+            <p class="canvas-resize-hint" style="font-size:12px;color:#50575e;">Use left and right arrow keys to resize the canvas. Hold shift to resize in larger increments.</p>
+            <div id="site-editor-canvas" style="border:1px dashed #c3c4c7;border-radius:6px;padding:18px;min-height:220px;">
+              <h2>Index</h2>
+              <p>Template preview loaded from Ipsum.</p>
+            </div>
+          </div>
+          <section id="styles" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Styles</h2>
+            <p>Global Styles</p>
+            <label>Accent color <input id="style-accent" type="text" value="#8a4b2a"></label>
+            <label>Background color <input id="style-background" type="text" value="#fdfbf7"></label>
+            <label>Text color <input id="style-text" type="text" value="#1d1d1f"></label>
+            <label>Font size <input id="style-font-size" type="text" value="17px"></label>
+            <p><button type="button" id="style-save" class="button">Save Styles</button></p>
+          </section>
+          <section id="templates" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Templates (<span id="template-count">0</span>)</h2>
+            <ul id="site-templates"></ul>
+          </section>
+          <section id="parts" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Template Parts (<span id="part-count">0</span>)</h2>
+            <ul id="site-parts"></ul>
+            <div id="part-editor" style="display:none;margin-top:12px;border-top:1px solid #eee;padding-top:10px;">
+              <h3 id="part-editor-title">Edit part</h3>
+              <textarea id="part-content" rows="8" style="width:100%;font-family:monospace;"></textarea>
+              <p><button type="button" id="part-save" class="button">Save part</button> <span id="part-status"></span></p>
+            </div>
+          </section>
+          <section id="patterns" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Patterns (<span id="pattern-count">0</span>)</h2>
+            <ul id="site-patterns"></ul>
+          </section>
+          <section id="saved" style="margin-top:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;padding:14px;">
+            <h2>Saved</h2>
+            <p>Navigation and font families are loaded from the active Ipsum theme.</p>
+            <div id="site-fonts"></div>
+            <div id="site-menus"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <script>${site_editor_js()}</script>
+    """
+    let out = admin_shell(site, "Site Editor", user, "", content, 0i64)
+    let titled = out.replace("<title>Site Editor ‹ ${esc(site)} — WordPress</title>", "<title>Index ‹ Template ‹ ${esc(site)} ‹ Editor — WordPress</title>")
+    titled.replace("<body class=\"wp-admin wp-core-ui\">", "<body class=\"wp-admin wp-core-ui site-editor-php block-editor-page wp-theme-ipsum\">")
+}
+
+pub fn site_editor_js() -> str {
+    """
+    (function () {
+      var root = document.getElementById('site-editor-root');
+      if (!root) { return; }
+      var meta = document.querySelector('meta[name="wp-api-nonce"]');
+    var nonce = meta ? meta.getAttribute('content') : '';
+      var currentPart = null;
+      function apiUrl(path) {
+        var q = path.indexOf('?');
+        if (q >= 0) { return '/index.php?rest_route=' + path.slice(0, q) + '&' + path.slice(q + 1); }
+        return '/index.php?rest_route=' + path;
+      }
+      async function api(path, opts) {
+        opts = opts || {};
+        var headers = opts.headers || {};
+        headers['X-WP-Nonce'] = nonce;
+        if (opts.body) { headers['Content-Type'] = 'application/json'; }
+        opts.headers = headers;
+        var res = await fetch(apiUrl(path), opts);
+        var text = await res.text();
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        if (!res.ok) {
+          var msg = (data && data.message) ? data.message : ('HTTP ' + res.status);
+          var err = new Error(msg);
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      }
+      function showNotice(message, isError) {
+        var el = document.getElementById('site-editor-notice');
+        if (!el) { return; }
+        el.textContent = message;
+        el.className = 'notice ' + (isError ? 'notice-error' : 'notice-success');
+        el.style.display = 'block';
+      }
+      async function loadSafe(label, path, apply) {
+        try {
+          var data = await api(path);
+          if (apply) { apply(data); }
+          return data;
+        } catch (e) {
+          showNotice('Could not load ' + label + ': ' + e.message, true);
+          return null;
+        }
+      }
+      function makeItem(text) {
+        var li = document.createElement('li');
+        li.textContent = text;
+        return li;
+      }
+      function renderTemplates(list) {
+        var host = document.getElementById('site-templates');
+        host.innerHTML = '';
+        document.getElementById('template-count').textContent = String((list || []).length);
+        for (var i = 0; i < (list || []).length; i++) {
+          var t = list[i];
+          var title = (t.title && t.title.rendered) ? t.title.rendered : (t.title || t.slug);
+          host.appendChild(makeItem(title + ' (' + (t.slug || '') + ')'));
+        }
+      }
+      function renderParts(list) {
+        var host = document.getElementById('site-parts');
+        host.innerHTML = '';
+        document.getElementById('part-count').textContent = String((list || []).length);
+        for (var i = 0; i < (list || []).length; i++) {
+          var p = list[i];
+          var li = document.createElement('li');
+          var title = (p.title && p.title.rendered) ? p.title.rendered : (p.title || p.slug);
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'button secondary part-edit';
+          btn.setAttribute('data-slug', p.slug || '');
+          btn.setAttribute('data-title', title);
+          btn.textContent = title;
+          btn.addEventListener('click', function (ev) { openPart(ev.currentTarget.getAttribute('data-slug'), ev.currentTarget.getAttribute('data-title')); });
+          li.appendChild(btn);
+          host.appendChild(li);
+        }
+      }
+      function renderPatterns(list) {
+        var host = document.getElementById('site-patterns');
+        host.innerHTML = '';
+        document.getElementById('pattern-count').textContent = String((list || []).length);
+        for (var i = 0; i < (list || []).length; i++) {
+          var p = list[i];
+          var title = (p.title && p.title.rendered) ? p.title.rendered : (p.title || p.name || p.slug);
+          host.appendChild(makeItem(title));
+        }
+      }
+      function applyGlobalStyles(style) {
+        if (!style) { return; }
+        try {
+          var palette = style.settings.color.palette;
+          for (var i = 0; i < palette.length; i++) {
+            if (palette[i].slug === 'accent') { document.getElementById('style-accent').value = palette[i].color; }
+            if (palette[i].slug === 'background') { document.getElementById('style-background').value = palette[i].color; }
+            if (palette[i].slug === 'text') { document.getElementById('style-text').value = palette[i].color; }
+          }
+          if (style.settings.typography && style.settings.typography.fontSize) { document.getElementById('style-font-size').value = style.settings.typography.fontSize; }
+        } catch (e) {}
+      }
+      async function openPart(slug, title) {
+        currentPart = slug;
+        document.getElementById('part-editor').style.display = 'block';
+        document.getElementById('part-editor-title').textContent = 'Edit ' + title + ' (' + slug + ')';
+        document.getElementById('part-status').textContent = '';
+        try {
+          var part = await api('/wp/v2/template-parts/' + encodeURIComponent(slug) + '?context=edit');
+          if (part && part.content) { document.getElementById('part-content').value = part.content.raw != null ? part.content.raw : (part.content.rendered || ''); }
+        } catch (e) {
+          showNotice('Could not load template part: ' + e.message, true);
+        }
+      }
+      async function savePart() {
+        if (!currentPart) { return; }
+        try {
+          var content = document.getElementById('part-content').value;
+          await api('/wp/v2/template-parts/' + encodeURIComponent(currentPart), { method: 'POST', body: JSON.stringify({ content: content }) });
+          document.getElementById('part-status').textContent = 'Saved.';
+          showNotice('Template part saved.', false);
+        } catch (e) {
+          showNotice('Could not save template part: ' + e.message, true);
+        }
+      }
+      async function saveStyles() {
+        try {
+          var body = {
+            accent: document.getElementById('style-accent').value,
+            background: document.getElementById('style-background').value,
+            text: document.getElementById('style-text').value,
+            font_size: document.getElementById('style-font-size').value
+          };
+          await api('/wp/v2/global-styles/ipsum', { method: 'POST', body: JSON.stringify(body) });
+          showNotice('Global styles saved.', false);
+        } catch (e) {
+          showNotice('Could not save global styles: ' + e.message, true);
+        }
+      }
+      var partSave = document.getElementById('part-save');
+      if (partSave) { partSave.addEventListener('click', savePart); }
+      var styleSave = document.getElementById('style-save');
+      if (styleSave) { styleSave.addEventListener('click', saveStyles); }
+      Promise.all([
+        loadSafe('templates', '/wp/v2/templates?context=edit&per_page=100', renderTemplates),
+        loadSafe('template parts', '/wp/v2/template-parts?context=edit&per_page=100', renderParts),
+        loadSafe('patterns', '/wp/v2/patterns?per_page=100', renderPatterns),
+        loadSafe('global styles', '/wp/v2/global-styles/ipsum', applyGlobalStyles),
+        loadSafe('font families', '/wp/v2/font-families', function (f) {
+          var host = document.getElementById('site-fonts');
+          if (!host) { return; }
+          host.innerHTML = '';
+          for (var i = 0; i < (f || []).length; i++) { host.appendChild(makeItem(f[i].name + ' - ' + f[i].fontFamily)); }
+        }),
+        loadSafe('menus', '/wp/v2/menus', function (m) {
+          var host = document.getElementById('site-menus');
+          if (!host) { return; }
+          host.innerHTML = '';
+          for (var i = 0; i < (m || []).length; i++) { host.appendChild(makeItem('Menu: ' + m[i].name)); }
+        }),
+        loadSafe('sidebars', '/wp/v2/sidebars', null),
+        loadSafe('widgets', '/wp/v2/widgets', null)
+      ]);
+    })();
+    """
 }

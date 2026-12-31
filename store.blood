@@ -54,6 +54,11 @@ pub struct Post {
     pub parent_id: i64,
     pub menu_order: i64,
     pub template: str,
+    pub excerpt: str,
+    pub featured_media: i64,
+    pub comment_status: str,
+    pub ping_status: str,
+    pub sticky: i64,
 }
 
 pub struct Revision {
@@ -308,6 +313,11 @@ fn row_to_post(row: view bsqlite.OutRow) -> Post {
         parent_id: cell_i64(row, 14),
         menu_order: cell_i64(row, 15),
         template: cell_text(row, 16),
+        excerpt: cell_text(row, 17),
+        featured_media: cell_i64(row, 18),
+        comment_status: cell_text(row, 19),
+        ping_status: cell_text(row, 20),
+        sticky: cell_i64(row, 21),
     }
 }
 
@@ -326,7 +336,7 @@ fn row_to_revision(row: view bsqlite.OutRow) -> Revision {
     }
 }
 
-const POST_COLUMNS: str = "SELECT p.id, p.post_title, p.post_content, p.post_name, p.post_status, p.post_author, p.post_category, p.post_date, p.post_modified, COALESCE(c.name, ''), COALESCE(u.display_name, ''), p.post_type, p.post_password, p.post_format, p.post_parent, p.menu_order, p.page_template FROM posts p LEFT JOIN categories c ON c.term_id = p.post_category LEFT JOIN users u ON u.id = p.post_author"
+const POST_COLUMNS: str = "SELECT p.id, p.post_title, p.post_content, p.post_name, p.post_status, p.post_author, p.post_category, p.post_date, p.post_modified, COALESCE(c.name, ''), COALESCE(u.display_name, ''), p.post_type, p.post_password, p.post_format, p.post_parent, p.menu_order, p.page_template, p.post_excerpt, p.featured_media, p.comment_status, p.ping_status, p.sticky FROM posts p LEFT JOIN categories c ON c.term_id = p.post_category LEFT JOIN users u ON u.id = p.post_author"
 
 pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, user_login TEXT NOT NULL UNIQUE, user_email TEXT NOT NULL UNIQUE, user_pass TEXT NOT NULL, display_name TEXT NOT NULL, role TEXT NOT NULL, first_name TEXT NOT NULL DEFAULT '', last_name TEXT NOT NULL DEFAULT '', nickname TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '')")?
@@ -423,6 +433,22 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
         let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_alt TEXT NOT NULL DEFAULT ''")?
         let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_filesize INTEGER NOT NULL DEFAULT 0")?
         let _ = db.exec("ALTER TABLE posts ADD COLUMN attachment_meta TEXT NOT NULL DEFAULT ''")?
+    }
+    let has_editor_cols = false
+    for i in 0..pcols.len() {
+        match pcols.get(i) {
+            .Some(row) => {
+                let n = cell_text(row, 1)
+                if n == "featured_media" { has_editor_cols = true }
+            }
+            .None => {}
+        }
+    }
+    if !has_editor_cols {
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN featured_media INTEGER NOT NULL DEFAULT 0")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN comment_status TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN ping_status TEXT NOT NULL DEFAULT ''")?
+        let _ = db.exec("ALTER TABLE posts ADD COLUMN sticky INTEGER NOT NULL DEFAULT 0")?
     }
     let _ = db.exec("CREATE TABLE IF NOT EXISTS categories (term_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', parent_id INTEGER NOT NULL DEFAULT 0)")?
     let ccols = db.query_params("PRAGMA table_info(categories)", [])?
@@ -1286,6 +1312,42 @@ pub fn list_revisions(mut db: bsqlite.Database, post_id: i64) -> Vec<Revision> n
     out
 }
 
+pub fn update_post_editor_fields(mut db: bsqlite.Database, id: i64, excerpt: str, featured_media: i64, comment_status: str, ping_status: str, sticky: i64, category_id: i64, author_id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_post(mut db, id)? {
+        .None => false,
+        .Some(_) => {
+            let _ = db.exec_params(
+                "UPDATE posts SET post_excerpt = ?, featured_media = ?, comment_status = ?, ping_status = ?, sticky = ?, post_category = ?, post_author = ? WHERE id = ?",
+                [pv_text(excerpt), pv_int(featured_media), pv_text(comment_status), pv_text(ping_status), pv_int(sticky), pv_int(category_id), pv_int(author_id), pv_int(id)],
+            )?
+            true
+        }
+    }
+}
+
+pub fn upsert_autosave(mut db: bsqlite.Database, post_id: i64, title: str, content: str, author_id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_post(mut db, post_id)? {
+        .None => false,
+        .Some(p) => {
+            let existing: Option<i64> = Option.None
+            let rs = db.query_params("SELECT id FROM revisions WHERE post_id = ? AND is_autosave = 1 ORDER BY id DESC LIMIT 1", [pv_int(post_id)])?
+            match rs.get(0) {
+                .Some(row) => { existing = Option.Some(cell_i64(row, 0)) }
+                .None => {}
+            }
+            match existing {
+                .Some(rid) => {
+                    let _ = db.exec_params("UPDATE revisions SET post_title = ?, post_content = ?, post_name = ?, post_status = ?, post_date = ?, revision_author = ?, created_at = ? WHERE id = ?", [pv_text(title), pv_text(content), pv_text(p.slug), pv_text(p.status), pv_text(p.date_utc), pv_int(author_id), pv_text(now_utc()), pv_int(rid)])?
+                }
+                .None => {
+                    let _ = db.exec_params("INSERT INTO revisions (post_id, post_title, post_content, post_name, post_status, post_date, revision_author, created_at, is_autosave) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)", [pv_int(post_id), pv_text(title), pv_text(content), pv_text(p.slug), pv_text(p.status), pv_text(p.date_utc), pv_int(author_id), pv_text(now_utc())])?
+                }
+            }
+            true
+        }
+    }
+}
+
 pub fn count_revisions(mut db: bsqlite.Database, post_id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let rs = db.query_params("SELECT COUNT(*) FROM revisions WHERE post_id = ?", [pv_int(post_id)])?
     match rs.get(0) {
@@ -2054,4 +2116,140 @@ pub fn date_older_than_days(mut db: bsqlite.Database, date_utc: str, days: i64) 
         .Some(row) => cell_i64(row, 0) > 0i64,
         .None => false,
     }
+}
+
+// ---------- Phase 6: Ipsum block theme data ----------
+
+pub fn ipsum_template_slugs() -> Vec<str> {
+    ["index", "home", "front-page", "single", "page", "singular", "archive", "search", "404", "category", "tag"].to_vec()
+}
+
+pub fn ipsum_template_title(slug: str) -> str {
+    match slug {
+        "index" => "Index"
+        "home" => "Blog Home"
+        "front-page" => "Front Page"
+        "single" => "Single Posts"
+        "page" => "Pages"
+        "singular" => "Singular"
+        "archive" => "Archives"
+        "search" => "Search Results"
+        "404" => "404 Not Found"
+        "category" => "Category Archives"
+        "tag" => "Tag Archives"
+        _ => "Template"
+    }
+}
+
+pub fn ipsum_template_default(slug: str) -> str {
+    match slug {
+        "index" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:heading --><h2>Latest from the journal</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Browse the newest stories, essays, and notes.</p><!-- /wp:paragraph --></div><!-- /wp:group -->"
+        "home" => "<!-- wp:heading --><h2>Fresh writing</h2><!-- /wp:heading --><!-- wp:paragraph --><p>A quiet home for new posts.</p><!-- /wp:paragraph -->"
+        "front-page" => "<!-- wp:heading --><h2>Welcome</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Stories, notes, and ideas worth keeping.</p><!-- /wp:paragraph -->"
+        "single" => "<!-- wp:group --><div class=\"wp-block-group\"><!-- wp:paragraph --><p>Read the full entry below.</p><!-- /wp:paragraph --></div><!-- /wp:group -->"
+        "page" => "<!-- wp:paragraph --><p>A standalone page.</p><!-- /wp:paragraph -->"
+        "singular" => "<!-- wp:paragraph --><p>One entry, one page.</p><!-- /wp:paragraph -->"
+        "archive" => "<!-- wp:heading --><h2>Archive</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts collected by date, category, or author.</p><!-- /wp:paragraph -->"
+        "search" => "<!-- wp:paragraph --><p>Search results for your query.</p><!-- /wp:paragraph -->"
+        "404" => "<!-- wp:heading --><h2>Nothing here</h2><!-- /wp:heading --><!-- wp:paragraph --><p>That page could not be found.</p><!-- /wp:paragraph -->"
+        "category" => "<!-- wp:heading --><h2>Category</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts in this category.</p><!-- /wp:paragraph -->"
+        "tag" => "<!-- wp:heading --><h2>Tag</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Posts with this tag.</p><!-- /wp:paragraph -->"
+        _ => "<!-- wp:paragraph --><p>Template content.</p><!-- /wp:paragraph -->"
+    }
+}
+
+pub fn ipsum_template_content(mut db: bsqlite.Database, slug: str, fallback: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let saved = get_option(mut db, "ipsum_template_${slug}", "")?
+    if saved.len() > 0u64 { saved } else { fallback }
+}
+
+pub fn ipsum_part_slugs() -> Vec<str> {
+    ["header", "footer", "header-minimal", "footer-minimal", "post-meta", "comments", "sidebar", "search"].to_vec()
+}
+
+pub fn ipsum_part_title(slug: str) -> str {
+    match slug {
+        "header" => "Header"
+        "footer" => "Footer"
+        "header-minimal" => "Header (Minimal)"
+        "footer-minimal" => "Footer (Minimal)"
+        "post-meta" => "Post Meta"
+        "comments" => "Comments"
+        "sidebar" => "Sidebar"
+        "search" => "Search"
+        _ => "Template Part"
+    }
+}
+
+pub fn ipsum_part_area(slug: str) -> str {
+    match slug {
+        "header" | "header-minimal" => "header"
+        "footer" | "footer-minimal" => "footer"
+        _ => "uncategorized"
+    }
+}
+
+pub fn ipsum_part_default(slug: str) -> str {
+    match slug {
+        "header" => "<!-- wp:paragraph --><p>Ideas, stories, and notes.</p><!-- /wp:paragraph -->"
+        "footer" => "<!-- wp:paragraph --><p>Powered by Ipsum.</p><!-- /wp:paragraph -->"
+        "header-minimal" => "<!-- wp:paragraph --><p>Just the essentials.</p><!-- /wp:paragraph -->"
+        "footer-minimal" => "<!-- wp:paragraph --><p>Thank you for reading.</p><!-- /wp:paragraph -->"
+        "post-meta" => "<!-- wp:paragraph --><p>Written with care.</p><!-- /wp:paragraph -->"
+        "comments" => "<!-- wp:paragraph --><p>Join the conversation.</p><!-- /wp:paragraph -->"
+        "sidebar" => "<!-- wp:heading --><h3>About</h3><!-- /wp:heading --><!-- wp:paragraph --><p>A short note about this site.</p><!-- /wp:paragraph -->"
+        "search" => "<!-- wp:paragraph --><p>Find an older story.</p><!-- /wp:paragraph -->"
+        _ => ""
+    }
+}
+
+pub fn ipsum_part_content(mut db: bsqlite.Database, slug: str, fallback: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let saved = get_option(mut db, "ipsum_part_${slug}", "")?
+    if saved.len() > 0u64 { saved } else { fallback }
+}
+
+pub fn theme_clean_css(value: str) -> str {
+    let out = value.replace("<", "").replace(">", "").replace("{", "").replace("}", "").replace(";", "").replace("\n", " ").trim()
+    if out.len() == 0u64 { return "" }
+    out
+}
+
+pub fn theme_style_value(mut db: bsqlite.Database, key: str, fallback: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let raw = get_option(mut db, "ipsum_style_${key}", "")?
+    if raw.len() > 0u64 { raw } else { fallback }
+}
+
+pub fn theme_save_style(mut db: bsqlite.Database, key: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    set_option(mut db, "ipsum_style_${key}", theme_clean_css(value))?
+}
+
+pub fn theme_global_styles_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let accent = theme_style_value(mut db, "accent", "#8a4b2a")?
+    let bg = theme_style_value(mut db, "background", "#fdfbf7")?
+    let text = theme_style_value(mut db, "text", "#1d1d1f")?
+    let size = theme_style_value(mut db, "font_size", "17px")?
+    let accent_j = json_escape_local(accent)
+    let bg_j = json_escape_local(bg)
+    let text_j = json_escape_local(text)
+    let size_j = json_escape_local(size)
+    "{\"id\":\"ipsum\",\"theme\":\"ipsum\",\"settings\":{\"color\":{\"palette\":[{\"slug\":\"accent\",\"color\":\"${accent_j}\",\"name\":\"Accent\"},{\"slug\":\"background\",\"color\":\"${bg_j}\",\"name\":\"Background\"},{\"slug\":\"text\",\"color\":\"${text_j}\",\"name\":\"Text\"}]},\"typography\":{\"fontSize\":\"${size_j}\",\"fontFamily\":\"system-ui, -apple-system, Segoe UI, sans-serif\"}},\"styles\":{\"color\":{\"background\":\"${bg_j}\",\"text\":\"${text_j}\"},\"elements\":{\"link\":{\"color\":{\"text\":\"${accent_j}\"}}}}}"
+}
+
+fn json_escape_local(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 34u8 { out.push("\\\"") }
+        else if b == 92u8 { out.push("\\\\") }
+        else { out.push(std.text.from_utf8_slice([b]) ?? "") }
+    }
+    out
+}
+
+pub fn theme_global_css(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let accent = theme_style_value(mut db, "accent", "#8a4b2a")?
+    let bg = theme_style_value(mut db, "background", "#fdfbf7")?
+    let text = theme_style_value(mut db, "text", "#1d1d1f")?
+    let size = theme_style_value(mut db, "font_size", "17px")?
+    "<style id=\"global-styles-inline-css\">:root{--accent:${accent};--bg:${bg};--text:${text};}body{background:${bg};color:${text};font-size:${size};}</style>"
 }

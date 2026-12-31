@@ -1,0 +1,302 @@
+namespace bloodpress
+
+fn p6_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn p6_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn p6_count(hay: str, needle: str) -> i64 {
+    let n = 0i64
+    let at = 0u64
+    let step = if needle.len() == 0u64 { 1u64 } else { needle.len() }
+    while at < hay.len() {
+        let sub = hay[at..].clone()
+        match try sub.find(needle) {
+            .Ok(k) => {
+                n = n + 1i64
+                at = at + k + step
+            }
+            .Err(_) => { break }
+        }
+    }
+    n
+}
+
+fn p6_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p6_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p6_enc(kv.0))
+                out.push("=")
+                out.push(p6_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p6_seed(path: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn p6_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn p6_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p6_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    p6_cookie(r.headers, "wordpress_logged_in_bloodpress")
+}
+
+fn p6_rest(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
+    let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else if method == "DELETE" { .Delete } else { .Get }
+    let hdrs = if token.len() > 0u64 { "Cookie: wordpress_logged_in_bloodpress=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\nContent-Type: application/json\r\n" } else { "Content-Type: application/json\r\n" }
+    http.call(m, "/index.php?rest_route=${route}", hdrs, body)
+}
+
+fn p6_int_after(body: str, key: str) -> i64 {
+    let idx = p6_index(body, key)
+    if idx < 0i64 { return 0i64 }
+    let at = (idx + key.len().to_i64()).to_u64()
+    let digits: str = ""
+    while at < body.len() {
+        let b: u8 = body.byte(at)
+        if b >= 48u8 && b <= 57u8 {
+            digits.push(std.text.from_utf8_slice([b]) ?? "")
+            at = at + 1u64
+        } else {
+            break
+        }
+    }
+    parse_uint(digits)
+}
+
+fn p6_contains(hay: str, needle: str) -> bool {
+    p6_index(hay, needle) >= 0i64
+}
+
+test "phase6 block editor REST saves, revisions, template parts and styles" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp6")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p6_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p6_login()
+            let cookie = "Cookie: wordpress_logged_in_bloodpress=${token}\r\n"
+
+            // Editor load: title, body classes, fallback, sidebar labels and REST nonce.
+            let edit_seed = http.call(.Get, "/wp-admin/post.php?post=1&action=edit", cookie.clone())
+            assert edit_seed.status == 200
+            let eh = p6_body(edit_seed)
+            assert p6_contains(eh, "<title>Edit Post “Hello world!” ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(eh, "block-editor-page")
+            assert p6_contains(eh, "post-php")
+            assert p6_contains(eh, "post-type-post")
+            assert p6_contains(eh, "The block editor requires JavaScript. Please enable JavaScript in your browser settings, or install the Classic Editor plugin.")
+            assert p6_contains(eh, "name=\"wp-api-nonce\"")
+            assert p6_contains(eh, "id=\"editor-blocks\"")
+            assert p6_contains(eh, "Preview")
+            assert p6_contains(eh, "Categories")
+            assert p6_contains(eh, "Tags")
+            assert p6_contains(eh, "Featured image")
+            assert p6_contains(eh, "Excerpt")
+            assert p6_contains(eh, "Revisions ")
+            // Legacy compatibility form remains for earlier phase smoke scripts.
+            assert p6_contains(eh, "id=\"post\"")
+            assert p6_contains(eh, "id=\"post_password\"")
+
+            let new_post = http.call(.Get, "/wp-admin/post-new.php", cookie.clone())
+            assert new_post.status == 200
+            let nph = p6_body(new_post)
+            assert p6_contains(nph, "<title>Add New Post ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(nph, "post-new-php")
+            let new_page = http.call(.Get, "/wp-admin/post-new.php?post_type=page", cookie.clone())
+            assert new_page.status == 200
+            assert p6_contains(p6_body(new_page), "<title>Add New Page ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(p6_body(new_page), "post-type-page")
+
+            // Editor REST reads: 11 templates, 8 parts, 120 patterns, styles, menus and fonts.
+            let tr = p6_rest(token.clone(), "GET", "/wp/v2/templates?context=edit", "")
+            assert tr.status == 200
+            assert p6_count(p6_body(tr), "\"type\":\"wp_template\"") == 11i64
+            let pr = p6_rest(token.clone(), "GET", "/wp/v2/template-parts?context=edit", "")
+            assert pr.status == 200
+            assert p6_count(p6_body(pr), "\"type\":\"wp_template_part\"") == 8i64
+            let pat = p6_rest(token.clone(), "GET", "/wp/v2/patterns", "")
+            assert pat.status == 200
+            assert p6_count(p6_body(pat), "\"name\":\"ipsum/pattern-") == 120i64
+            let gs = p6_rest(token.clone(), "GET", "/wp/v2/global-styles/ipsum", "")
+            assert gs.status == 200
+            assert p6_contains(p6_body(gs), "\"theme\":\"ipsum\"")
+            let mn = p6_rest(token.clone(), "GET", "/wp/v2/menus", "")
+            assert mn.status == 200
+            assert p6_contains(p6_body(mn), "Primary")
+            let ff = p6_rest(token.clone(), "GET", "/wp/v2/font-families", "")
+            assert ff.status == 200
+            assert p6_contains(p6_body(ff), "Ipsum Sans")
+            assert p6_rest(token.clone(), "GET", "/wp/v2/sidebars", "").status == 200
+            assert p6_rest(token.clone(), "GET", "/wp/v2/widgets", "").status == 200
+
+            // Create published post with canonical block content and sidebar fields.
+            let create_body = "{\"title\":\"Phase6 Probe\",\"content\":\"<!-- wp:heading --><h2>Block Heading</h2><!-- /wp:heading -->\\n<!-- wp:paragraph --><p>Block paragraph body</p><!-- /wp:paragraph -->\",\"status\":\"publish\",\"excerpt\":\"Probe excerpt\",\"tags\":[\"probe-tag\"],\"categories\":[1],\"comment_status\":\"closed\"}"
+            let created = p6_rest(token.clone(), "POST", "/wp/v2/posts", create_body)
+            assert created.status == 201
+            let cb = p6_body(created)
+            let pid = p6_int_after(cb, "\"id\":")
+            assert pid > 0i64
+            assert p6_contains(cb, "\"excerpt\":{\"rendered\":\"Probe excerpt\"")
+            assert p6_contains(cb, "\"comment_status\":\"closed\"")
+            assert p6_contains(cb, "\"featured_media\":0")
+
+            let single = http.call(.Get, "/?p=${pid}", "")
+            assert single.status == 200
+            let sh = p6_body(single)
+            assert p6_contains(sh, "<h2>Block Heading</h2>")
+            assert p6_contains(sh, "<p>Block paragraph body</p>")
+            assert p6_index(sh, "<!-- wp:") < 0i64
+            assert p6_contains(sh, "probe-tag")
+            // Default Ipsum front parts and inline global styles are present.
+            assert p6_contains(sh, "global-styles-inline-css")
+            assert p6_contains(sh, "wp-block-template-part")
+
+            // Editor for the created post shows correct quoted title and revision count.
+            let edit_created = p6_body(http.call(.Get, "/wp-admin/post.php?post=${pid}&action=edit", cookie.clone()))
+            assert p6_contains(edit_created, "<title>Edit Post “Phase6 Probe” ‹ Bloodpress Lab — WordPress</title>")
+            assert p6_contains(edit_created, "Revisions 1")
+            assert p6_contains(edit_created, "Move to trash")
+
+            // Autosave creates one record and the second POST updates the same record.
+            let auto1 = p6_rest(token.clone(), "POST", "/wp/v2/posts/${pid}/autosaves", "{\"title\":\"Phase6 Probe\",\"content\":\"<!-- wp:paragraph --><p>Autosave paragraph body</p><!-- /wp:paragraph -->\"}")
+            assert auto1.status == 200
+            let auto_list1 = p6_body(p6_rest(token.clone(), "GET", "/wp/v2/posts/${pid}/autosaves", ""))
+            assert p6_count(auto_list1, "\"is_autosave\":true") == 1i64
+            assert p6_contains(auto_list1, "Autosave paragraph body")
+            let auto2 = p6_rest(token.clone(), "POST", "/wp/v2/posts/${pid}/autosaves", "{\"title\":\"Phase6 Probe\",\"content\":\"<!-- wp:paragraph --><p>Autosave updated body</p><!-- /wp:paragraph -->\"}")
+            assert auto2.status == 200
+            let auto_list2 = p6_body(p6_rest(token.clone(), "GET", "/wp/v2/posts/${pid}/autosaves", ""))
+            assert p6_count(auto_list2, "\"is_autosave\":true") == 1i64
+            assert p6_contains(auto_list2, "Autosave updated body")
+            let auto_id = p6_int_after(auto_list2, "\"id\":")
+            assert auto_id > 0i64
+            // Revisions list separates autosave and normal revisions.
+            let revs = p6_body(p6_rest(token.clone(), "GET", "/wp/v2/posts/${pid}/revisions", ""))
+            assert p6_count(revs, "\"is_autosave\":false") >= 1i64
+            assert p6_count(revs, "\"is_autosave\":true") == 1i64
+
+            // Update post and restore the autosave revision.
+            let upd = p6_rest(token.clone(), "PUT", "/wp/v2/posts/${pid}", "{\"content\":\"<!-- wp:heading --><h2>Edited Heading</h2><!-- /wp:heading -->\\n<!-- wp:paragraph --><p>Edited paragraph body</p><!-- /wp:paragraph -->\",\"excerpt\":\"Edited excerpt\"}")
+            assert upd.status == 200
+            let s2 = p6_body(http.call(.Get, "/?p=${pid}", ""))
+            assert p6_contains(s2, "Edited Heading") && p6_contains(s2, "Edited paragraph body")
+            let restored = p6_rest(token.clone(), "POST", "/wp/v2/posts/${pid}/revisions/${auto_id}/restore", "{}")
+            assert restored.status == 200
+            let s3 = p6_body(http.call(.Get, "/?p=${pid}", ""))
+            assert p6_contains(s3, "Autosave updated body")
+            let edit_after = p6_body(http.call(.Get, "/wp-admin/post.php?post=${pid}&action=edit", cookie.clone()))
+            assert p6_count(edit_after, "Revisions ") >= 1i64
+            assert p6_index(edit_after, "Revisions 1") < 0i64
+
+            // Notes REST query used by the editor filters by type.
+            let note_create = p6_rest(token.clone(), "POST", "/wp/v2/comments", "{\"post\":${pid},\"content\":\"A phase6 note\",\"type\":\"note\",\"status\":\"approve\"}")
+            assert note_create.status == 201
+            let notes = p6_body(p6_rest(token.clone(), "GET", "/wp/v2/comments?type=note&status=all&post=${pid}", ""))
+            assert p6_contains(notes, "A phase6 note")
+            assert p6_contains(notes, "\"type\":\"note\"")
+            let comments_only = p6_body(p6_rest(token.clone(), "GET", "/wp/v2/comments?type=comment&post=${pid}", ""))
+            assert p6_index(comments_only, "A phase6 note") < 0i64
+
+            // Template part save changes the front output.
+            let part = p6_rest(token.clone(), "GET", "/wp/v2/template-parts/header?context=edit", "")
+            assert part.status == 200
+            assert p6_contains(p6_body(part), "\"slug\":\"header\"")
+            let part_save = p6_rest(token.clone(), "POST", "/wp/v2/template-parts/header", "{\"content\":\"<!-- wp:paragraph --><p>Header Phase6 Marker</p><!-- /wp:paragraph -->\"}")
+            assert part_save.status == 200
+            let front_after_part = p6_body(http.call(.Get, "/?p=${pid}", ""))
+            assert p6_contains(front_after_part, "Header Phase6 Marker")
+            let footer_save = p6_rest(token.clone(), "POST", "/wp/v2/template-parts/footer", "{\"content\":\"<!-- wp:paragraph --><p>Footer Phase6 Marker</p><!-- /wp:paragraph -->\"}")
+            assert footer_save.status == 200
+            assert p6_contains(p6_body(http.call(.Get, "/?p=${pid}", "")), "Footer Phase6 Marker")
+
+            // Global styles save changes front CSS output.
+            let style_save = p6_rest(token.clone(), "POST", "/wp/v2/global-styles/ipsum", "{\"accent\":\"#0055aa\",\"background\":\"#f4f7fb\",\"text\":\"#112233\",\"font_size\":\"18px\"}")
+            assert style_save.status == 200
+            assert p6_contains(p6_body(style_save), "#0055aa")
+            let styled_front = p6_body(http.call(.Get, "/?p=${pid}", ""))
+            assert p6_contains(styled_front, "--accent:#0055aa")
+            assert p6_contains(styled_front, "font-size:18px")
+
+            // Site Editor screen content.
+            let se = http.call(.Get, "/wp-admin/site-editor.php", cookie.clone())
+            assert se.status == 200
+            let seh = p6_body(se)
+            assert p6_contains(seh, "<title>Index ‹ Template ‹ Bloodpress Lab ‹ Editor — WordPress</title>")
+            assert p6_contains(seh, "site-editor-php")
+            assert p6_contains(seh, "block-editor-page")
+            assert p6_contains(seh, "wp-theme-ipsum")
+            assert p6_contains(seh, "Design")
+            assert p6_contains(seh, "Customize the appearance of your website using the block editor.")
+            assert p6_contains(seh, "Identity")
+            assert p6_contains(seh, "Styles")
+            assert p6_contains(seh, "Pages")
+            assert p6_contains(seh, "Navigation")
+            assert p6_contains(seh, "Patterns")
+            assert p6_contains(seh, "Templates")
+            assert p6_contains(seh, "Saved")
+            assert p6_contains(seh, "Use left and right arrow keys to resize the canvas. Hold shift to resize in larger increments.")
+            assert p6_contains(seh, "site-editor-root")
+            assert p6_contains(seh, "/wp/v2/template-parts")
+            assert p6_contains(seh, "/wp/v2/global-styles/ipsum")
+
+            // Anonymous REST access to phase 6 protected resources stays closed.
+            assert p6_rest("", "GET", "/wp/v2/templates", "").status == 401
+            assert p6_rest("", "GET", "/wp/v2/patterns", "").status == 401
+            assert p6_rest("", "POST", "/wp/v2/template-parts/header", "{\"content\":\"x\"}").status == 401
+        }
+    }
+}

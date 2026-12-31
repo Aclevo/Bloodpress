@@ -76,7 +76,7 @@ fn not_found(req: http.Request, mut db: bsqlite.Database) -> http.Response needs
     let user = request_user(mut db, req)?
     let (admin_bar, logged) = front_admin_bar(mut db, user, 0i64)?
     let nav = front_nav(mut db)?
-    html_response(404, render_404(site, admin_bar, logged, nav))
+    html_response(404, theme_apply(mut db, render_404(site, admin_bar, logged, nav))?)
 }
 
 fn posts_per_page_opt(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -183,7 +183,7 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
             form_html = "<p class=\"comments-closed\">Comments are closed.</p>"
         }
     }
-    html_response(200, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved))
+    html_response(200, theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved))?)
 }
 
 fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -200,7 +200,7 @@ fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> htt
     let site = site_title(mut db)?
     let (admin_bar, logged) = front_admin_bar(mut db, user, 0i64)?
     let nav = front_nav(mut db)?
-    html_response(200, render_page(site, page, admin_bar, logged, nav))
+    html_response(200, theme_apply(mut db, render_page(site, page, admin_bar, logged, nav))?)
 }
 
 fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -239,7 +239,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     if s.trim().len() > 0u64 {
         let all = search_published(mut db, s.trim())?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav))
+        return html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav))?)
     }
     let cat_str = form_get(pairs, "cat")
     if cat_str.len() > 0u64 {
@@ -248,7 +248,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(c) = cat else { return not_found(req, mut db)? }
         let all = list_posts_by_category(mut db, cat_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, render_archive(site, "Category: ${c.name}", "${c.name} Archives – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav))
+        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} Archives – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav))?)
     }
     let tag_slug = form_get(pairs, "tag")
     if tag_slug.len() > 0u64 {
@@ -271,7 +271,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         }
         let all = list_posts_by_tag(mut db, tag_slug)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav))
+        return html_response(200, theme_apply(mut db, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav))?)
     }
     let author_str = form_get(pairs, "author")
     if author_str.len() > 0u64 {
@@ -280,7 +280,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(author) = uopt else { return not_found(req, mut db)? }
         let all = list_posts_by_author(mut db, author_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, render_archive(site, "Author: ${author.display_name}", "Author: ${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav))
+        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "Author: ${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav))?)
     }
     let show_on_front = get_option(mut db, "show_on_front", "posts")?
     if show_on_front == "page" {
@@ -290,7 +290,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
             match found {
                 .Some(front) => {
                     if front.post_type == "page" && front.status == "publish" {
-                        return html_response(200, render_page(site, front, admin_bar, logged_bar, nav))
+                        return html_response(200, theme_apply(mut db, render_page(site, front, admin_bar, logged_bar, nav))?)
                     }
                 }
                 .None => {}
@@ -299,7 +299,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     }
     let all = list_front(mut db, logged)?
     let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-    html_response(200, render_home(site, posts, admin_bar, logged_bar, false, "", nav))
+    html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, false, "", nav))?)
 }
 
 fn safe_redirect(target: str) -> str {
@@ -1740,6 +1740,30 @@ fn handle_placeholder(req: http.Request, mut db: bsqlite.Database, cap: str, act
     html_response(200, render_placeholder(site, user, active, title, text))
 }
 
+fn theme_apply(mut db: bsqlite.Database, page: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let css = theme_global_css(mut db)?
+    let out = page.replace("</head>", "${css}</head>")
+    let hdef = ipsum_part_default("header")
+    let hcontent = ipsum_part_content(mut db, "header", hdef)?
+    let fdef = ipsum_part_default("footer")
+    let fcontent = ipsum_part_content(mut db, "footer", fdef)?
+    let hhtml = if hcontent.len() > 0u64 { "<div class=\"wp-block-template-part\" data-part=\"header\">${render_post_content(hcontent)}</div>" } else { "" }
+    let fhtml = if fcontent.len() > 0u64 { "<div class=\"wp-block-template-part\" data-part=\"footer\">${render_post_content(fcontent)}</div>" } else { "" }
+    out = out.replace("<!--bp-theme-header-->", hhtml)
+    out = out.replace("<!--bp-theme-footer-->", fhtml)
+    out
+}
+
+fn handle_site_editor(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let site = site_title(mut db)?
+    html_response(200, render_site_editor(site, user))
+}
+
 fn render_install_step(language: str, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
     let default_title = site_title(mut db)?
     html_response(200, render_install_details(language, default_title, "", "", ""))
@@ -1874,6 +1898,9 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     }
     if path == "/wp-admin" || path == "/wp-admin/" {
         return handle_dashboard(req, mut db)?
+    }
+    if path == "/wp-admin/site-editor.php" {
+        return handle_site_editor(req, mut db)?
     }
     if path == "/wp-admin/edit.php" {
         return handle_posts_list(req, pairs, mut db)?

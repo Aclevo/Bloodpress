@@ -503,11 +503,15 @@ fn post_json(mut db: bsqlite.Database, p: Post, context: str) -> str needs { std
         mut_tagids.push("${tags[i].id}")
     }
     let tag_json = "[${std.text.join(mut_tagids, ",")}]"
+    let _ = context
     let raw_content = json_esc(p.content)
     let raw_title = json_esc(p.title)
-    let content_rendered = if context == "edit" { raw_content.clone() } else { raw_content }
+    let raw_excerpt = json_esc(p.excerpt)
+    let rendered_excerpt = if p.excerpt.len() > 0u64 { raw_excerpt.clone() } else { raw_content.clone() }
     let status = p.status.clone()
-    "{\"id\":${p.id},\"date\":\"${iso_date(p.date_utc)}\",\"date_gmt\":\"${iso_date(p.date_utc)}\",\"guid\":{\"rendered\":\"${link}\"},\"modified\":\"${iso_date(p.modified_utc)}\",\"modified_gmt\":\"${iso_date(p.modified_utc)}\",\"slug\":\"${json_esc(p.slug)}\",\"status\":\"${status}\",\"type\":\"${p.post_type}\",\"link\":\"${json_esc(link)}\",\"title\":{\"rendered\":\"${raw_title}\"},\"content\":{\"rendered\":\"${content_rendered}\",\"protected\":${if p.password.len() > 0u64 { "true" } else { "false" }},\"raw\":\"${raw_content}\"},\"excerpt\":{\"rendered\":\"${raw_content}\",\"protected\":false},\"author\":${p.author_id},\"featured_media\":0,\"comment_status\":\"${get_option(mut db, "default_comment_status", "open")?}\",\"ping_status\":\"${get_option(mut db, "default_ping_status", "open")?}\",\"sticky\":false,\"template\":\"${if p.template == "default" { "" } else { p.template.clone() }}\",\"format\":\"${p.format}\",\"categories\":${cats},\"tags\":${tag_json},\"password\":\"\",\"menu_order\":${p.menu_order},\"parent\":${p.parent_id},\"meta\":[]}"
+    let cs = if p.comment_status.len() > 0u64 { p.comment_status.clone() } else { get_option(mut db, "default_comment_status", "open")? }
+    let ps = if p.ping_status.len() > 0u64 { p.ping_status.clone() } else { get_option(mut db, "default_ping_status", "open")? }
+    "{\"id\":${p.id},\"date\":\"${iso_date(p.date_utc)}\",\"date_gmt\":\"${iso_date(p.date_utc)}\",\"guid\":{\"rendered\":\"${link}\"},\"modified\":\"${iso_date(p.modified_utc)}\",\"modified_gmt\":\"${iso_date(p.modified_utc)}\",\"slug\":\"${json_esc(p.slug)}\",\"status\":\"${status}\",\"type\":\"${p.post_type}\",\"link\":\"${json_esc(link)}\",\"title\":{\"rendered\":\"${raw_title}\"},\"content\":{\"rendered\":\"${raw_content}\",\"protected\":${if p.password.len() > 0u64 { "true" } else { "false" }},\"raw\":\"${raw_content}\"},\"excerpt\":{\"rendered\":\"${rendered_excerpt}\",\"protected\":false},\"author\":${p.author_id},\"featured_media\":${p.featured_media},\"comment_status\":\"${json_esc(cs)}\",\"ping_status\":\"${json_esc(ps)}\",\"sticky\":${if p.sticky != 0i64 { "true" } else { "false" }},\"template\":\"${if p.template == "default" { "" } else { p.template.clone() }}\",\"format\":\"${p.format}\",\"categories\":${cats},\"tags\":${tag_json},\"password\":\"\",\"menu_order\":${p.menu_order},\"parent\":${p.parent_id},\"meta\":[]}"
 }
 
 fn term_json(mut db: bsqlite.Database, t: Term, taxonomy: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -607,6 +611,11 @@ fn rest_save_post(
     let ex_cat = match existing { .Some(p) => p.category_id, .None => 1i64 }
     let ex_author = match existing { .Some(p) => p.author_id, .None => user.id }
     let ex_date = match existing { .Some(p) => p.date_utc.clone(), .None => "" }
+    let ex_excerpt = match existing { .Some(p) => p.excerpt.clone(), .None => "" }
+    let ex_featured = match existing { .Some(p) => p.featured_media, .None => 0i64 }
+    let ex_cstatus = match existing { .Some(p) => p.comment_status.clone(), .None => "" }
+    let ex_pstatus = match existing { .Some(p) => p.ping_status.clone(), .None => "" }
+    let ex_sticky = match existing { .Some(p) => p.sticky, .None => 0i64 }
     let title = if param_has(body, pairs, is_json, "title") { param_str(body, pairs, is_json, "title", "") } else { ex_title }
     let content = if param_has(body, pairs, is_json, "content") { param_str(body, pairs, is_json, "content", "") } else { ex_content }
     let slug_in = if param_has(body, pairs, is_json, "slug") { param_str(body, pairs, is_json, "slug", "") } else if is_create { "" } else { ex_slug }
@@ -645,6 +654,19 @@ fn rest_save_post(
     }
     let date_in = if param_has(body, pairs, is_json, "date") { param_str(body, pairs, is_json, "date", "") } else { ex_date }
     let date_val = if date_in.len() > 0u64 { normalize_date(date_in) } else if is_create { now_utc() } else { ex_date }
+    let excerpt_val = if param_has(body, pairs, is_json, "excerpt") { param_str(body, pairs, is_json, "excerpt", "") } else { ex_excerpt }
+    let featured_val = if param_has(body, pairs, is_json, "featured_media") { param_i64(body, pairs, is_json, "featured_media", 0i64) } else { ex_featured }
+    let cstatus_val = if param_has(body, pairs, is_json, "comment_status") { param_str(body, pairs, is_json, "comment_status", "open") } else if ex_cstatus.len() > 0u64 { ex_cstatus } else { get_option(mut db, "default_comment_status", "open")? }
+    let pstatus_val = if param_has(body, pairs, is_json, "ping_status") { param_str(body, pairs, is_json, "ping_status", "open") } else if ex_pstatus.len() > 0u64 { ex_pstatus } else { get_option(mut db, "default_ping_status", "open")? }
+    let sticky_val = ex_sticky
+    if param_has(body, pairs, is_json, "sticky") {
+        if body.contains("\"sticky\":true") || param_str(body, pairs, is_json, "sticky", "0") == "1" || param_str(body, pairs, is_json, "sticky", "0") == "true" {
+            sticky_val = 1i64
+        } else {
+            sticky_val = 0i64
+        }
+    }
+    let author_val = if param_has(body, pairs, is_json, "author") { param_i64(body, pairs, is_json, "author", ex_author) } else { ex_author }
     let mut_id = 0i64
     if is_create {
         if parent != 0i64 {
@@ -655,11 +677,11 @@ fn rest_save_post(
                 .None => return rest_invalid_param("parent", "rest_post_invalid_parent", "Invalid post parent ID.", 400u16),
             }
         }
-        mut_id = create_post_full(mut db, title, content, slug_in, status, date_val, post_type, password, format, parent, order, final_template, cat, user.id)?
+        mut_id = create_post_full(mut db, title, content, slug_in, status, date_val, post_type, password, format, parent, order, final_template, cat, author_val)?
     } else {
         let found = match existing { .Some(p) => p, .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "") }
         mut_id = found.id
-        let ok = update_post_full(mut db, found.id, title, content, slug_in, status, date_val, password, format, parent, order, final_template, cat, ex_author)?
+        let ok = update_post_full(mut db, found.id, title, content, slug_in, status, date_val, password, format, parent, order, final_template, cat, author_val)?
         if !ok {
             return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "")
         }
@@ -672,6 +694,7 @@ fn rest_save_post(
         }
         let _ = set_post_tags(mut db, mut_id, std.text.join(names, ","))?
     }
+    let _ = update_post_editor_fields(mut db, mut_id, excerpt_val, featured_val, cstatus_val, pstatus_val, sticky_val, cat, author_val)?
     match get_post(mut db, mut_id)? {
         .Some(saved) => {
             let home = home_url(mut db)?
@@ -1176,15 +1199,51 @@ fn rest_posts(
         let only_auto = segs[4] == "autosaves"
         let revs = list_revisions(mut db, existing.id)?
         if segs.len() == 5u64 {
-            let items: Vec<str> = Vec.new()
-            for i in 0..revs.len() {
-                if only_auto && !revs[i].is_autosave { continue }
-                items.push(revision_json(mut db, revs[i].clone(), post_type)?)
+            if only_auto && method is .Post {
+                let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+                let is_json = is_json_req(req)
+                let title = if param_has(body, pairs, is_json, "title") { param_str(body, pairs, is_json, "title", "") } else { existing.title.clone() }
+                let content = if param_has(body, pairs, is_json, "content") { param_str(body, pairs, is_json, "content", "") } else { existing.content.clone() }
+                let author_id = match user.clone() { .Some(u) => u.id, .None => existing.author_id }
+                let _ = upsert_autosave(mut db, existing.id, title, content, author_id)?
+                let revs2 = list_revisions(mut db, existing.id)?
+                for i in 0..revs2.len() {
+                    if revs2[i].is_autosave {
+                        return rest_json(200u16, revision_json(mut db, revs2[i].clone(), post_type)?)
+                    }
+                }
+                return rest_json(200u16, "{}")
             }
-            if only_auto && items.is_empty() {
-                return rest_json(200u16, "[]")
+            if method is .Get {
+                let items: Vec<str> = Vec.new()
+                for i in 0..revs.len() {
+                    if only_auto && !revs[i].is_autosave { continue }
+                    items.push(revision_json(mut db, revs[i].clone(), post_type)?)
+                }
+                if only_auto && items.is_empty() {
+                    return rest_json(200u16, "[]")
+                }
+                return rest_json(200u16, "[${std.text.join(items, ",")}]")
             }
-            return rest_json(200u16, "[${std.text.join(items, ",")}]")
+            return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+        }
+        if segs.len() >= 7u64 && segs[6] == "restore" && method is .Post {
+            let rid = parse_uint(segs[5])
+            match get_revision(mut db, rid)? {
+                .Some(r) => {
+                    if r.post_id != existing.id {
+                        return rest_error(404u16, "rest_revision_invalid_id", "Invalid revision ID.", "")
+                    }
+                    match restore_revision(mut db, rid)? {
+                        .Some(pid) => match get_post(mut db, pid)? {
+                            .Some(restored) => return rest_json(200u16, post_json(mut db, restored, "edit")?),
+                            .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
+                        },
+                        .None => return rest_error(404u16, "rest_revision_invalid_id", "Invalid revision ID.", ""),
+                    }
+                }
+                .None => return rest_error(404u16, "rest_revision_invalid_id", "Invalid revision ID.", ""),
+            }
         }
         let rid = parse_uint(segs[5])
         match get_revision(mut db, rid)? {
@@ -1479,20 +1538,168 @@ fn rest_statuses() -> str {
     "{\"publish\":{\"name\":\"Published\",\"slug\":\"publish\"},\"future\":{\"name\":\"Scheduled\",\"slug\":\"future\"},\"draft\":{\"name\":\"Draft\",\"slug\":\"draft\"},\"pending\":{\"name\":\"Pending\",\"slug\":\"pending\"},\"private\":{\"name\":\"Private\",\"slug\":\"private\"},\"trash\":{\"name\":\"Trash\",\"slug\":\"trash\"}}"
 }
 
-fn rest_protected_data(res: str) -> str {
-    if res == "themes" {
-        return "[{\"stylesheet\":\"ipsum\",\"template\":\"ipsum\",\"name\":{\"rendered\":\"Ipsum\"},\"status\":\"active\"}]"
+fn template_json(mut db: bsqlite.Database, slug: str, content: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let title = ipsum_template_title(slug)
+    let c_raw = json_esc(content.clone())
+    "{\"id\":\"ipsum//${slug}\",\"theme\":\"ipsum\",\"slug\":\"${slug}\",\"source\":\"theme\",\"origin\":\"theme\",\"type\":\"wp_template\",\"description\":\"\",\"title\":{\"rendered\":\"${json_esc(title)}\",\"raw\":\"${json_esc(title)}\"},\"status\":\"publish\",\"has_theme_file\":true,\"is_custom\":false,\"author\":0,\"area\":\"\",\"content\":{\"raw\":\"${c_raw}\",\"rendered\":\"${c_raw}\"}}"
+}
+
+fn part_json(mut db: bsqlite.Database, slug: str, content: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let title = ipsum_part_title(slug)
+    let area = ipsum_part_area(slug)
+    let c_raw = json_esc(content.clone())
+    "{\"id\":\"ipsum//${slug}\",\"theme\":\"ipsum\",\"slug\":\"${slug}\",\"source\":\"theme\",\"origin\":\"theme\",\"type\":\"wp_template_part\",\"description\":\"\",\"title\":{\"rendered\":\"${json_esc(title)}\",\"raw\":\"${json_esc(title)}\"},\"status\":\"publish\",\"has_theme_file\":true,\"is_custom\":false,\"author\":0,\"area\":\"${area}\",\"content\":{\"raw\":\"${c_raw}\",\"rendered\":\"${c_raw}\"}}"
+}
+
+fn templates_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let items: Vec<str> = Vec.new()
+    let slugs = ipsum_template_slugs()
+    for i in 0..slugs.len() {
+        let slug = slugs[i].clone()
+        let def = ipsum_template_default(slug.clone())
+        let c = ipsum_template_content(mut db, slug.clone(), def)?
+        items.push(template_json(mut db, slug, c)?)
     }
-    if res == "plugins" {
-        return "[{\"plugin\":\"akismet/akismet\",\"name\":\"Akismet Anti-spam: Spam Protection\",\"status\":\"inactive\"},{\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"}]"
+    "[${std.text.join(items, ",")}]"
+}
+
+fn parts_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let items: Vec<str> = Vec.new()
+    let slugs = ipsum_part_slugs()
+    for i in 0..slugs.len() {
+        let slug = slugs[i].clone()
+        let def = ipsum_part_default(slug.clone())
+        let c = ipsum_part_content(mut db, slug.clone(), def)?
+        items.push(part_json(mut db, slug, c)?)
     }
-    if res == "templates" || res == "template-parts" || res == "global-styles" || res == "patterns" || res == "font-families" {
-        return "[]"
+    "[${std.text.join(items, ",")}]"
+}
+
+fn patterns_collection_json() -> str {
+    let items: Vec<str> = Vec.new()
+    for i in 0..120i64 {
+        let n = i + 1i64
+        let title = "Ipsum Pattern ${n}"
+        let slug = "ipsum/pattern-${n}"
+        let content = "<!-- wp:heading --><h2>${title}</h2><!-- /wp:heading --><!-- wp:paragraph --><p>An original Ipsum block pattern for stories, notes, and landing sections.</p><!-- /wp:paragraph -->"
+        let cj = json_esc(content)
+        items.push("{\"id\":\"${slug}\",\"name\":\"${slug}\",\"title\":\"${title}\",\"content\":\"${cj}\",\"categories\":[\"featured\"],\"keywords\":[\"ipsum\"],\"block_types\":[]}")
     }
-    if res == "menus" || res == "sidebars" || res == "widgets" {
-        return "[]"
+    "[${std.text.join(items, ",")}]"
+}
+
+fn rest_protected_response(
+    mut db: bsqlite.Database,
+    req: http.Request,
+    pairs: Vec<(str, str)>,
+    res: str,
+    segs: Vec<str>,
+    method: http.Method,
+) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let is_item = segs.len() > 3u64
+    if method is .Get || method is .Options {
+        if res == "themes" {
+            return rest_json(200u16, "[{\"stylesheet\":\"ipsum\",\"template\":\"ipsum\",\"name\":{\"rendered\":\"Ipsum\"},\"status\":\"active\"}]")
+        }
+        if res == "plugins" {
+            return rest_json(200u16, "[{\"plugin\":\"akismet/akismet\",\"name\":\"Akismet Anti-spam: Spam Protection\",\"status\":\"inactive\"},{\"plugin\":\"hello-dolly/hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"}]")
+        }
+        if res == "templates" {
+            if !is_item { return rest_json(200u16, templates_collection_json(mut db)?) }
+            let slug = segs[segs.len() - 1u64].clone()
+            let slugs = ipsum_template_slugs()
+            for i in 0..slugs.len() {
+                if slugs[i] == slug {
+                    let def = ipsum_template_default(slug.clone())
+                    let c = ipsum_template_content(mut db, slug.clone(), def)?
+                    return rest_json(200u16, template_json(mut db, slug, c)?)
+                }
+            }
+            return rest_error(404u16, "rest_template_not_found", "Template not found.", "")
+        }
+        if res == "template-parts" {
+            if !is_item { return rest_json(200u16, parts_collection_json(mut db)?) }
+            let slug = segs[segs.len() - 1u64].clone()
+            let slugs = ipsum_part_slugs()
+            for i in 0..slugs.len() {
+                if slugs[i] == slug {
+                    let def = ipsum_part_default(slug.clone())
+                    let c = ipsum_part_content(mut db, slug.clone(), def)?
+                    return rest_json(200u16, part_json(mut db, slug, c)?)
+                }
+            }
+            return rest_error(404u16, "rest_template_part_not_found", "Template part not found.", "")
+        }
+        if res == "patterns" {
+            return rest_json(200u16, patterns_collection_json())
+        }
+        if res == "global-styles" {
+            if is_item { return rest_json(200u16, theme_global_styles_json(mut db)?) }
+            return rest_json(200u16, "[${theme_global_styles_json(mut db)?}]")
+        }
+        if res == "menus" {
+            return rest_json(200u16, "[{\"term_id\":1,\"name\":\"Primary\",\"slug\":\"primary\",\"description\":\"Primary navigation\",\"count\":0,\"locations\":[\"primary\"],\"auto_add\":false}]")
+        }
+        if res == "font-families" {
+            return rest_json(200u16, "[{\"name\":\"Ipsum Sans\",\"slug\":\"ipsum-sans\",\"fontFamily\":\"system-ui, -apple-system, Segoe UI, sans-serif\"},{\"name\":\"Ipsum Serif\",\"slug\":\"ipsum-serif\",\"fontFamily\":\"Georgia, Cambria, serif\"}]")
+        }
+        return rest_json(200u16, "[]")
     }
-    "[]"
+    if method is .Post || method is .Put || method is .Patch {
+        if res == "template-parts" {
+            let slug = ""
+            let content_in = ""
+            if param_has(body, pairs, is_json, "slug") { slug = param_str(body, pairs, is_json, "slug", "") }
+            if param_has(body, pairs, is_json, "content") { content_in = param_str(body, pairs, is_json, "content", "") }
+            if slug.len() == 0u64 && is_item { slug = segs[segs.len() - 1u64].clone() }
+            let slugs = ipsum_part_slugs()
+            let known = false
+            for i in 0..slugs.len() {
+                if slugs[i] == slug { known = true }
+            }
+            if !known {
+                return rest_error(404u16, "rest_template_part_not_found", "Template part not found.", "")
+            }
+            set_option(mut db, "ipsum_part_${slug}", content_in)?
+            let def = ipsum_part_default(slug.clone())
+            let c = ipsum_part_content(mut db, slug.clone(), def)?
+            return rest_json(200u16, part_json(mut db, slug, c)?)
+        }
+        if res == "templates" {
+            let slug = ""
+            let content_in = ""
+            if param_has(body, pairs, is_json, "slug") { slug = param_str(body, pairs, is_json, "slug", "") }
+            if param_has(body, pairs, is_json, "content") { content_in = param_str(body, pairs, is_json, "content", "") }
+            if slug.len() == 0u64 && is_item { slug = segs[segs.len() - 1u64].clone() }
+            let slugs = ipsum_template_slugs()
+            let known = false
+            for i in 0..slugs.len() {
+                if slugs[i] == slug { known = true }
+            }
+            if !known {
+                return rest_error(404u16, "rest_template_not_found", "Template not found.", "")
+            }
+            set_option(mut db, "ipsum_template_${slug}", content_in)?
+            let def = ipsum_template_default(slug.clone())
+            let c = ipsum_template_content(mut db, slug.clone(), def)?
+            return rest_json(200u16, template_json(mut db, slug, c)?)
+        }
+        if res == "global-styles" {
+            if param_has(body, pairs, is_json, "accent") { theme_save_style(mut db, "accent", param_str(body, pairs, is_json, "accent", ""))? }
+            if param_has(body, pairs, is_json, "background") { theme_save_style(mut db, "background", param_str(body, pairs, is_json, "background", ""))? }
+            if param_has(body, pairs, is_json, "text") { theme_save_style(mut db, "text", param_str(body, pairs, is_json, "text", ""))? }
+            if param_has(body, pairs, is_json, "font_size") { theme_save_style(mut db, "font_size", param_str(body, pairs, is_json, "font_size", ""))? }
+            if param_has(body, pairs, is_json, "styles") {
+                let styles = param_str(body, pairs, is_json, "styles", "")
+                if styles.contains("#") { theme_save_style(mut db, "accent", styles)? }
+            }
+            return rest_json(200u16, theme_global_styles_json(mut db)?)
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
 }
 
 pub fn handle_rest(
@@ -1623,10 +1830,7 @@ pub fn handle_rest(
             if !is_admin_option(user.clone()) {
                 return rest_error(403u16, protected_error_code(res.clone()), protected_error_message(res.clone()), "")
             }
-            if method is .Get {
-                return rest_json(200u16, rest_protected_data(res.clone()))
-            }
-            return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+            return rest_protected_response(mut db, req, all_pairs, res.clone(), segs, method)?
         }
         if res == "types" && segs.len() == 3u64 && method is .Get {
             return rest_json(200u16, rest_types())
@@ -1670,7 +1874,8 @@ fn comment_json(mut db: bsqlite.Database, c: Comment, include_email: bool) -> st
     let status = comment_status_name(c.approved.clone())
     let email = if include_email { ",\"author_email\":\"${json_esc(c.email)}\"" } else { "" }
     let raw = json_esc(c.content)
-    "{\"id\":${c.id},\"post\":${c.post_id},\"parent\":${c.parent},\"author\":${c.user_id},\"author_name\":\"${json_esc(c.author)}\"${email},\"author_url\":\"${json_esc(c.url)}\",\"date\":\"${iso_date(c.date_utc)}\",\"date_gmt\":\"${iso_date(c.date_utc)}\",\"content\":{\"rendered\":\"<p>${raw}</p>\",\"raw\":\"${raw}\"},\"link\":\"${json_esc(link)}\",\"status\":\"${status}\",\"type\":\"comment\",\"author_avatar_urls\":{\"24\":\"${json_esc(home)}/wp-content/uploads/avatar-24.png\",\"48\":\"${json_esc(home)}/wp-content/uploads/avatar-48.png\",\"96\":\"${json_esc(home)}/wp-content/uploads/avatar-96.png\"}}"
+    let ctype = if c.comment_type.len() > 0u64 { c.comment_type.clone() } else { "comment" }
+    "{\"id\":${c.id},\"post\":${c.post_id},\"parent\":${c.parent},\"author\":${c.user_id},\"author_name\":\"${json_esc(c.author)}\"${email},\"author_url\":\"${json_esc(c.url)}\",\"date\":\"${iso_date(c.date_utc)}\",\"date_gmt\":\"${iso_date(c.date_utc)}\",\"content\":{\"rendered\":\"<p>${raw}</p>\",\"raw\":\"${raw}\"},\"link\":\"${json_esc(link)}\",\"status\":\"${status}\",\"type\":\"${json_esc(ctype)}\",\"author_avatar_urls\":{\"24\":\"${json_esc(home)}/wp-content/uploads/avatar-24.png\",\"48\":\"${json_esc(home)}/wp-content/uploads/avatar-48.png\",\"96\":\"${json_esc(home)}/wp-content/uploads/avatar-96.png\"}}"
 }
 
 fn can_moderate_comments(user: Option<User>) -> bool {
@@ -1721,6 +1926,7 @@ fn rest_comments(
                 list_comments_admin(mut db, if status_filter == "1" { "approved" } else if status_filter == "0" { "moderated" } else if status_filter == "spam" { "spam" } else { "trash" }, 0i64)?
             }
             let search = std.text.ascii_lower_str(form_get(pairs, "search"))
+            let type_filter = form_get(pairs, "type")
             let mut_list: Vec<Comment> = Vec.new()
             for i in 0..all.len() {
                 match all.get_view(i) {
@@ -1728,6 +1934,7 @@ fn rest_comments(
                         let c = cv.to_owned()
                         let ok = true
                         if post_filter > 0i64 && c.post_id != post_filter { ok = false }
+                        if type_filter.len() > 0u64 && c.comment_type != type_filter { ok = false }
                         if search.len() > 0u64 {
                             let hay = std.text.ascii_lower_str("${c.author} ${c.content}")
                             if !hay.contains(search) { ok = false }
@@ -1760,6 +1967,8 @@ fn rest_comments(
             if content.len() == 0u64 {
                 return rest_error(400u16, "rest_comment_content_invalid", "Invalid comment content.", "")
             }
+            let type_in = if param_has(body, pairs, is_json, "type") { param_str(body, pairs, is_json, "type", "comment") } else { "comment" }
+            let ctype = if type_in == "note" { "note" } else { "comment" }
             let post_id = param_i64(body, pairs, is_json, "post", 0i64)
             let post_ok = match get_post(mut db, post_id)? {
                 .Some(p) => p.post_type == "post" && p.status != "trash" && (p.status == "publish" || is_mod),
@@ -1827,7 +2036,7 @@ fn rest_comments(
                     approved = "1"
                 }
             }
-            let cid = create_comment(mut db, post_id, parent, author, email, url, "127.0.0.1", content, approved, now_utc(), uid, "comment")?
+            let cid = create_comment(mut db, post_id, parent, author, email, url, "127.0.0.1", content, approved, now_utc(), uid, ctype)?
             let home = home_url(mut db)?
             match get_comment(mut db, cid)? {
                 .Some(saved) => return rest_json(201u16, comment_json(mut db, saved, is_mod)?).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/comments/${cid}"),
