@@ -248,12 +248,13 @@ async function main() {
       fetch('/wp-admin/export.php?download=true&content=all').then(async r => {
         const text = await r.text();
         const doc = new DOMParser().parseFromString(text, 'application/xml');
-        return {status: r.status, ct: r.headers.get('Content-Type'), cd: r.headers.get('Content-Disposition'), bad: doc.querySelector('parsererror') !== null, text: text};
+        return {status: r.status, ct: r.headers.get('Content-Type'), cd: r.headers.get('Content-Disposition'), cdesc: r.headers.get('Content-Description'), bad: doc.querySelector('parsererror') !== null, text: text};
       });
     `);
     assert(download.status === 200, 'export status');
     assert(download.ct === 'text/xml; charset=UTF-8', 'export content type ' + download.ct);
     assert(download.cd === 'attachment; filename=bloodpresslab.Bloodpress.2026-12-31.xml', 'export disposition ' + download.cd);
+    assert(download.cdesc === 'File Transfer', 'export content description ' + download.cdesc);
     assert(!download.bad, 'export XML parses');
     for (const el of ['wxr_version', 'wp:base_site_url', 'wp:base_blog_url', 'wp:author', 'wp:category', 'wp:comment', 'Phase Eight Smoke Post', 'Hello world!', 'Sample Page', 'Privacy Policy']) {
       assert(download.text.includes(el), 'export XML has ' + el);
@@ -262,6 +263,8 @@ async function main() {
     assert(pagesDl.includes('Sample Page') && !pagesDl.includes('Phase Eight Smoke Post'), 'pages export filters posts');
     const mediaDl = await evaluate(`fetch('/wp-admin/export.php?download=true&content=attachment').then(r => r.text())`);
     assert(mediaDl.includes('<rss version="2.0"') && mediaDl.includes('<wp:wxr_version>1.2</wp:wxr_version>'), 'media export valid XML');
+    const badMonth = await evaluate(`fetch('/wp-admin/export.php?download=true&content=posts&post_start_date=12').then(async r => ({s: r.status, t: await r.text()}))`);
+    assert(badMonth.s === 400 && badMonth.t.includes('Invalid date filter. Use the YYYY-MM format.') && !badMonth.t.includes('<rss'), 'malformed export month is rejected');
 
     // 7. Privacy export and erase request creation and pending row.
     await navigate(`${base}/wp-admin/export-personal-data.php`);

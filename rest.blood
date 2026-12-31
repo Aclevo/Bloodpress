@@ -2198,30 +2198,60 @@ fn rest_dispatch(
                     return rest_json(200u16, "{\"namespace\":\"wp-site-health/v1\",\"routes\":{\"/wp-site-health/v1/tests/background-updates\":{},\"/wp-site-health/v1/tests/loopback-requests\":{},\"/wp-site-health/v1/tests/https-status\":{},\"/wp-site-health/v1/tests/dotorg-communication\":{},\"/wp-site-health/v1/tests/authorization-header\":{},\"/wp-site-health/v1/tests/page-cache\":{},\"/wp-site-health/v1/directory-sizes\":{}}}")
                 }
                 if test_name == "background-updates" {
-                    return rest_json(200u16, health_test_body("background-updates", "Background updates", "good", "Bloodpress does not run background updates; updates are applied manually."))
+                    let bg_desc = "<p>Background updates ensure that Bloodpress can auto-update if a security update is released for the version you are currently using.</p>"
+                    if background_updates_ok(mut db, db_path.clone())? {
+                        return rest_json(200u16, health_test_body("background_updates", "Background updates are working", "good", "Security", bg_desc, ""))
+                    }
+                    return rest_json(200u16, health_test_body("background_updates", "Background updates are not working as expected", "recommended", "Security", "${bg_desc}<p>Background updates may not be working because the database or uploads folder is not writable, or automatic updates are disabled.</p>", ""))
                 }
                 if test_name == "loopback-requests" {
                     let st = self_request_status(db_path.clone())?
+                    let lb_desc = "<p>Loopback requests are used to run scheduled events, and are also used by the built-in editors for themes and plugins to verify code stability.</p>"
                     if st == 200u16 {
-                        return rest_json(200u16, health_test_body("loopback-requests", "Loopback request", "good", "A self-request to the site front page returned HTTP 200."))
+                        return rest_json(200u16, health_test_body("loopback_requests", "Your site can perform loopback requests", "good", "Performance", lb_desc, ""))
                     }
-                    return rest_json(200u16, health_test_body("loopback-requests", "Loopback request", "critical", "A self-request to the site front page returned HTTP ${st}."))
+                    return rest_json(200u16, health_test_body("loopback_requests", "Your site could not complete a loopback request", "critical", "Performance", "${lb_desc}<p>The loopback request to your site failed, this means features relying on them are not currently working as expected.<br>Error: A self-request to the site front page returned HTTP ${st}. (http_request_failed)</p>", ""))
                 }
                 if test_name == "https-status" {
-                    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+                    let home = trim_trailing_slash(get_option(mut db, "home", DEFAULT_SITEURL)?)
                     if home.starts_with("http://") {
-                        return rest_json(200u16, health_test_body("https-status", "HTTPS status", "recommended", "Your website does not use HTTPS."))
+                        let hs_desc = "<p>Your <a href=\"${home}/wp-admin/options-general.php#siteurl\">Bloodpress Address</a> and <a href=\"${home}/wp-admin/options-general.php#home\">Site Address</a> are not set up to use HTTPS.</p><p>Talk to your web host about supporting HTTPS for your website.</p>"
+                        let hs_act = "<p><a href=\"https://developer.wordpress.org/advanced-administration/security/https/\" target=\"_blank\">Learn more about why you should use HTTPS<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a></p>"
+                        return rest_json(200u16, health_test_body("https_status", "Your website does not use HTTPS", "recommended", "Security", hs_desc, hs_act))
                     }
-                    return rest_json(200u16, health_test_body("https-status", "HTTPS status", "good", "Your website uses HTTPS."))
+                    let hs_good = "<p>Your <a href=\"${home}/wp-admin/options-general.php#siteurl\">Bloodpress Address</a> and <a href=\"${home}/wp-admin/options-general.php#home\">Site Address</a> are set up to use HTTPS.</p>"
+                    return rest_json(200u16, health_test_body("https_status", "Your website uses HTTPS", "good", "Security", hs_good, ""))
                 }
                 if test_name == "dotorg-communication" {
-                    return rest_json(200u16, health_test_body("dotorg-communication", "External communication", "good", "Bloodpress does not contact any external update service."))
+                    let dc_desc = "<p>Communicating with the Bloodpress servers is used to check for new versions, and to both install and update Bloodpress core, themes or plugins.</p>"
+                    if update_service_ok(mut db)? {
+                        return rest_json(200u16, health_test_body("dotorg_communication", "Can communicate with the Bloodpress servers", "good", "Security", dc_desc, ""))
+                    }
+                    return rest_json(200u16, health_test_body("dotorg_communication", "Can communicate with the Bloodpress servers", "recommended", "Security", "${dc_desc}<p>The configured update service URL is not reachable over HTTPS.</p>", ""))
                 }
                 if test_name == "authorization-header" {
-                    return rest_json(200u16, health_test_body("authorization-header", "Authorization header", "good", "Bloodpress REST requests use cookie and nonce authentication."))
+                    let home = trim_trailing_slash(get_option(mut db, "home", DEFAULT_SITEURL)?)
+                    let has_auth = match req.header("Authorization") {
+                        .Some(v) => v.trim().len() > 0u64,
+                        .None => false,
+                    }
+                    if has_auth {
+                        let ah_desc = "<p>The Authorization header is used by third-party applications you have approved for this site. The server passes it to the REST API.</p>"
+                        return rest_json(200u16, health_test_body("authorization_header", "The authorization header is present", "good", "Security", ah_desc, ""))
+                    }
+                    let ah_desc = "<p>The Authorization header is used by third-party applications you have approved for this site. Without this header, those apps cannot connect to your site.</p><p>If you are still seeing this warning after having tried the actions below, you may need to contact your hosting provider for further assistance.</p>"
+                    let ah_act = "<p><a href=\"${home}/wp-admin/options-permalink.php\">Flush permalinks</a></p>"
+                    return rest_json(200u16, health_test_body("authorization_header", "The authorization header is missing", "recommended", "Security", ah_desc, ah_act))
                 }
                 if test_name == "page-cache" {
-                    return rest_json(200u16, health_test_body("page-cache", "Page cache", "recommended", "Bloodpress does not use a page cache layer."))
+                    let pc_base = "<p>Page cache enhances the speed and performance of your site by saving and serving static pages instead of calling for a page every time a user visits.</p><p>Page cache is detected by looking for an active page cache plugin as well as making three requests to the homepage and looking for one or more of the following HTTP client caching response headers:</p><code>cache-control</code>, <code>expires</code>, <code>age</code>, <code>last-modified</code>, <code>etag</code>, <code>via</code>, <code>x-cache-enabled</code>, <code>x-cache-disabled</code>, <code>cf-cache-status</code>, <code>x-cache</code>, <code>x-litespeed-cache</code>, <code>x-srcache-store-status</code>, <code>x-srcache-fetch-status</code>, <code>x-cache-status</code>, <code>x-proxy-cache</code>, <code>x-varnish.</code>"
+                    let pc_act = "<p><a href=\"https://developer.wordpress.org/advanced-administration/performance/optimization/#caching\" target=\"_blank\" rel=\"noreferrer\">Learn more about page cache<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a></p>"
+                    if home_cache_header_present(db_path.clone()) {
+                        return rest_json(200u16, health_test_body("page_cache", "Page cache is detected", "good", "Performance", pc_base, pc_act))
+                    }
+                    let st = self_request_status(db_path.clone())?
+                    let prefix = if st == 200u16 { "" } else { "<p>Unable to detect page cache due to possible loopback request problem. Please verify that the loopback request test is passing. Error: A self-request to the site front page returned HTTP ${st}. (Code: http_request_failed)</p>" }
+                    return rest_json(200u16, health_test_body("page_cache", "Unable to detect the presence of page cache", "recommended", "Performance", "${prefix}${pc_base}", pc_act))
                 }
             }
             return rest_generic_fallback(route.clone(), method, auth, user)
@@ -2573,12 +2603,12 @@ fn rest_comments(
 
 // ---------- Phase 9: Site Health and Abilities REST ----------
 
-fn health_test_body(tname: str, label: str, status: str, description: str) -> str {
-    let badge = "Good"
-    let color = "green"
-    if status == "recommended" { badge = "Recommended"; color = "orange" }
-    if status == "critical" { badge = "Critical"; color = "red" }
-    "{\"label\":\"${label}\",\"status\":\"${status}\",\"badge\":{\"label\":\"${badge}\",\"color\":\"${color}\"},\"description\":\"${description}\",\"test\":\"${tname}\"}"
+fn health_test_body(test_key: str, label: str, status: str, badge_label: str, description: str, actions: str) -> str {
+    "{\"label\":\"${json_esc(label)}\",\"status\":\"${status}\",\"badge\":{\"label\":\"${badge_label}\",\"color\":\"blue\"},\"description\":\"${json_esc(description)}\",\"actions\":\"${json_esc(actions)}\",\"test\":\"${test_key}\"}"
+}
+
+fn trim_trailing_slash(s: str) -> str {
+    if s.ends_with("/") { s[0..s.len() - 1u64].clone() } else { s.clone() }
 }
 
 fn abilities_json() -> str {
