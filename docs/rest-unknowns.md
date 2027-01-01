@@ -4,11 +4,11 @@ These are the REST details the captured WordPress evidence in this repo does not
 
 ## oEmbed `/providers`
 
-The captured WordPress lab returned 404 `rest_no_route` for `/oembed/1.0/providers`. Bloodpress keeps that route unregistered. UNKNOWN: whether a fully configured WordPress site would expose it with a provider list, and what that list would contain.
+The captured WordPress lab returned 404 `rest_no_route` for `/oembed/1.0/providers`, so no provider list was captured. Bloodpress now registers and serves `/oembed/1.0/providers` as a JSON array of provider objects with `name`, `slug`, `type`, and `endpoints` (`schemes`, `url`, `discovery`). The entries are the providers the app actually supports for external embedding: YouTube and Vimeo. Local posts and pages are handled by `/oembed/1.0/embed` and `/oembed/1.0/proxy`, not listed as external providers. UNKNOWN: the exact provider set and endpoint schemes of a fully configured WordPress 7.2 site when external provider discovery is available.
 
 ## oEmbed proxy for external providers
 
-`/oembed/1.0/proxy` returns real data for local posts and pages. For YouTube and Vimeo URLs it returns the provider's data shape built from the URL. For unknown external URLs it returns `{"version":"1.0"}`. UNKNOWN: live provider metadata (titles, thumbnails, authors) because REST dispatch makes no outbound network requests, and the exact set of trusted providers WordPress discovers.
+`/oembed/1.0/proxy` returns real data for local posts and pages. For YouTube and Vimeo URLs it returns the provider's data shape built from the URL. For unknown external URLs it returns `{"version":"1.0"}`. Local posts, YouTube, and Vimeo are the only supported providers because outbound provider discovery and live metadata fetch are not possible here. UNKNOWN: live provider metadata (titles, thumbnails, authors), because REST dispatch makes no outbound network requests, and the exact set of trusted providers WordPress discovers.
 
 ## Batch request and response shape
 

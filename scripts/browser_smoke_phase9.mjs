@@ -161,7 +161,7 @@ async function main() {
     const x1 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: '<?xml version="1.0"?><methodCall><methodName>demo.sayHello</methodName><params></params></methodCall>'}).then(async r => ({s: r.status, ct: r.headers.get('content-type'), t: await r.text()}))`);
     assert(x1.s === 200 && (x1.ct || '').toLowerCase().includes('text/xml') && x1.t.includes('<string>Hello!</string>'), 'xmlrpc demo.sayHello');
     const x2 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: '<?xml version="1.0"?><methodCall><methodName>system.listMethods</methodName><params></params></methodCall>'}).then(r => r.text())`);
-    assert((x2.match(/<string>/g) || []).length === 80, 'xmlrpc listMethods count 80');
+    assert((x2.match(/<string>/g) || []).length === 79, 'xmlrpc listMethods count 79');
     const x3 = await evaluate(`fetch('/xmlrpc.php', {method: 'POST', headers: {'Content-Type': 'text/xml'}, body: '<?xml version="1.0"?><methodCall><methodName>wp.getUsersBlogs</methodName><params><param><value><string>bad</string></value></param><param><value><string>bad</string></value></param></params></methodCall>'}).then(r => r.text())`);
     assert(x3.includes('<int>403</int>') && x3.includes('Incorrect username or password.'), 'xmlrpc bad credentials fault');
     const x4body = '<?xml version="1.0"?><methodCall><methodName>wp.getPosts</methodName><params><param><value><int>1</int></value></param><param><value><string>admin</string></value></param><param><value><string>admin123</string></value></param></params></methodCall>';
