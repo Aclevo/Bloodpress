@@ -87,3 +87,20 @@ Observed in `m26/update_core_page.txt` and `m26/core_reinstall.txt`:
 
 Content files use the same sibling location rule as uploads: `<db-dir>/wp-content/themes` and
 `<db-dir>/wp-content/plugins`, so tests and smoke runs stay inside their scratch directories.
+
+Local catalog install: Add Theme and Add Plugin cards install local entries through
+`theme-install.php?action=install&theme=<slug>` and
+`plugin-install.php?action=install&plugin=<id>` with nonces `install-theme_<slug>` and
+`install-plugin_<id>` (UNKNOWN in WordPress). A local catalog folder at
+`<db-dir>/wp-content/catalog/themes/<slug>` or `<db-dir>/wp-content/catalog/plugins/<id>` is
+copied into the content folder. Built-in data-only entries (`ipsum`, `twentytwentyfive`,
+`twentytwentyfour`, `twentytwentythree`, `akismet/akismet`, `hello`) are registered and
+activated. Directory-only cards have no install link and show a plain no-local-source
+message. Plugin code does not execute in Bloodpress; installed plugins are registered entries
+only.
+
+Update re-install: the source may be a local .zip file, a local directory tree, or an archive
+uploaded from the Updates screen. Remote HTTP(S) sources are refused because outbound TLS is
+not ready, and the screen explains this. When the site is already on the latest version and
+no local source is configured, the Updates screen shows a message and source/upload forms
+instead of a Re-install button that only fails.

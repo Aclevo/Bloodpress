@@ -356,6 +356,130 @@ test "m26 bad archives and unsafe entries are rejected" {
     }
 }
 
+test "m26 local install cards install themes and plugins and list no-local sources" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp26e")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m26_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m26_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+
+            let ti = m26_body(http.call(.Get, "/wp-admin/theme-install.php?browse=popular", cookie.clone()))
+            assert m26_contains(ti, "action=\"/wp-admin/theme-install.php\"") || m26_contains(ti, "action=\"/wp-admin/theme-install.php\"")
+            assert m26_contains(ti, "No local source is available for this theme.")
+            assert !m26_contains(ti, "theme-install.php?theme=hello")
+
+            // Local data-only theme entry installs and activates.
+            let th_inst = http.call(.Get, "/wp-admin/theme-install.php?action=install&theme=twentytwentyfive&_wpnonce=${nonce("install-theme_twentytwentyfive", 1i64)}", cookie.clone())
+            assert th_inst.status == 200
+            assert m26_contains(m26_body(th_inst), "Theme installed and activated.")
+            let front = m26_body(http.call(.Get, "/", ""))
+            assert m26_contains(front, "wp-theme-twentytwentyfive")
+
+            // Theme folder copied from the local catalog.
+            let cat_css_dir = std.path.join(tmp.path(), "wp-content/catalog/themes/cat-theme")
+            std.sys.Fs.make_dir_all(cat_css_dir.clone())?
+            std.sys.write_text(std.path.join(cat_css_dir.clone(), "style.css"), "/*\nTheme Name: Catalog Theme\nVersion: 1.0\n*/\nbody { margin: 0; }\n")?
+            std.sys.write_text(std.path.join(cat_css_dir.clone(), "index.php"), "<?php // catalog theme\n")?
+            let cat_inst = http.call(.Get, "/wp-admin/theme-install.php?action=install&theme=cat-theme&_wpnonce=${nonce("install-theme_cat-theme", 1i64)}", cookie.clone())
+            assert cat_inst.status == 200
+            assert m26_contains(m26_body(cat_inst), "Theme installed and activated.")
+            assert m26_exists(std.path.join(tmp.path(), "wp-content/themes/cat-theme/style.css"))
+            assert m26_contains(m26_body(http.call(.Get, "/wp-admin/themes.php", cookie.clone())), "Catalog Theme")
+
+            // Missing local source reports plainly.
+            let missing = http.call(.Get, "/wp-admin/theme-install.php?action=install&theme=astra&_wpnonce=${nonce("install-theme_astra", 1i64)}", cookie.clone())
+            assert missing.status == 200
+            assert m26_contains(m26_body(missing), "No local source is available for this theme.")
+
+            let pi = m26_body(http.call(.Get, "/wp-admin/plugin-install.php", cookie.clone()))
+            assert m26_contains(pi, "No local source is available for this plugin.")
+            assert m26_contains(pi, "Plugin code does not execute in Bloodpress.")
+            assert m26_contains(m26_body(http.call(.Get, "/wp-admin/plugins.php", cookie.clone())), "Plugin code does not execute in Bloodpress.")
+
+            // Local data-only plugin entry installs and activates.
+            let pl_inst = http.call(.Get, "/wp-admin/plugin-install.php?action=install&plugin=hello&_wpnonce=${nonce("install-plugin_hello", 1i64)}", cookie.clone())
+            assert pl_inst.status == 200
+            assert m26_contains(m26_body(pl_inst), "Plugin installed and activated.")
+            let rest_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n"
+            assert m26_contains(m26_body(http.call(.Get, "/index.php?rest_route=/wp/v2/plugins", rest_hdrs.clone())), "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"active\"")
+
+            // Plugin folder copied from the local catalog.
+            let cat_plug_dir = std.path.join(tmp.path(), "wp-content/catalog/plugins/cat-plug")
+            std.sys.Fs.make_dir_all(cat_plug_dir.clone())?
+            std.sys.write_text(std.path.join(cat_plug_dir.clone(), "cat-plug.php"), "<?php\n/*\nPlugin Name: Catalog Plugin\nVersion: 1.2\nAuthor: Tester\nDescription: Copied plugin\n*/\n")?
+            let cat_pl = http.call(.Get, "/wp-admin/plugin-install.php?action=install&plugin=cat-plug/cat-plug&_wpnonce=${nonce("install-plugin_cat-plug/cat-plug", 1i64)}", cookie.clone())
+            assert cat_pl.status == 200
+            assert m26_contains(m26_body(cat_pl), "Plugin installed and activated.")
+            assert m26_exists(std.path.join(tmp.path(), "wp-content/plugins/cat-plug/cat-plug.php"))
+            let plist = m26_body(http.call(.Get, "/wp-admin/plugins.php", cookie.clone()))
+            assert m26_contains(plist, "Catalog Plugin") && m26_contains(plist, "Version 1.2")
+
+            // Bad nonce is rejected.
+            let bad = http.call(.Get, "/wp-admin/theme-install.php?action=install&theme=ipsum&_wpnonce=wrong", cookie.clone())
+            assert bad.status == 403
+        }
+    }
+}
+
+test "m26 updates reinstall accepts local directory and uploaded archive sources" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp26f")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m26_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m26_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let post_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+
+            // Out of the box: already latest and no source -> no failing re-install form.
+            let page0 = m26_body(http.call(.Get, "/wp-admin/update-core.php", cookie.clone()))
+            assert m26_contains(page0, "already running the latest version of Bloodpress")
+            assert !m26_contains(page0, "action=\"update-core.php?action=do-core-reinstall\"")
+            assert m26_contains(page0, "Remote HTTP(S) update sources are not supported")
+
+            // Save a local directory source through the screen form.
+            let cat_dir = std.path.join(tmp.path(), "core-source")
+            std.sys.Fs.make_dir_all(std.path.join(cat_dir.clone(), "wordpress"))?
+            std.sys.write_text(std.path.join(cat_dir.clone(), "wordpress/readme.txt"), "Directory source 7.2\n")?
+            let save = http.call(.Post, "/wp-admin/update-core.php?action=save-update-source", post_hdrs.clone(), m26_form([("_wpnonce", nonce("save-update-source", 1i64)), ("bloodpress_update_url", cat_dir.clone())]))
+            assert save.status == 200
+            let saveb = m26_body(save)
+            assert m26_contains(saveb, "Update source saved.")
+            assert m26_contains(saveb, "action=\"update-core.php?action=do-core-reinstall\"")
+            assert m26_get_option(db_path.clone(), "bloodpress_update_url")? == cat_dir.clone()
+
+            // Re-install copies the directory tree.
+            let ok = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", post_hdrs.clone(), m26_form([("_wpnonce", nonce("do-core-reinstall", 1i64)), ("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert ok.status == 200
+            assert m26_contains(m26_body(ok), "Re-install completed successfully.")
+            let dir_readme = std.path.join(tmp.path(), "wp-content/upgrade/wordpress/readme.txt")
+            assert m26_exists(dir_readme.clone())
+            assert m26_contains(m26_read(dir_readme), "Directory source 7.2")
+
+            // Uploaded archive also re-installs.
+            let upload_zip = m26_zip([("wordpress/uploaded.txt", "Uploaded package 7.2\n")])?
+            let up = m26_upload("/wp-admin/update-core.php?action=upload-core-reinstall", "corezip", "local-update.zip", upload_zip, token.clone(), nonce("do-core-reinstall", 1i64))
+            assert up.status == 200
+            assert m26_contains(m26_test_body(up), "Re-install completed successfully.")
+            let up_file = std.path.join(tmp.path(), "wp-content/upgrade/wordpress/uploaded.txt")
+            assert m26_exists(up_file.clone())
+            assert m26_contains(m26_read(up_file), "Uploaded package 7.2")
+
+            // Remote HTTP(S) source is refused with the explained rule.
+            m26_set_option(db_path.clone(), "bloodpress_update_url", "https://example.invalid/core.zip")?
+            let remote_page = m26_body(http.call(.Get, "/wp-admin/update-core.php", cookie.clone()))
+            assert m26_contains(remote_page, "Remote HTTP(S) update sources are not supported")
+            assert !m26_contains(remote_page, "action=\"update-core.php?action=do-core-reinstall\"")
+            let remote = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", post_hdrs.clone(), m26_form([("_wpnonce", nonce("do-core-reinstall", 1i64)), ("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert m26_contains(m26_body(remote), "remote HTTP(S) update sources are not supported")
+        }
+    }
+}
+
 test "m26 updates reinstall runs from configured update source" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bp26d")?

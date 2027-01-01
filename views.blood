@@ -4612,19 +4612,27 @@ pub fn render_theme_install(site: str, user: User, query: str, notice: str, erro
     } else { "" }
     let names = ["Ipsum", "Twenty Twenty-Five", "Hello Elementor", "Astra", "Twenty Twenty-Four", "Kadence", "Twenty Twenty-Three"].to_vec()
     let descs = ["A clean publishing theme with block patterns.", "A versatile block theme for blogs and sites.", "A light starter theme for Elementor.", "A fast theme for blogs and business sites.", "A intuitive block theme with style variations.", "A flexible theme for creators and shops.", "A minimal block theme for writing."].to_vec()
+    let slugs = ["ipsum", "twentytwentyfive", "", "", "twentytwentyfour", "", "twentytwentythree"].to_vec()
     let q = std.text.ascii_lower_str(query)
     let cards: str = ""
     for i in 0..names.len() {
         let name = names[i].clone()
         let desc = descs[i].clone()
+        let slug = slugs[i].clone()
         let hay = std.text.ascii_lower_str("${name} ${desc}")
         if q.len() == 0u64 || hay.contains(q) {
+            let action_html = if slug.len() > 0u64 {
+                let install_nonce = nonce("install-theme_${slug}", user.id)
+                "<form method=\"get\" action=\"/wp-admin/theme-install.php\" style=\"display:inline;\"><input type=\"hidden\" name=\"action\" value=\"install\"><input type=\"hidden\" name=\"theme\" value=\"${slug}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(install_nonce)}\"><button type=\"submit\" class=\"button\">Install</button></form>"
+            } else {
+                "<p class=\"no-local-source\">No local source is available for this theme. Upload a .zip file below to install it.</p>"
+            }
             cards.push("""
             <div class="theme-card plugin-card" style="border:1px solid #dcdcde;background:#fff;padding:14px;border-radius:6px;margin:10px 0;">
               <div style="height:100px;border-radius:4px;background:linear-gradient(135deg,#eef3f8,#d8e4ef);"></div>
               <h2>${esc(name)}</h2>
               <p>${esc(desc)}</p>
-              <p><a class="button" href="/wp-admin/theme-install.php?theme=${std.text.ascii_lower_str(esc(name.clone()))}">Install</a></p>
+              ${action_html}
             </div>
             """)
         }
@@ -4709,6 +4717,7 @@ pub fn render_plugins(site: str, user: User, mut db: bsqlite.Database, active_id
     let content = """
     <h1>Plugins</h1>
     ${notice_html}
+    <p class="plugin-execution-note">Plugin code does not execute in Bloodpress. Installed plugins are registered entries only; PHP plugin code does not run.</p>
     <ul class="subsubsub" style="list-style:none;display:flex;gap:10px;padding:0;flex-wrap:wrap;">
       <li><a class="${if filter == "all" || filter.len() == 0u64 { "current" } else { "" }}" href="/wp-admin/plugins.php?plugin_status=all">All (${total})</a></li>
       <li><a class="${if filter == "active" { "current" } else { "" }}" href="/wp-admin/plugins.php?plugin_status=active">Active (${active_count})</a></li>
@@ -4748,20 +4757,28 @@ pub fn render_plugin_install(site: str, user: User, query: str, notice: str, err
     let error_html = if error.len() > 0u64 {
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
     } else { "" }
-    let names = ["Copyroom", "Goodword", "PMScripts", "Animando", "Kapiyo", "Taselo", "Aptnex"].to_vec()
-    let descs = ["Copy content blocks between sites.", "Writing helpers and editorial tools.", "Project and script management tools.", "Lightweight page animations.", "A small set of content widgets.", "Table and list layout blocks.", "Extra admin utilities for teams."].to_vec()
+    let names = ["Akismet Anti-spam: Spam Protection", "Hello Dolly", "Copyroom", "Goodword", "PMScripts", "Animando", "Kapiyo", "Taselo", "Aptnex"].to_vec()
+    let descs = ["Checks comments and form submissions for spam.", "Shows a random line from a song in the admin dashboard.", "Copy content blocks between sites.", "Writing helpers and editorial tools.", "Project and script management tools.", "Lightweight page animations.", "A small set of content widgets.", "Table and list layout blocks.", "Extra admin utilities for teams."].to_vec()
+    let ids = ["akismet/akismet", "hello", "", "", "", "", "", "", ""].to_vec()
     let q = std.text.ascii_lower_str(query)
     let cards: str = ""
     for i in 0..names.len() {
         let name = names[i].clone()
         let desc = descs[i].clone()
+        let pid = ids[i].clone()
         let hay = std.text.ascii_lower_str("${name} ${desc}")
         if q.len() == 0u64 || hay.contains(q) {
+            let action_html = if pid.len() > 0u64 {
+                let install_nonce = nonce("install-plugin_${pid}", user.id)
+                "<form method=\"get\" action=\"/wp-admin/plugin-install.php\" style=\"display:inline;\"><input type=\"hidden\" name=\"action\" value=\"install\"><input type=\"hidden\" name=\"plugin\" value=\"${pid}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(install_nonce)}\"><button type=\"submit\" class=\"button\">Install</button></form>"
+            } else {
+                "<p class=\"no-local-source\">No local source is available for this plugin. Upload a .zip file below to install it.</p>"
+            }
             cards.push("""
             <div class="plugin-card" style="border:1px solid #dcdcde;background:#fff;padding:14px;border-radius:6px;margin:10px 0;">
               <h2>${esc(name)}</h2>
               <p>${esc(desc)}</p>
-              <p><a class="button" href="/wp-admin/plugin-install.php?tab=plugin-information&amp;plugin=${esc(name)}&amp;TB_iframe=true">More Details</a></p>
+              ${action_html}
             </div>
             """)
         }
@@ -4770,6 +4787,7 @@ pub fn render_plugin_install(site: str, user: User, query: str, notice: str, err
     <h1>Add Plugins</h1>
     ${notice_html}
     ${error_html}
+    <p class="plugin-execution-note">Plugin code does not execute in Bloodpress. Installed plugins are registered entries only; PHP plugin code does not run.</p>
     <ul class="subsubsub" style="list-style:none;display:flex;gap:12px;padding:0;">
       <li><a class="current" href="/wp-admin/plugin-install.php?tab=featured">Featured</a></li>
       <li><a href="/wp-admin/plugin-install.php?tab=popular">Popular</a></li>
@@ -5492,8 +5510,18 @@ pub fn render_site_health(site: str, user: User, tab: str, info_sections: Vec<(s
     admin_shell(site, "Site Health - Status", user, "site-health", content, 0i64)
 }
 
-pub fn render_updates(site: str, user: User, notice: str) -> str {
+pub fn render_updates(site: str, user: User, notice: str, source: str) -> str {
     let notice_html = if notice.len() > 0u64 { "<div class=\"notice notice-warning\"><p>${esc(notice)}</p></div>" } else { "" }
+    let src = source.trim().clone()
+    let src_is_remote = src.starts_with("http://") || src.starts_with("https://")
+    let reinstall_html = ""
+    if src.len() > 0u64 && !src_is_remote {
+        reinstall_html = "<form method=\"post\" action=\"update-core.php?action=do-core-reinstall\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(nonce("do-core-reinstall", user.id))}\"><input type=\"hidden\" name=\"version\" value=\"7.2\"><input type=\"hidden\" name=\"locale\" value=\"en_US\"><p><button type=\"submit\" name=\"upgrade\" class=\"button\">Re-install Now</button></p></form><p>Current local source: <code>${esc(src)}</code></p>"
+    } else if src_is_remote {
+        reinstall_html = "<div class=\"notice notice-warning\"><p>The configured update source is a remote HTTP(S) URL. Remote sources are not supported because outbound TLS is not ready. Change it to a local file or directory path, or upload a local .zip archive below.</p></div>"
+    } else {
+        reinstall_html = "<div class=\"notice notice-info\"><p>You are already running the latest version of Bloodpress. To re-install it, set a local update source path or upload a local .zip archive below.</p></div>"
+    }
     let content = """
     <h1>Bloodpress Updates</h1>
     <p>Current version: 7.2</p>
@@ -5514,13 +5542,26 @@ pub fn render_updates(site: str, user: User, notice: str) -> str {
       <tr><td>Twenty Twenty-Five</td><td>1.0</td><td>A bundled theme.</td></tr>
     </tbody></table>
     <h2>Re-install version 7.2</h2>
-    <form method="post" action="update-core.php?action=do-core-reinstall">
-      <input type="hidden" name="_wpnonce" value="${esc(nonce("do-core-reinstall", user.id))}">
-      <input type="hidden" name="version" value="7.2">
-      <input type="hidden" name="locale" value="en_US">
-      <p><button type="submit" name="upgrade" class="button">Re-install Now</button></p>
-    </form>
     <p>Re-installing replaces core files with a fresh copy. It does not remove your posts, pages, or settings.</p>
+    <p class="update-source-rule">Remote HTTP(S) update sources are not supported because outbound TLS is not ready. Use a local file or directory path, or upload a local .zip archive.</p>
+    ${reinstall_html}
+    <div class="card update-source-card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;margin:12px 0;">
+      <h3>Local update source</h3>
+      <form method="post" action="update-core.php?action=save-update-source">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("save-update-source", user.id))}">
+        <p><label for="bloodpress_update_url">Local file or directory path</label><br>
+        <input type="text" name="bloodpress_update_url" id="bloodpress_update_url" value="${esc(src)}" class="regular-text" style="width:420px;"></p>
+        <p><button type="submit" class="button">Save Update Source</button></p>
+      </form>
+    </div>
+    <div class="card update-upload-card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;margin:12px 0;">
+      <h3>Upload a local update package</h3>
+      <form method="post" action="update-core.php?action=upload-core-reinstall" enctype="multipart/form-data">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("do-core-reinstall", user.id))}">
+        <p><label for="corezip">Choose a local .zip package</label> <input type="file" name="corezip" id="corezip"></p>
+        <p><button type="submit" name="upgrade" class="button">Upload and Re-install</button></p>
+      </form>
+    </div>
     """
     admin_shell(site, "Bloodpress Updates", user, "update-core", content, 0i64)
 }
