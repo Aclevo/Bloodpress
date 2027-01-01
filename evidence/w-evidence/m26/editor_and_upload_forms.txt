@@ -1,0 +1,34 @@
+==== plugin-editor ====
+FORM: <form name="template" id="template" action="plugin-editor.php" method="post">
+<input type="hidden" id="nonce" name="nonce" value="df8d8c4db4" />
+<input type="hidden" name="_wp_http_referer" value="/wp-admin/plugin-editor.php?file=evtest%2Fevtest.php&#038;plugin=evtest%2Fevtest.php" />
+TEXTAREA newcontent present
+<input type="hidden" name="action" value="update" />
+<input type="hidden" name="file" value="evtest/evtest.php" />
+<input type="hidden" name="plugin" value="evtest/evtest.php" />
+<input id="{{ elementId }}"  type="checkbox">
+TITLE: Edit Plugins &lsaquo; Bloodpress Lab &#8212; WordPress
+==== theme-editor ====
+FORM: <form name="template" id="template" action="theme-editor.php" method="post">
+<input type="hidden" id="nonce" name="nonce" value="21311068ab" />
+<input type="hidden" name="_wp_http_referer" value="/wp-admin/theme-editor.php?file=style.css&#038;theme=evtheme" />
+TEXTAREA newcontent present
+<input type="hidden" name="action" value="update" />
+<input type="hidden" name="file" value="style.css" />
+<input type="hidden" name="theme" value="evtheme" />
+<input id="{{ elementId }}"  type="checkbox">
+TITLE: Edit Themes &lsaquo; Bloodpress Lab &#8212; WordPress
+==== plugin-upload ====
+FORM: <form method="post" enctype="multipart/form-data" class="wp-upload-form" action="http://127.0.0.1:8088/wp-admin/update.php?action=upload-plugin">
+  <input type="hidden" id="_wpnonce" name="_wpnonce" value="d318ad6246" />
+  <input type="hidden" name="_wp_http_referer" value="/wp-admin/plugin-install.php?tab=upload" />
+  <input type="file" id="pluginzip" name="pluginzip" accept=".zip" />
+  <input type="submit" name="install-plugin-submit" id="install-plugin-submit" class="button" value="Install Now"  />
+TITLE: Add Plugins &lsaquo; Bloodpress Lab &#8212; WordPress
+==== theme-upload ====
+FORM: <form method="post" enctype="multipart/form-data" class="wp-upload-form" action="http://127.0.0.1:8088/wp-admin/update.php?action=upload-theme">
+  <input type="hidden" id="_wpnonce" name="_wpnonce" value="b09c65a466" />
+  <input type="hidden" name="_wp_http_referer" value="/wp-admin/theme-install.php?upload" />
+  <input type="file" id="themezip" name="themezip" accept=".zip" />
+  <input type="submit" name="install-theme-submit" id="install-theme-submit" class="button" value="Install Now"  />
+TITLE: Add Themes &lsaquo; Bloodpress Lab &#8212; WordPress

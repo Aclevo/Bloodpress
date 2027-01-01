@@ -1,51 +1,119 @@
-# M30 unknowns and guessed behaviour
+# M30 unknowns — resolved with WordPress 7.2 evidence
 
-These are the choices made where the milestone did not specify exact text or behaviour.
+Lab: WordPress 7.2 at `http://127.0.0.1:8088`. Raw captures are in `evidence/w-evidence/m30/`.
+Earlier guesses are replaced where observed. Remaining gaps stay marked UNKNOWN.
+
+## Summary
+
+| Item | What is now known | What is still UNKNOWN | Raw evidence |
+| --- | --- | --- | --- |
+| Block editor labels/markup | HTML placeholders and visible labels; block types REST gating and 116 types; block markup round trip | Exact per-block inserter/toolbar strings loaded only in JS | `m30/block_editor_labels.txt`, `m30/block_editor_rest.txt` |
+| Revisions/diff/restore | Revision REST fields; server diff classes; restore redirect, revision count, bad nonce 403 | Exact param for comparing two revisions; restore nonce action name | `m30/revisions_*.txt`, `m30/revision_compare_data.txt` |
+| Preview | Link has no token; logged-in admin can preview; logged-out preview is refused | Non-admin logged-in preview details | `m30/preview.txt` |
+| Scheduling | Future stays future over ~1 minute; near/past dates publish at create; cron event publishes after due | Exact cutoff; missed-schedule UI notices | `m30/scheduling_*.txt` |
+| Comments admin | Notices and inline reply captured in `m32`; role access to `edit-comments.php` captured in `m31` | Non-admin comment action permission results | `evidence/m32/comments/`, `m31/roles_http.txt` |
+| Site Editor templates | Screen text, `/template` route, template names/descriptions, Add Template, Search | Preview copy and template edit flow | `m30/site_editor_screen.txt`, `m30/site_editor_templates_screen.txt` |
 
 ## Block editor
 
-- Block names and toolbar labels are plain English: Add paragraph, Add heading, and so on for all 20 block types. The editor also uses short labels such as Paragraph, Heading and Gallery on each block.
-- Placeholders are simple prompts: "Image URL", "Image URLs, one per line", "One column per line", "One row per line, cells separated by |", "File URL".
-- Stored markup uses standard `wp-block-*` classes and `<!-- wp:name -->` comments. The markup is simple and canonical, not a copy of every WordPress variation.
-- List and gallery text is one item or URL per line. Columns are one column per line. Table rows are one line per row with `|` between cells.
-- The file block uses one text field for both the link URL and the link label; a separate label field was not added.
-- Cover and Button have an extra URL field. Image has an extra alt text field. Heading has H1-H6, and List has a Numbered checkbox.
-- Duplicate copies the current field values. Remove deletes the block immediately without an undo prompt. Up and Down swap with the neighbour and are disabled at the ends.
-- The default new post still starts with one empty paragraph.
+Observed in `m30/block_editor_labels.txt` and `m30/block_editor_rest.txt`:
+
+- Server HTML for `post-new.php` contains `titlePlaceholder:"Add title"` and
+  `bodyPlaceholder:"Type / to choose a block"`.
+- The HTML has `Image URL`, `Search`, `Blocks`, `Remove`, `Group`, `Preview`, `Publish`,
+  `Update`, `Add Media`, `Document`, `Block`, `Settings`, `Saved`.
+- The guessed strings `Add paragraph`, `Add heading`, `Add image`, `Add list`, `Add quote`,
+  `Image URLs, one per line`, `One column per line`, `One row per line`, `Write title`,
+  `Duplicate`, `Move up`, `Move down`, `Ungroup` were not in the server HTML.
+- Browser `post-new.php` text includes `Add Post`, `No title`, `· Post`, `Save draft`,
+  `Preview(opens in a new tab)`, `Publish`, `Open publish panel`; the link modal has
+  `Insert/edit link`, `URL`, `Link Text`, `Open link in a new tab`, `Search`, `Cancel`.
+- `/wp/v2/block-types` returns `401` without auth with `rest_block_type_cannot_view` and
+  `Sorry, you are not allowed to manage block types.`; with auth it returns 116 blocks with
+  name, title and attributes.
+- A saved post with `<!-- wp:paragraph -->` markup kept the raw markup and rendered HTML.
+- Still UNKNOWN: exact per-block inserter and toolbar labels. WordPress loads those strings
+  from JS, not from the server HTML.
 
 ## Revisions, diff and restore
 
-- Each create and each update save records a revision of the saved state. Autosaves are separate revisions marked Autosave.
-- The Revisions screen shows date, title, author display name, status, Compare and Restore. Dates are the stored UTC date text, not local time.
-- Compare is line based. Lines only in the older revision get the `diff-removed` class and lines only in the newer/current state get `diff-added`. Equal lines are shown too.
-- Compare without a `to` revision compares the chosen revision with the current post. Passing `to` compares two saved revisions.
-- Restore takes the old revision's title, content and other saved fields and saves them as a new current state, so the revision count grows by one. It does not delete newer revisions.
-- Restore uses the `restore_revision` nonce. A bad nonce returns 403.
+Observed in `m30/revisions_compare_restore.txt`, `revisions_restore_and_compare.txt`, `revision_compare_data.txt`:
+
+- REST revisions with `context=view` omit raw fields. `context=edit` returns raw
+  `title.raw`, `content.raw`, `excerpt.raw` and keys `_links,author,content,date,date_gmt,excerpt,guid,id,meta,modified,modified_gmt,parent,slug,title`.
+- Revision rows have `date` and `date_gmt`, author `0`, parent post id, and slug like
+  `<postid>-revision-v1`.
+- `revision.php?revision=<id>` returns `200` with title `Revisions ‹ ...` and server-rendered
+  diff rows with `diff-added` and `diff-removed` classes.
+- Page data has `"from":"0","to":"<revision>"`. Probes with `to=`, `compare=` and `from=`
+  did not change the server-rendered from/to pair or diff result. The UI compares revisions
+  from client-side data.
+- Restore URL is `revision.php?revision=<id>&action=restore&_wpnonce=<nonce>`.
+  - Valid GET returns `302` to `post.php?post=<id>&action=edit&message=5&revision=<id>`.
+  - Revision count grows from 2 to 3 and content is restored.
+  - Bad nonce returns `403` with title `An error occurred.` and message `The link you followed has expired.`
+- Still UNKNOWN: exact query parameter WordPress UI uses for two-revision compare, and the
+  restore nonce action name. The existing `restore_revision` name was not verified.
 
 ## Preview
 
-- The preview link points at the saved post with `preview=true&preview_token=...`. A new unsaved post has `#` because there is no saved state yet.
-- The token is a deterministic hash of the saved post's id, modified date, post date, status, title and content plus the internal preview secret. It is not stored in a new table.
-- A valid preview token lets a logged-out visitor read a draft, pending, private or future post. A missing or wrong token is treated as a normal request, so unpublished posts return 404 and published posts stay public.
-- The preview page shows the normal single post or page template, not a separate preview toolbar. WordPress-style "Preview Changes" wording was not added.
+Observed in `m30/preview.txt`:
+
+- `get_preview_post_link` and the editor preview link use `?p=<id>&preview=true`. The link has
+  no preview token.
+- Logged-out draft without preview: `404`.
+- Logged-in admin with `preview=true`: `200`, draft is shown.
+- Logged-out with `preview=true`: `404` with title `Page not found`.
+- Logged-out with `preview=true&preview_id=<id>&preview_nonce=<valid>`: `403` with title
+  `WordPress › Error` and message `Sorry, you are not allowed to preview drafts.` Wrong
+  nonce also gives `403`.
+- Published post with `preview=true`: `301`.
+- Still UNKNOWN: preview behaviour for logged-in non-admin roles.
 
 ## Scheduled publishing
 
-- Scheduling uses an **on-request publish check**, not a background worker or cron. Every HTTP request runs `publish_due_posts` after the schema is ready and before routing.
-- A `future` post whose stored `post_date` is at or before the current UTC time is changed to `publish`. A future-dated post stays hidden until its date passes.
-- A post created as future with a past date stays future in the create response and goes live on the next request.
-- The editor date field is sent as the stored date string. Timezone conversion UI and scheduled-missed notifications were not added.
+Observed in `m30/scheduling.txt`, `scheduling_threshold.txt`, `scheduling_cron_publish.txt`:
+
+- REST create with `status:future` and a far date (2030) returns `201` with status `future`.
+  Logged-out `GET /?p=<id>` before due returns `404`.
+- REST create with `status:future` and a past date (2020) returns `201` and publishes at once.
+- Near-future threshold test: at `now=12:39:52`, date `+50s` returned `publish`; dates `+70s`
+  and `+90s` returned `future`. The cutoff is around one minute; the exact boundary was not
+  found.
+- `GET /wp-cron.php` after the future date passes changes the post from `future` to `publish`
+  (status `200`), and `GET /?p=<id>` then returns `200`.
+- A front-page request before or after due does not publish a due future post. The cron
+  option holds a `publish_future_post` event with the post id and due timestamp.
+- Still UNKNOWN: exact near-future cutoff value and missed-schedule admin notices.
 
 ## Comments admin
 
-- Capability for all comment admin actions is `manage_comments`, which only administrators have here. Editors get 403 on the Comments screen and on action URLs, matching the existing phase 2 expectation.
-- Actions work by GET links with a `moderate-comment` nonce: approve, unapprove, spam, unspam, trash, untrash. `restore` is accepted as an alias for untrash. A bad nonce returns 403 and changes nothing.
-- Unspam and untrash/restore set the comment back to Approved. They do not remember the comment's earlier pending state.
-- Notices are: "Comment approved.", "Comment unapproved.", "Comment marked as spam.", "Comment restored.", "Comment moved to Trash.", "Reply added.".
-- Inline reply is a POST with the same nonce. The reply is approved immediately, is attached to the parent comment and uses the fields from the form (author, email, URL default to the logged-in user). A bad nonce returns 403 and does not add the reply.
-- Anonymous users are redirected to login for admin screens.
+- The m32 captures in `evidence/m32/comments/` settle action links, redirect flags and notices:
+  `1 comment approved.`, `1 comment marked as spam. Undo`,
+  `1 comment restored from the spam.`, `1 comment moved to the Trash. Undo`,
+  `1 comment restored from the Trash.`. Inline reply posts to `admin-ajax.php` with
+  `action=replyto-comment` and returns `WP_Ajax_Response` XML. Empty content returns
+  `Please type your comment text.`.
+- The earlier guess `Comment approved.` is wrong; use the m32 texts above.
+- Role access observed in `m31/roles_http.txt`: `edit-comments.php` returns `200` for
+  administrator, editor, author and contributor, and `403` for subscriber.
+- Still UNKNOWN: comment action results for non-admin roles. Author and contributor lack
+  `moderate_comments` in `m31/role_capabilities.txt`, but the lab did not click action URLs
+  as those roles.
 
 ## Site Editor templates
 
-- The template editor uses the existing REST `/wp/v2/templates/<slug>` save path. It edits the template content as block markup and shows "Saved." on success, or an error notice on failure.
-- Site Editor local template labels and preview text are guessed UI copy.
+Observed in `m30/site_editor_screen.txt` and `m30/site_editor_templates_screen.txt`:
+
+- Site Editor URL is `/wp-admin/site-editor.php`. Page text: `Design`,
+  `Customize the appearance of your website using the block editor.`, nav items `Identity`,
+  `Styles`, `Pages`, `Navigation`, `Patterns`, `Templates`, `Saved`.
+- The Templates route is singular: `/wp-admin/site-editor.php?p=%2Ftemplate`
+  (`/wp_template` showed a not-found message).
+- Templates list text: `Templates`, `Add Template`, search field with placeholder `Search`,
+  `Saved`; cards show template names and descriptions, with `Author` and `Ipsum`.
+- Template names seen: All Archives, All Archives Sidebar, Index, Index Sidebar, Page: 404,
+  Pages, Pages No Title, Pages Sidebar, Search Results, Single Posts, Single Posts Sidebar.
+- Example descriptions: `Displays any archive, including posts by a single author, category, tag, taxonomy, custom post type, and date. This template will serve as a fallback when more specific templates (e.g. Category or Tag) cannot be found.`;
+  `Displays when a visitor views a non-existent page, such as a dead link or a mistyped URL.`
+- Still UNKNOWN: template preview text and the template edit/save flow labels.

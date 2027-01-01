@@ -1,0 +1,4 @@
+=== Contributor own post admin edit ===
+own post 79 status=pending -> edit.php?post=79 action=edit: HTTP 200 | title=Edit Post &#8220;EV contrib forced publish&#8221; &lsaquo; Bloodpress Lab &#8212; WordPress | msg=
+own post 79 status=publish -> edit.php?post=79 action=edit: HTTP 403 | title=WordPress &rsaquo; Error | msg=
+publish 403 body message: WordPress › Error — Sorry, you are not allowed to edit this item.

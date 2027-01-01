@@ -1,0 +1,17 @@
+=== WordPress 7.2 Re-install form ===
+<form method="post" action="update-core.php?action=do-core-reinstall" name="upgrade" class="upgrade">
+<input type="hidden" id="_wpnonce" name="_wpnonce" value="a34b6aa8e9" />
+<input type="hidden" name="_wp_http_referer" value="/wp-admin/update-core.php" />
+<input name="version" value="7.2" type="hidden" />
+<input name="locale" value="en_US" type="hidden" />
+<input type="submit" name="upgrade" id="upgrade" class="button" value="Re-install version 7.2"  />
+=== POST re-install ===
+status=200
+HTTP/1.1 200 OK
+title: WordPress Updates &lsaquo; Bloodpress Lab &#8212; WordPress
+TEXT: Downloading update from https://downloads.wordpress.org/release/wordpress-7.2-no-content.zip … Unpacking the update… Verifying the unpacked files… Preparing to install the latest version… Enabling Maintenance mode… Copying the required files… Disabling Maintenance mode… Upgrading database… WordPress updated successfully. Welcome to WordPress 7.2. You will be redirected to the About WordPress screen. If not, click here . Welcome to WordPress 7.2. Learn more . Thank you for creating with WordPress . Version 7.2
+upgrade dir after:
+total 4
+drwxr-xr-x 1 www-data www-data  18 Jan  1 12:38 .
+drwxr-xr-x 1 www-data www-data 102 Jan  1 12:27 ..
+-rw-r--r-- 1 www-data www-data  28 Jan  1 12:26 index.php

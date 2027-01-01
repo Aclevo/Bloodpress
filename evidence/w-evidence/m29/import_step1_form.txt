@@ -1,0 +1,7 @@
+TITLE: Import &lsaquo; Bloodpress Lab &#8212; WordPress
+TEXT: Import WordPress Howdy! Upload your WordPress eXtended RSS (WXR) file and we’ll import the posts, pages, comments, custom fields, categories, and tags into this site. Choose a WXR (.xml) file to upload, then click Upload file and import. Choose a file from your computer: (Maximum size: 2 MB)
+FORM: <form enctype="multipart/form-data" id="import-upload-form" method="post" class="wp-upload-form" action="admin.php?import=wordpress&#038;step=1&#038;_wpnonce=c2b6e1b769">
+<input type="file" id="upload" name="import" size="25" />
+<input type="hidden" name="action" value="save" />
+<input type="hidden" name="max_file_size" value="2097152" />
+<input type="submit" name="submit" id="submit" class="button button-primary" value="Upload file and import"  />

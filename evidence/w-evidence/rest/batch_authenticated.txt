@@ -1,0 +1,181 @@
+=== BATCH authenticated normal (success + validation error + 404 route) ===
+status=207
+HTTP/1.1 207 Multi-Status
+Date: Fri, 01 Jan 2027 12:17:23 GMT
+Server: Apache/2.4.72 (Debian)
+X-Powered-By: PHP/8.3.38
+X-Robots-Tag: noindex
+Link: <http://127.0.0.1:8088/index.php?rest_route=/>; rel="https://api.w.org/"
+X-Content-Type-Options: nosniff
+Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link
+Access-Control-Allow-Headers: Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type
+X-WP-Nonce: e0558ac048
+Allow: POST
+Expires: Wed, 11 Jan 1984 05:00:00 GMT
+{
+ "responses": [
+  {
+   "body": {
+    "id": 62,
+    "date": "2027-01-01T12:17:23",
+    "date_gmt": "2027-01-01T12:17:23",
+    "guid": {
+     "rendered": "http://127.0.0.1:8088/?p=62",
+     "raw": "http://127.0.0.1:8088/?p=62"
+    },
+    "modified": "2027-01-01T12:17:23",
+    "modified_gmt": "2027-01-01T12:17:23",
+    "password": "",
+    "slug": "",
+    "status": "draft",
+    "type": "post",
+    "link": "http://127.0.0.1:8088/?p=62",
+    "title": {
+     "raw": "EV batch auth post",
+     "rendered": "EV batch auth post"
+    },
+    "content": {
+     "raw": "hi",
+     "rendered": "<p>hi</p>\n",
+     "protected": false,
+     "block_version": 0
+    },
+    "excerpt": {
+     "raw": "",
+     "rendered": "<p>hi</p>\n",
+     "protected": false
+    },
+    "author": 1,
+    "featured_media": 0,
+    "comment_status": "open",
+    "ping_status": "open",
+    "sticky": false,
+    "template": "",
+    "format": "standard",
+    "meta": {
+     "footnotes": ""
+    },
+    "categories": [
+     1
+    ],
+    "tags": [],
+    "permalink_template": "http://127.0.0.1:8088/?p=62",
+    "generated_slug": "ev-batch-auth-post",
+    "class_list": [
+     "post-62",
+     "post",
+     "type-post",
+     "status-draft",
+     "format-standard",
+     "hentry",
+     "category-uncategorized"
+    ],
+    "_links": {
+     "self": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62",
+       "targetHints": {
+        "allow": [
+         "GET",
+         "POST",
+         "PUT",
+         "PATCH",
+         "DELETE"
+        ]
+       }
+      }
+     ],
+     "collection": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts"
+      }
+     ],
+     "about": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/types/post"
+      }
+     ],
+     "author": [
+      {
+       "embeddable": true,
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/users/1"
+      }
+     ],
+     "replies": [
+      {
+       "embeddable": true,
+       "href": "http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&post=62"
+      }
+     ],
+     "version-history": [
+      {
+       "count": 0,
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62/revisions"
+      }
+     ],
+     "wp:attachment": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fmedia&parent=62"
+      }
+     ],
+     "wp:term": [
+      {
+       "taxonomy": "category",
+       "embeddable": true,
+       "href": "http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fcategories&post=62"
+      },
+      {
+       "taxonomy": "post_tag",
+       "embeddable": true,
+       "href": "http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftags&post=62"
+      }
+     ],
+     "wp:action-publish": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-unfiltered-html": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-sticky": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-assign-author": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-trash": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-create-categories": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-assign-categories": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-create-tags": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "wp:action-assign-tags": [
+      {
+       "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/posts/62"
+      }
+     ],
+     "curies": [
+      {
+       "name": "wp",
+       "href": "https://api

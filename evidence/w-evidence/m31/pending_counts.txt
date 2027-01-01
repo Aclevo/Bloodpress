@@ -1,0 +1,28 @@
+=== pending counts (sidebar bubble + dashboard + moderated query) ===
+-- before --
+dashboard comment text: []
+dashboard awaiting moderation: ['19', '19']
+menu bubble: [] []
+comment statuses: 
+pending count html: ['<span class="pending-count" aria-hidden="true">19</span>', '<span class="pending-count">19</span>']
+did approve id=31
+-- approve --
+dashboard comment text: []
+dashboard awaiting moderation: ['18', '18']
+menu bubble: [] []
+comment statuses: 
+pending count html: ['<span class="pending-count" aria-hidden="true">18</span>', '<span class="pending-count">18</span>']
+did spam id=30
+-- spam --
+dashboard comment text: []
+dashboard awaiting moderation: ['17', '17']
+menu bubble: [] []
+comment statuses: 
+pending count html: ['<span class="pending-count" aria-hidden="true">17</span>', '<span class="pending-count">17</span>']
+did trash id=29
+-- trash --
+dashboard comment text: []
+dashboard awaiting moderation: ['16', '16']
+menu bubble: [] []
+comment statuses: 
+pending count html: ['<span class="pending-count" aria-hidden="true">16</span>', '<span class="pending-count">16</span>']

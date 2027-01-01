@@ -1,0 +1,4 @@
+=== WP future status threshold ===
++50 s now=2027-01-01T12:39:52 -> status publish date 2027-01-01T12:40:42 id 9034
++70 s now=2027-01-01T12:39:52 -> status future date 2027-01-01T12:41:02 id 9035
++90 s now=2027-01-01T12:39:52 -> status future date 2027-01-01T12:41:22 id 9036

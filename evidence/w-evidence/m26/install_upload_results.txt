@@ -1,0 +1,49 @@
+=== Plugin uploads ===
+-- bad-plugin-noheader.zip --
+  status=200
+  text: Installing plugin from uploaded file: bad-plugin-noheader.zip Unpacking the package… Installing the plugin… The package could not be installed. No valid plugins were found. Plugin installation failed. Go to Plugin Installer
+-- bad-plugin-nofile.zip --
+  status=200
+  text: Installing plugin from uploaded file: bad-plugin-nofile.zip Unpacking the package… Installing the plugin… The package could not be installed. No valid plugins were found. Plugin installation failed. Go to Plugin Installer
+-- bad-plugin-folder.zip --
+  status=200
+  text: Installing plugin from uploaded file: bad-plugin-folder.zip Unpacking the package… Installing the plugin… The package could not be installed. No valid plugins were found. Plugin installation failed. Go to Plugin Installer
+-- valid-plugin.zip --
+  status=200
+  text: Installing plugin from uploaded file: valid-plugin.zip Unpacking the package… Installing the plugin… Destination folder already exists. /var/www/html/wp-content/plugins/evvalid/ This plugin is already installed. Current Uploaded Plugin name EV Valid Plugin EV Valid Plugin Version 1.0 1.0 Author - - Required WordPress version - - Required PHP version - - You are updating a plugin. Be sure to back up your database and files first. The uploaded file has expired. Please go back and upload it again. Replace current with uploaded Cancel and go back
+-- wordpress-importer.zip --
+  status=200
+  text: Installing plugin from uploaded file: wordpress-importer.zip Unpacking the package… Installing the plugin… Destination folder already exists. /var/www/html/wp-content/plugins/wordpress-importer/ This plugin is already installed. Current Uploaded Plugin name WordPress Importer WordPress Importer Version 0.9.7 0.9.7 Author wordpressdotorg wordpressdotorg Required WordPress version 5.2 5.2 Required PHP version 7.2 7.2 You are updating a plugin. Be sure to back up your database and files first. The uploaded file has expired. Please go back and upload it again. Replace current with uploaded Cancel and go back
+=== Theme uploads ===
+-- bad-theme-nostyle.zip --
+  status=200
+  text: Installing theme from uploaded file: bad-theme-nostyle.zip Unpacking the package… Installing the theme… The package could not be installed. The theme is missing the style.css stylesheet. Theme installation failed.
+-- bad-theme-noname.zip --
+  status=200
+  text: Installing theme from uploaded file: bad-theme-noname.zip Unpacking the package… Installing the theme… The package could not be installed. The style.css stylesheet does not contain a valid theme header. Theme installation failed.
+-- bad-theme-badname.zip --
+  status=200
+  text: Installing theme from uploaded file: bad-theme-badname.zip Unpacking the package… Installing the theme… Destination folder already exists. /var/www/html/wp-content/themes/Bad Folder/ This theme is already installed. Installed Uploaded Theme name X X Version - - Author - - Required WordPress version - - Required PHP version - - You are updating a theme. Be sure to back up your database and files first. The uploaded file has expired. Please go back and upload it again. Replace installed with uploaded Cancel and go back
+-- valid-theme.zip --
+  status=200
+  text: Installing theme from uploaded file: valid-theme.zip Unpacking the package… Installing the theme… Destination folder already exists. /var/www/html/wp-content/themes/evvalidtheme/ This theme is already installed. Installed Uploaded Theme name EV Valid Theme EV Valid Theme Version 1.0 1.0 Author - - Required WordPress version - - Required PHP version - - You are updating a theme. Be sure to back up your database and files first. The uploaded file has expired. Please go back and upload it again. Replace installed with uploaded Cancel and go back
+=== Clean install success notices ===
+-- valid-plugin.zip --
+  status=200
+  text: Installing plugin from uploaded file: valid-plugin.zip Unpacking the package… Installing the plugin… Plugin installed successfully. Activate Plugin Go to Plugin Installer
+-- valid-theme.zip --
+  status=200
+  text: Installing theme from uploaded file: valid-theme.zip Unpacking the package… Installing the theme… Theme installed successfully. Live Preview Live Preview “EV Valid Theme” | Activate Activate “EV Valid Theme” | Go to Themes page
+=== Upload nonce action candidates vs page nonce (plugin=d318ad6246 theme=b09c65a466) ===
+upload-plugin => dac71d0325
+install-plugin => 3f9e881871
+plugin-upload => d318ad6246
+upload-plugin-form => 213bcfc2e5
+upload_plugin => 8f6dafe22a
+plugin_upload => e9b4dcc166
+upload-theme => 3e3a6e6788
+install-theme => d9a526f838
+theme-upload => b09c65a466
+upload-theme-form => 7ca4ae8f52
+upload_theme => db7ae2b999
+theme_upload => 41ed4605ba

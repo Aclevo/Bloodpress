@@ -1,0 +1,67 @@
+URL: http://127.0.0.1:8088/wp-admin/options-connectors.php
+TITLE: Connectors ‹ Bloodpress Lab — WordPress
+
+TEXT:
+Skip to main content
+Menu
+About WordPress
+Bloodpress Lab
+Ctrl+K
+Open command palette
+9
+9 Comments in moderation
+New
+bpadmin
+Connectors
+
+All of your API keys and credentials are stored here and shared across plugins. Configure once and use everywhere.
+
+The AI plugin can use your AI connectors to generate featured images, alt text, titles, excerpts and more. Learn more↗
+
+Install the AI plugin
+Akismet Anti-spam
+Protect your site from spam.
+Activate
+Anthropic
+Text generation with Claude.
+Install
+Google
+Text and image generation with Gemini and Imagen.
+Install
+OpenAI
+Text and image generation with GPT and Dall-E.
+Install
+
+If the connector you need is not listed, search the plugin directory to see if a connector is available.
+
+Notifications
+
+Connectors
+
+HEADINGS/CONTROLS:
+
+	
+
+Collapse Menu
+Connectors
+Connectors
+Install the AI plugin
+Akismet Anti-spam
+Activate
+Anthropic
+Install
+Google
+Install
+OpenAI
+Install
+
+		Close dialog	
+
+INPUTS:
+[]
+
+REQUESTS (API only):
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fplugins%2Fai%2Fai&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fplugins%2Fai-provider-for-anthropic%2Fplugin&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fplugins%2Fai-provider-for-google%2Fplugin&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fplugins%2Fai-provider-for-openai%2Fplugin&context=edit&_locale=user

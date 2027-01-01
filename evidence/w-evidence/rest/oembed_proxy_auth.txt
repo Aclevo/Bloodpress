@@ -1,0 +1,16 @@
+=== oEmbed proxy YouTube (authenticated) ===
+
+status=200
+{"title":"Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)","author_name":"Rick Astley","author_url":"https:\/\/www.youtube.com\/@RickAstleyYT","type":"video","height":338,"width":600,"version":"1.0","provider_name":"YouTube","provider_url":"https:\/\/www.youtube.com\/","thumbnail_height":360,"thumbnail_width":480,"thumbnail_url":"https:\/\/i.ytimg.com\/vi\/dQw4w9WgXcQ\/hqdefault.jpg","html":"<iframe title=\"Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)\" width=\"600\" height=\"338\" src=\"https:\/\/www.youtube.com\/embed\/dQw4w9WgXcQ?feature=oembed\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\" referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen><\/iframe>"}
+=== oEmbed proxy Vimeo (authenticated) ===
+
+status=200
+{"type":"video","version":"1.0","provider_name":"Vimeo","provider_url":"https:\/\/vimeo.com\/","title":"The New Vimeo Player (You Know, For Videos)","author_name":"Vimeo","author_url":"https:\/\/vimeo.com\/staff","is_plus":"0","account_type":"enterprise","html":"<iframe title=\"The New Vimeo Player (You Know, For Videos)\" src=\"https:\/\/player.vimeo.com\/video\/76979871?dnt=1&amp;app_id=122963\" width=\"600\" height=\"338\" frameborder=\"0\" allow=\"autoplay; fullscreen; picture-in-picture; clipboard-write; encrypted-media; web-share\" referrerpolicy=\"strict-origin-when-cross-origin\"><\/iframe>","width":600,"height":338,"duration":62,"description":"It may look (mostly) the same on the surface, but under the hood we totally rebuilt our player. Here\u2019s a quick rundown of some of the coolest new features:\n\n\u2022 Lightning fast playback\n\u2022 Redesigned Share screen\n\u2022 Closed caption and subtitle compatible\n\u2022 HTML5 by default\n\u2022 Purchase-from-player functionality for embedded Vimeo On Demand trailers\n\u2022 More responsive than ever (go ahead, resize it, we dare you!!!)\n\nWe\u2019re really proud of these updates. So proud that we made a spiffy new page to showcase all the reasons why we have the best video player in the galaxy. Check it out here: http:\/\/vimeo.com\/player\n\nIn short, this is a player that even haters can love.","thumbnail_url":"http
+=== oEmbed proxy unknown external (authenticated) ===
+
+status=404
+{"code":"oembed_invalid_url","message":"Not Found","data":{"status":404}}
+=== oEmbed proxy local post (authenticated) ===
+
+status=200
+{"version":"1.0","provider_name":"Bloodpress Lab","provider_url":"http:\/\/127.0.0.1:8088","author_name":"bpadmin","author_url":"http:\/\/127.0.0.1:8088\/?author=1","title":"EV notify post","type":"rich","width":600,"height":338,"html":"<blockquote class=\"wp-embedded-content\" data-secret=\"BGOuokzrDJ\"><a href=\"http:\/\/127.0.0.1:8088\/?p=55\">EV notify post<\/a><\/blockquote><iframe sandbox=\"allow-scripts\" security=\"restricted\" src=\"http:\/\/127.0.0.1:8088\/?p=55&#038;embed=true#?secret=BGOuokzrDJ\" width=\"600\" height=\"338\" title=\"&#8220;EV notify post&#8221; &#8212; Bloodpress Lab\" data-secret=\"BGOuokzrDJ\" frameborder=\"0\" marginwidth=\"0\" marginheight=\"0\" scrolling=\"no\" class=\"wp-embedded-content\"><\/iframe><script>\n\/*! This file is auto-generated *\/\n!functio

@@ -1,0 +1,13 @@
+=== timezone Europe/Paris, date_format='F j, Y \a\t g:i a' ===
+-- single post 9026 --
+2026-07-15T12:00:00+02:00">Jul
+2026-07-15T12:05:00+02:00">Jul
+post time element: <time datetime="2026-07-15T12:00:00+02:00">July 15, 2026 at 12:00 pm</time>
+<time datetime="2026-07-15T12:05:00+02:00">July 15, 2026 at 12:05 pm</time>
+-- comments admin row 9026 comment --
+-- feed pubDate --
+<pubDate>Fri, 01 Jan 2027 12:35:33 +0000
+<pubDate>Fri, 01 Jan 2027 12:34:15 +0000
+<pubDate>Fri, 01 Jan 2027 12:30:41 +0000
+-- REST date vs date_gmt for 9026 --
+{"id":9026,"date":"2026-07-15T12:00:00","date_gmt":"2026-07-15T12:00:00"}

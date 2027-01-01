@@ -1,0 +1,80 @@
+URL: http://127.0.0.1:8088/wp-admin/font-library.php?p=%2Ffont-list
+TITLE: Fonts ‹ Bloodpress Lab — WordPress
+
+TEXT:
+Skip to main content
+Menu
+About WordPress
+Bloodpress Lab
+Ctrl+K
+Open command palette
+9
+9 Comments in moderation
+New
+bpadmin
+Fonts
+Library
+Upload
+Install Fonts
+THEME
+Archivo
+2 of 2 active
+Archivo Condensed
+2 of 2 active
+Besley
+2 of 2 active
+Inter
+2 of 2 active
+JetBrains Mono
+2 of 2 active
+Manrope
+1 of 1 active
+STIX Two Text
+2 of 2 active
+Update
+
+Notifications
+
+Fonts
+
+HEADINGS/CONTROLS:
+
+	
+
+Collapse Menu
+Fonts
+Fonts
+Library
+Upload
+Install Fonts
+THEME
+Archivo
+2 of 2 active
+Archivo Condensed
+2 of 2 active
+Besley
+2 of 2 active
+Inter
+2 of 2 active
+JetBrains Mono
+2 of 2 active
+Manrope
+1 of 1 active
+STIX Two Text
+2 of 2 active
+Update
+
+		Close dialog	
+
+INPUTS:
+[]
+
+REQUESTS (API only):
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ffont-collections&context=view&_fields=slug%2Cname%2Cdescription&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fthemes&context=edit&status=active&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftypes&context=view&_locale=user
+OPTIONS http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ffont-families&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fglobal-styles%2Fthemes%2Fipsum&context=view&_locale=user
+OPTIONS http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fglobal-styles%2F6&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fglobal-styles%2F6&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=/wp/v2/font-families&context=edit&_embed=true&per_page=100&_locale=user

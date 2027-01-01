@@ -1,0 +1,38 @@
+=== Plugin editor save with valid page nonce ===
+HTTP/1.1 302 Found
+Location: http://127.0.0.1:8088/wp-admin/plugin-editor.php?a=1&plugin=evtest/evtest.php&file=evtest/evtest.php
+files after save:
+total 4
+-rw-r--r-- 1 www-data www-data 97 Jan  1 12:25 evtest.php
+content after save:
+<?php
+/*
+Plugin Name: EV Test Plugin
+Description: evidence edited
+Version: 1.0
+*/
+// edited line
+follow redirect:
+notice: File edited successfully.
+notice: 
+notice: Your PHP code changes were not applied due to an error on line {{ data.line }} of file {{ data.file }}. Please fix and try saving again. {{ data.message }} You need to make this file writable before y
+=== Plugin editor save with wrong nonce ===
+HTTP/1.1 200 OK
+has expired text: False
+notice: There was an error while trying to update the file. You may need to fix something and try updating again. nonce_failure
+notice: 
+notice: Your PHP code changes were not applied due to an error on line {{ data.line }} of file {{ data.file }}. Please fix and try saving again. {{ data.message }} You need to make this file writable before y
+=== Theme editor save valid page nonce ===
+HTTP/1.1 302 Found
+Location: http://127.0.0.1:8088/wp-admin/theme-editor.php?a=1&theme=evtheme&file=style.css
+theme files after save:
+total 8
+-rw-r--r-- 1 www-data www-data 25 Jan  1 12:23 index.php
+-rw-r--r-- 1 www-data www-data 61 Jan  1 12:25 style.css
+=== Generated candidate nonce tests ===
+-- plugin candidate edit-plugin_evtest/evtest.php nonce=bb28d5c2dd --
+HTTP/1.1 200 OK
+saved=0
+=== Upload forms (fresh nonces) ===
+plugin upload nonce=d318ad6246 theme upload nonce=b09c65a466
+generated upload-plugin=6869b47c4e upload-theme=61330d0399 (from earlier same session?)

@@ -1,0 +1,19 @@
+=== REST gating and entity responses ===
+-- unauth export --
+status=401
+{"code":"rest_cannot_export_templates","message":"Sorry, you are not allowed to export templates and template parts.","data":{"status":401}}
+-- unauth navigation-fallback --
+status=401
+{"code":"rest_cannot_create","message":"Sorry, you are not allowed to create Navigation Menus as this user.","data":{"status":401}}
+-- auth entity-actions kind=postType name=post --
+status=200
+keys ['kind', 'name', 'actions', 'script_modules'] kind postType name post actions_count 8
+first action keys ['id', 'label', 'isPrimary', 'origin'] label View id view-post
+-- auth entity-fields kind=postType name=post --
+status=200
+keys ['kind', 'name', 'fields', 'script_modules'] kind postType name post fields_count 18
+first field keys ['id', 'type', 'label', 'placeholder', 'filterBy', 'origin'] id author label Author
+-- auth export status headers already captured; unauth done --
+-- global-styles malformed write exact --
+status=400
+{"code":"rest_invalid_param","message":"Invalid parameter(s): settings","data":{"status":400,"params":{"settings":"settings is not of type object."},"details":{"settings":{"code":"rest_invalid_type","message":"settings is not of type object.","data":{"param":"settings"}}}}}

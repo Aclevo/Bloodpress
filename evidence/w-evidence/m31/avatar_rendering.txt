@@ -1,0 +1,13 @@
+default avatar_default=mystery rating=G show_avatars=1
+get_avatar(1,32):
+<img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/>
+get_avatar(1,64) rating PG:
+<img alt='Test' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=retro&#038;r=pg' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=128&#038;d=retro&#038;r=pg 2x' class='avatar avatar-64 photo' height='64' width='64' loading='lazy' decoding='async'/>
+default[mystery] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com
+default[blank] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=blank&#038;r=g' srcset='https://secure.gravatar.
+default[gravatar_default] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5
+default[identicon] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=identicon&#038;r=g' srcset='https://secure.grava
+default[wavatar] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=wavatar&#038;r=g' srcset='https://secure.gravata
+default[monsterid] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=monsterid&#038;r=g' srcset='https://secure.grava
+default[retro] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=retro&#038;r=g' srcset='https://secure.gravatar.
+default[robohash] => <img alt='Alt' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=robohash&#038;r=g' srcset='https://secure.gravat

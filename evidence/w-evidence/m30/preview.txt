@@ -1,0 +1,25 @@
+=== WP preview link and nonce ===
+draft=9016
+get_preview_post_link=http://127.0.0.1:8088/?p=9016&preview=true
+nonce_post_preview=1b68702c0b
+=== editor preview link href ===
+href='http://127.0.0.1:8088/?p=9016&#038;preview=true'
+=== logged-out draft without preview ===
+status=404
+marker=0
+=== logged-in admin draft with preview=true (no nonce) ===
+status=200
+marker=1
+=== logged-out draft with preview=true (no nonce) ===
+status=404
+marker=0 title=<title>Page not found &#8211; Bloodpress Lab
+msg: 
+=== logged-out draft with preview=true&preview_id&preview_nonce (valid 1b68702c0b) ===
+status=403
+marker=0
+=== logged-out draft with wrong preview_nonce ===
+status=403
+marker=0
+=== logged-out published post preview=true ===
+status=301
+marker=0

@@ -1,0 +1,21 @@
+=== REFUSAL PAGE DETAIL ===
+--- evauthor ---
+edit.php?post_type=page -> 403 | title=WordPress &rsaquo; Error | msg=You need a higher level of permission. Sorry, you are not allowed to edit posts in this post type.
+post.php?post=63&action=edit -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to edit this item.
+options-general.php -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to access this page.
+users.php -> 403 | title=WordPress &rsaquo; Error | msg=You need a higher level of permission. Sorry, you are not allowed to list users.
+--- evcontrib ---
+edit.php?post_type=page -> 403 | title=WordPress &rsaquo; Error | msg=You need a higher level of permission. Sorry, you are not allowed to edit posts in this post type.
+post.php?post=63&action=edit -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to edit this item.
+options-general.php -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to access this page.
+users.php -> 403 | title=WordPress &rsaquo; Error | msg=You need a higher level of permission. Sorry, you are not allowed to list users.
+--- eveditor ---
+edit.php?post_type=page -> 200 | title=Pages &lsaquo; Bloodpress Lab &#8212; WordPress | msg=
+post.php?post=63&action=edit -> 200 | title=Edit Post &#8220;hacked&#8221; &lsaquo; Bloodpress Lab &#8212; WordPress | msg=
+options-general.php -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to access this page.
+users.php -> 403 | title=WordPress &rsaquo; Error | msg=You need a higher level of permission. Sorry, you are not allowed to list users.
+--- evsub ---
+edit.php?post_type=page -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to access this page.
+post.php?post=63&action=edit -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to edit this item.
+options-general.php -> 403 | title=WordPress &rsaquo; Error | msg=Sorry, you are not allowed to access this page.
+users.php -> 403 | title=WordPress &rsaquo; Error | msg=You need a higher level of permission. Sorry, you are not allowed to list users.

@@ -1,0 +1,9 @@
+=== REST create future (+25s) with timezone UTC ===
+response status publish date 2027-01-01T12:38:17 date_gmt 2027-01-01T12:38:17 id 9029
+before due: GET /?p=9029 status=200 marker=1
+cron event:
+db_status=publish
+front request before due: 200 status_after=publish
+call /wp-cron.php: status=200
+db_status_after_wp_cron=publish
+after due: GET /?p=9029 status=200 marker=1
