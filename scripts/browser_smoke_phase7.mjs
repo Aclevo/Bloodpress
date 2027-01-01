@@ -306,7 +306,7 @@ async function main() {
     await waitFor(`document.body.textContent.includes('Bloodpress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'theme traversal blocked');
     await navigate(`${base}/wp-admin/theme-editor.php`);
     await evaluate(`
-      document.querySelector('input[name="_wpnonce"]').value = 'bad-nonce';
+      document.querySelector('form[action="/wp-admin/theme-editor.php"] input[name="_wpnonce"], form[action="/wp-admin/plugin-editor.php"] input[name="_wpnonce"]').value = 'bad-nonce';
       HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
       true;
     `);
@@ -335,7 +335,7 @@ async function main() {
     await waitFor(`document.body.textContent.includes('Bloodpress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'plugin traversal blocked');
     await navigate(`${base}/wp-admin/plugin-editor.php`);
     await evaluate(`
-      document.querySelector('input[name="_wpnonce"]').value = 'bad-nonce';
+      document.querySelector('form[action="/wp-admin/theme-editor.php"] input[name="_wpnonce"], form[action="/wp-admin/plugin-editor.php"] input[name="_wpnonce"]').value = 'bad-nonce';
       HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
       true;
     `);
