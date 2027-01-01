@@ -694,6 +694,8 @@ const ADMIN_CSS: str = """
     #adminbar .wp-logo { display: inline-flex; align-items: center; flex-shrink: 0; }
     #adminbar .wp-logo img { display: block; width: 24px; height: 24px; object-fit: contain; }
     .admin-layout { display: flex; min-height: calc(100vh - 36px); }
+    .admin-layout.menu-collapsed .admin-menu { display: none; }
+    .muted-note { color: #646970; font-size: 13px; }
     .admin-menu { width: 172px; background: #1d2327; padding-top: 10px; flex-shrink: 0; }
     .admin-menu a { display: block; padding: 9px 16px; color: #c3c4c7; text-decoration: none; }
     .admin-menu a.active, .admin-menu a:hover { color: #fff; background: #2c3338; }
@@ -786,6 +788,8 @@ fn admin_shell_opts(
     let site_esc = esc(site)
     let name_esc = esc(user.display_name)
     let initial = esc(user.display_name[0..1].clone())
+    let avatar = avatar_html(user.display_name.clone(), user.email.clone(), 20i64, user.avatar_cfg)
+    let avatar_part = if avatar.len() > 0u64 { avatar } else { "<span class=\"avatar\">${initial}</span>" }
     let dash = if active == "dashboard" { "active" } else { "" }
     let is_admin = user.role == "administrator"
     let can_edit = role_can(user.role.clone(), "edit_posts")
@@ -892,9 +896,8 @@ fn admin_shell_opts(
       <a href="/wp-admin/site-editor.php">Edit Site</a>
       <a href="/wp-admin/edit-comments.php">Comments ${bubble}</a>
       <a href="/wp-admin/post-new.php">+ New</a>
-      <span class="admin-search" title="Search commands"><input type="search" readonly aria-label="Search commands" placeholder="Search..."><kbd>Ctrl+K</kbd></span>
       <span class="spacer"></span>
-      <span class="avatar">${initial}</span><span>Howdy, ${name_esc}</span>
+      ${avatar_part}<span>Howdy, ${name_esc}</span>
       <a href="/wp-login.php?action=logout&amp;_wpnonce=${logout_nonce(user.id)}">Log Out</a>
     </div>
     <div class="admin-layout">
@@ -943,6 +946,17 @@ fn admin_shell_opts(
         quickCancels[q].addEventListener('click', function (ev) {
           var details = ev.currentTarget.closest('details');
           if (details) { details.open = false; }
+        });
+      }
+      var collapse = document.querySelector('.collapse-menu');
+      if (collapse) {
+        collapse.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          var layout = document.querySelector('.admin-layout');
+          if (!layout) { return; }
+          var collapsed = layout.classList.toggle('menu-collapsed');
+          var label = collapse.querySelector('span');
+          if (label) { label.textContent = collapsed ? 'Expand Menu' : 'Collapse Menu'; }
         });
       }
       var form = document.querySelector('.screen-options-form');
@@ -2467,7 +2481,7 @@ pub fn render_users_list(
                 let actions = if u.role == "administrator" {
                     "Edit | View"
                 } else {
-                    "<a href=\"/wp-admin/users.php?action=edit&amp;user=${u.id}\">Edit</a> | <a href=\"/wp-admin/users.php?action=delete&amp;user=${u.id}\">Delete</a> | <a href=\"/wp-admin/users.php?action=view&amp;user=${u.id}\">View</a> | <a href=\"/wp-admin/users.php?action=resetpassword&amp;user=${u.id}\">Send password reset</a>"
+                    "Edit | Delete | View | Send password reset"
                 }
                 table.push("<tr><td>${username_link}<br><div class=\"row-actions\">${actions}</div></td><td>${esc(u.display_name)}</td><td>${esc(u.email)}</td><td>${esc(role_label(u.role))}</td><td><a href=\"/?author=${u.id}\">${row.posts}</a></td></tr>\n")
             }
@@ -2475,7 +2489,7 @@ pub fn render_users_list(
         }
     }
     table.push("</tbody></table>\n")
-    let content = "<h1>Users</h1>\n<p><a class=\"button\" href=\"/wp-admin/user-new.php\">Add New User</a></p>\n${filters}\n${table}"
+    let content = "<h1>Users</h1>\n<p><a class=\"button\" href=\"/wp-admin/user-new.php\">Add New User</a></p>\n${filters}\n${table}\n<p class=\"muted-note\">Editing or deleting other users from this screen is not available yet.</p>"
     admin_shell(site, "Users", user, "users", content, 0i64)
 }
 
@@ -3328,7 +3342,6 @@ pub fn render_comments_screen(
     let type_select = "<select name=\"comment_type\"><option value=\"\"${ct_all}>All comment types</option><option value=\"comment\"${ct_comment}>Comment</option><option value=\"pingback\"${ct_ping}>Pingback</option><option value=\"trackback\"${ct_track}>Trackback</option></select>"
     let toolbar = """
     <h1 class="wp-heading-inline">Comments</h1>
-    <div class="screen-meta" style="margin:8px 0;"><span class="button secondary">Screen Options</span> <span class="button secondary">Help</span></div>
     ${filters}
     <form method="post" action="${base}" class="card" style="padding:12px;">
       <input type="hidden" name="comment_status" value="${esc(filter)}">
@@ -4570,7 +4583,7 @@ pub fn render_themes(site: str, user: User, mut db: bsqlite.Database, active: st
                   <div class="theme-preview" style="height:90px;border-radius:4px;background:linear-gradient(135deg,#f6efe6,#d9c4ad);"></div>
                   <h2 class="theme-name">${esc(name)}</h2>
                   <p class="active-badge">Active: ${esc(active_name)}</p>
-                  <p><a class="button" href="/wp-admin/site-editor.php">Customize</a> <a href="/wp-admin/themes.php?action=details&amp;stylesheet=${slug}">Theme Details</a></p>
+                  <p><a class="button" href="/wp-admin/site-editor.php">Customize</a> <span class="muted-note">Theme Details (not available)</span></p>
                 </div>
                 """)
             } else {
@@ -4579,7 +4592,7 @@ pub fn render_themes(site: str, user: User, mut db: bsqlite.Database, active: st
                 <div class="theme-card" data-theme="${slug}" style="border:1px solid #dcdcde;background:#fff;padding:14px;border-radius:6px;margin:10px 0;">
                   <div class="theme-preview" style="height:90px;border-radius:4px;background:linear-gradient(135deg,#f2f4f7,#c9d6e3);"></div>
                   <h2 class="theme-name">${esc(name)}</h2>
-                  <p><a class="button" href="/wp-admin/themes.php?action=activate&amp;stylesheet=${slug}&amp;_wpnonce=${act_nonce}">Activate</a> <a href="/?theme=${slug}&amp;preview=true">Live Preview</a> <a href="/wp-admin/themes.php?action=details&amp;stylesheet=${slug}">Theme Details</a></p>
+                  <p><a class="button" href="/wp-admin/themes.php?action=activate&amp;stylesheet=${slug}&amp;_wpnonce=${act_nonce}">Activate</a> <span class="muted-note">Live Preview (not available)</span> <span class="muted-note">Theme Details (not available)</span></p>
                 </div>
                 """)
             }
@@ -4639,6 +4652,7 @@ pub fn render_theme_install(site: str, user: User, query: str, notice: str, erro
     }
     let content = """
     <h1>Add Themes</h1>
+    <p class="description">Theme directory install is not available. Upload a theme ZIP below to install a theme.</p>
     ${notice_html}
     ${error_html}
     <ul class="subsubsub" style="list-style:none;display:flex;gap:12px;padding:0;">
@@ -4706,8 +4720,7 @@ pub fn render_plugins(site: str, user: User, mut db: bsqlite.Database, active_id
           <td><input type="checkbox" name="checked[]" value="${id}"></td>
           <td><strong class="plugin-name">${esc(name)}</strong>
             <div class="plugin-meta">Version ${plugin_version(mut db, id.clone())} | By ${esc(plugin_author(mut db, id.clone()))} | <span class="plugin-status">${status_label}</span></div>
-            <div class="row-actions"><a href="${action_href}">${action_label}</a> | <a href="#details-${id}">Show more details</a></div>
-            <div class="plugin-details" id="details-${id}">${esc(plugin_description(mut db, id.clone()))}</div>
+            <div class="row-actions"><a href="${action_href}">${action_label}</a> | <details style="display:inline;"><summary>Show more details</summary><div class="plugin-details" id="details-${id}">${esc(plugin_description(mut db, id.clone()))}</div></details></div>
           </td>
           <td>${esc(plugin_description(mut db, id.clone()))}</td>
           <td>Auto-updates Disabled</td>
@@ -4785,6 +4798,7 @@ pub fn render_plugin_install(site: str, user: User, query: str, notice: str, err
     }
     let content = """
     <h1>Add Plugins</h1>
+    <p class="description">Plugin directory install and details are not available. Upload a plugin ZIP below to install a plugin.</p>
     ${notice_html}
     ${error_html}
     <p class="plugin-execution-note">Plugin code does not execute in Bloodpress. Installed plugins are registered entries only; PHP plugin code does not run.</p>
@@ -4842,6 +4856,7 @@ pub fn render_fonts(site: str, user: User, families: Vec<FontFamily>, active: Ve
     let content = """
     <h1>Fonts</h1>
     <p class="context-label">Theme</p>
+    <div class="notice notice-info"><p>Font families can be saved and activated here only. Activating a font does not change the front-end CSS yet.</p></div>
     ${msg}
     <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;">
       <h2>Font families</h2>
@@ -5109,7 +5124,7 @@ pub fn render_connectors(site: str, user: User, providers: Vec<(str, str, bool)>
                 let label = if connected { "Disconnect" } else { "Connect" }
                 let status = if connected { "Connected" } else { "Not connected" }
                 let nv_c = nonce("connector_${slug}", user.id)
-                cards.push("<div class=\"card connector-card\" data-connector=\"${slug}\"><h2>${esc(name)}</h2><p>Connect this service to use it with your site.</p><p class=\"connector-status\">${status}</p><form method=\"post\" action=\"/wp-admin/options-connectors.php\"><input type=\"hidden\" name=\"action\" value=\"${action}\"><input type=\"hidden\" name=\"connector\" value=\"${slug}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(nv_c)}\"><button type=\"submit\" class=\"button\">${label}</button></form></div>")
+                cards.push("<div class=\"card connector-card\" data-connector=\"${slug}\"><h2>${esc(name)}</h2><p>Local registry entry for this service.</p><p class=\"connector-status\">${status}</p><form method=\"post\" action=\"/wp-admin/options-connectors.php\"><input type=\"hidden\" name=\"action\" value=\"${action}\"><input type=\"hidden\" name=\"connector\" value=\"${slug}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(nv_c)}\"><button type=\"submit\" class=\"button\">${label}</button></form></div>")
             }
             .None => {}
         }
@@ -5118,6 +5133,7 @@ pub fn render_connectors(site: str, user: User, providers: Vec<(str, str, bool)>
     <h1>Connectors</h1>
     ${msg}
     <p>Connect your site to external services.</p>
+    <div class="notice notice-info"><p>Connectors are a local registry only. Connecting or disconnecting stores a local flag; Bloodpress does not sign in to external services yet.</p></div>
     ${cards}
     """
     admin_shell(site, "Connectors", user, "connectors", content, 0i64)
@@ -5171,9 +5187,9 @@ pub fn render_import(site: str, user: User, importer: str, notice: str, error: s
     for i in 0..importers.len() {
         let n = importers[i]
         let action = if n == "Bloodpress" {
-            "<a class=\"button\" href=\"/wp-admin/import.php?importer=bloodpress\">Import</a> | <span>Details</span>"
+            "<a class=\"button\" href=\"/wp-admin/import.php?importer=bloodpress\">Import</a>"
         } else {
-            "<span>Install Now</span> | <span>Details</span>"
+            "<span class=\"muted-note\">Not available</span>"
         }
         rows.push("<tr><td><strong>${n}</strong><p class=\"importer-description\">${descs[i]}</p></td><td>${action}</td></tr>")
     }
@@ -5181,6 +5197,7 @@ pub fn render_import(site: str, user: User, importer: str, notice: str, error: s
     <h1>Import</h1>
     ${msg}
     <p>If you have posts or comments in another system, Bloodpress can import those into this site. To get started, choose a system to import from below:</p>
+    <p class="notice notice-info">Only the Bloodpress XML importer works. The other importers are not available yet.</p>
     <table class="wp-list-table"><thead><tr><th>Importer</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
     """
     admin_shell(site, "Import", user, "import", content, 0i64)

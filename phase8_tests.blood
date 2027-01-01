@@ -197,7 +197,7 @@ test "phase8 settings tools privacy export and import" {
             for imp in ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "Bloodpress"].to_vec() {
                 assert p8_contains(im, imp)
             }
-            assert p8_contains(im, "Install Now") && p8_contains(im, "Details")
+            assert p8_contains(im, "Only the Bloodpress XML importer works.") && p8_contains(im, "Not available") && !p8_contains(im, "Install Now") && !p8_contains(im, "<span>Details</span>")
             let install_click = http.call(.Get, "/wp-admin/plugin-install.php?tab=search&s=WordPress", cookie.clone())
             assert install_click.status == 200
             assert !p8_contains(p8_body(install_click), "Successfully installed")
@@ -590,7 +590,7 @@ test "phase8 admin shell dashboard posts list and front admin bar" {
             assert da.status == 200
             let d = p8_body(da)
             assert p8_contains(d, "<title>Dashboard ‹ Bloodpress Lab — Bloodpress</title>")
-            assert p8_contains(d, "Ctrl+K") && p8_contains(d, "Howdy, admin") && p8_contains(d, "Edit Site")
+            assert !p8_contains(d, "Ctrl+K") && !p8_contains(d, "admin-search") && p8_contains(d, "Howdy, admin") && p8_contains(d, "Edit Site") && p8_contains(d, "avatar avatar-20 photo")
             for m in ["Dashboard", "All Posts", "Add Post", "Categories", "Tags", "Library", "Add Media File", "All Pages", "Add Page", "Comments", "Themes", "Add Theme", "Editor", "Fonts", "Installed Plugins", "Add Plugin", "All Users", "Add User", "Profile", "Available Tools", "Import", "Export", "Site Health", "Export Personal Data", "Erase Personal Data", "Theme File Editor", "Plugin File Editor", "General", "Connectors", "Writing", "Reading", "Discussion", "Media", "Permalinks", "Privacy", "Collapse Menu"].to_vec() {
                 assert p8_contains(d, m)
             }

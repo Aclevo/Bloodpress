@@ -128,7 +128,7 @@ async function main() {
     // 1. Dashboard, widgets, admin bar, menu map, Screen Options/Help.
     let body = await evaluate('document.body.textContent');
     assert((await evaluate('document.title')) === 'Dashboard ‹ Bloodpress Lab — Bloodpress', 'dashboard title');
-    assert(body.includes('Howdy, admin') && body.includes('Edit Site') && body.includes('Ctrl+K'), 'admin bar essentials');
+    assert(body.includes('Howdy, admin') && body.includes('Edit Site') && !body.includes('Ctrl+K') && await evaluate('!!document.querySelector("#adminbar svg.avatar")'), 'admin bar essentials');
     for (const m of ['Dashboard', 'All Posts', 'Add Post', 'Categories', 'Tags', 'Library', 'Add Media File', 'All Pages', 'Add Page', 'Comments', 'Themes', 'Add Theme', 'Editor', 'Fonts', 'Installed Plugins', 'Add Plugin', 'All Users', 'Add User', 'Profile', 'Available Tools', 'Import', 'Export', 'Site Health', 'Export Personal Data', 'Erase Personal Data', 'Theme File Editor', 'Plugin File Editor', 'General', 'Connectors', 'Writing', 'Reading', 'Discussion', 'Media', 'Permalinks', 'Privacy', 'Collapse Menu']) {
       assert(body.includes(m), 'menu item ' + m);
     }
@@ -235,7 +235,7 @@ async function main() {
     assert((await evaluate('document.title')) === 'Import ‹ Bloodpress Lab — Bloodpress', 'import title');
     body = await evaluate('document.body.textContent');
     for (const imp of ['Blogger', 'Categories and Tags Converter', 'LiveJournal', 'Movable Type and TypePad', 'RSS', 'Tumblr', 'Bloodpress']) assert(body.includes(imp), 'importer ' + imp);
-    assert(body.includes('Install Now') && body.includes('Details'), 'importer links');
+    assert(body.includes('Only the Bloodpress XML importer works.') && body.includes('Not available') && !body.includes('Install Now'), 'importer note');
     await navigate(`${base}/wp-admin/import.php?importer=bloodpress`);
     assert((await evaluate('document.title')) === 'Import ‹ Bloodpress Lab — Bloodpress', 'importer page title');
     body = await evaluate('document.body.textContent');
