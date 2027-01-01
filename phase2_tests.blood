@@ -749,8 +749,8 @@ test "phase2 users, roles, profile and subscriber access matrix" {
             assert http.call(.Get, "/wp-admin/options-general.php", ed_cookie.clone()).status == 403
             assert http.call(.Get, "/wp-admin/users.php", ed_cookie.clone()).status == 403
             assert http.call(.Get, "/wp-admin/plugins.php", ed_cookie.clone()).status == 403
-            assert http.call(.Get, "/wp-admin/upload.php", ed_cookie.clone()).status == 403
-            assert http.call(.Get, "/wp-admin/edit-comments.php", ed_cookie.clone()).status == 403
+            assert http.call(.Get, "/wp-admin/upload.php", ed_cookie.clone()).status == 200
+            assert http.call(.Get, "/wp-admin/edit-comments.php", ed_cookie.clone()).status == 200
         }
         let .Some(db) = open_db(db_path) else { assert false; return }
         defer db.close()

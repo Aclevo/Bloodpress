@@ -72,13 +72,46 @@ fn is_admin_option(user: Option<User>) -> bool {
     }
 }
 
+fn can_edit_post_row(user: User, post: Post) -> bool {
+    if post.post_type == "page" && !role_can(user.role.clone(), "edit_pages") {
+        return false
+    }
+    if role_can(user.role.clone(), "edit_others_posts") {
+        return true
+    }
+    if post.author_id != user.id {
+        return false
+    }
+    if role_can(user.role.clone(), "publish_posts") {
+        return true
+    }
+    post.status == "draft" || post.status == "pending"
+}
+
+fn site_date_display(mut db: bsqlite.Database) -> DateDisplay needs { std.sys.Fs } fails { bsqlite.Error } {
+    DateDisplay {
+        timezone: get_option(mut db, "timezone_string", "")?,
+        date_format: get_option(mut db, "date_format", "")?,
+        time_format: get_option(mut db, "time_format", "")?,
+    }
+}
+
+fn site_avatar_cfg(mut db: bsqlite.Database) -> AvatarCfg needs { std.sys.Fs } fails { bsqlite.Error } {
+    AvatarCfg {
+        show_avatars: get_option(mut db, "show_avatars", "1")?,
+        avatar_default: get_option(mut db, "avatar_default", "mystery")?,
+        avatar_rating: get_option(mut db, "avatar_rating", "G")?,
+    }
+}
+
 fn front_admin_bar(mut db: bsqlite.Database, user: Option<User>, edit_post_id: i64) -> (str, bool) needs { std.sys.Fs } fails { bsqlite.Error } {
     match user {
         .Some(u) => {
-            if u.role == "administrator" {
+            if role_can(u.role.clone(), "edit_posts") {
                 let site = site_title(mut db)?
                 let cc = count_all_comments(mut db)?
-                (admin_bar_html(site, u, edit_post_id, cc), true)
+                let cfg = site_avatar_cfg(mut db)?
+                (admin_bar_html(site, u, edit_post_id, cc, cfg), true)
             } else {
                 ("", false)
             }
@@ -158,6 +191,8 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
     let pending_html = ""
     let comment_count = 0i64
     let unapproved = parse_uint(form_get(pairs, "unapproved"))
+    let date_display = site_date_display(mut db)?
+    let avatars = site_avatar_cfg(mut db)?
     if !locked {
         let order_desc = get_option(mut db, "comment_order", "asc")? == "desc"
         let comments = list_approved_comments_for_post(mut db, post.id, order_desc)?
@@ -166,14 +201,14 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
             .Some(u) => role_can(u.role, "moderate_comments"),
             .None => false,
         }
-        comments_html = render_comment_list(comments.clone(), post.id, can_mod, order_desc)
+        comments_html = render_comment_list(comments.clone(), post.id, can_mod, order_desc, date_display, avatars)
         if can_mod && unapproved > 0i64 {
             match user.clone() {
                 .Some(u) => {
                     match get_comment(mut db, unapproved)? {
                         .Some(pc) => {
                             if pc.post_id == post.id && pc.approved == "0" {
-                                pending_html = render_pending_comment_detail(pc, post.id, nonce("moderate-comment", u.id))
+                                pending_html = render_pending_comment_detail(pc, post.id, nonce("moderate-comment", u.id), date_display, avatars)
                             }
                         }
                         .None => {}
@@ -223,7 +258,7 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
         }
     }
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved, pending_html))?
+    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved, pending_html, date_display))?
     html_response(200, page).with_added_header("Link", "<${home}/index.php?rest_route=/wp/v2/posts/${post.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
 }
 
@@ -316,11 +351,12 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     let logged = is_admin_option(user)
     let (admin_bar, logged_bar) = front_admin_bar(mut db, user, 0i64)?
     let nav = front_nav(mut db)?
+    let date_display = site_date_display(mut db)?
     let s = form_get(pairs, "s")
     if s.trim().len() > 0u64 {
         let all = search_published(mut db, s.trim())?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav))?)
+        return html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav, date_display))?)
     }
     let cat_str = form_get(pairs, "cat")
     if cat_str.len() > 0u64 {
@@ -329,7 +365,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(c) = cat else { return not_found(req, mut db)? }
         let all = list_posts_by_category(mut db, cat_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav))?)
+        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav, date_display))?)
     }
     let tag_slug = form_get(pairs, "tag")
     if tag_slug.len() > 0u64 {
@@ -352,7 +388,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         }
         let all = list_posts_by_tag(mut db, tag_slug)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav))?)
+        return html_response(200, theme_apply(mut db, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav, date_display))?)
     }
     let author_str = form_get(pairs, "author")
     if author_str.len() > 0u64 {
@@ -361,7 +397,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(author) = uopt else { return not_found(req, mut db)? }
         let all = list_posts_by_author(mut db, author_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav))?)
+        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav, date_display))?)
     }
     let show_on_front = get_option(mut db, "show_on_front", "posts")?
     if show_on_front == "page" {
@@ -380,7 +416,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     }
     let all = list_front(mut db, logged)?
     let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-    html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, false, "", nav))?)
+    html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, false, "", nav, date_display))?)
 }
 
 fn safe_redirect(target: str) -> str {
@@ -638,6 +674,10 @@ fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.
     }
     let pt_in = form_get(mut_pairs, "post_type")
     let post_type = if pt_in == "page" { "page" } else { "post" }
+    if post_type == "page" && !role_can(user.role.clone(), "edit_pages") {
+        return forbidden()
+    }
+    let can_others = role_can(user.role.clone(), "edit_others_posts")
     let filter = form_get(mut_pairs, "post_status")
     let search = form_get(mut_pairs, "s")
     let cat_f = parse_uint(form_get(mut_pairs, "cat"))
@@ -650,6 +690,7 @@ fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.
         match all_posts.get_view(i) {
             .Some(p) => {
                 let mut_ok = true
+                if !can_others && p.author_id != user.id { mut_ok = false }
                 if needle.len() > 0u64 {
                     let hay = std.text.ascii_lower_str("${p.title} ${p.content} ${p.slug}")
                     if !hay.contains(needle) { mut_ok = false }
@@ -678,7 +719,8 @@ fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.
     let categories = list_categories(mut db)?
     let users = list_users(mut db, "")?
     let comments_n = count_all_comments(mut db)?
-    html_response(200, render_posts_list(site, user, posts, filter, post_type, counts, categories, search, cat_f, month_f, author_f, users, comments_n))
+    let date_cfg = site_date_display(mut db)?
+    html_response(200, render_posts_list(site, user, posts, filter, post_type, counts, categories, search, cat_f, month_f, author_f, users, comments_n, date_cfg))
 }
 
 fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -691,6 +733,9 @@ fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
     let pt_in = form_get(pairs, "post_type")
     let post_type = if pt_in == "page" { "page" } else { "post" }
     let is_page = post_type == "page"
+    if is_page && !role_can(user.role.clone(), "edit_pages") {
+        return forbidden()
+    }
     let default_cat = if is_page { 0i64 } else { parse_uint(get_option(mut db, "default_category", "1")?) }
     let data = PostFormData {
         id: 0i64,
@@ -723,6 +768,9 @@ fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     let id = parse_uint(form_get(pairs, "post"))
     let found = get_post(mut db, id)?
     let .Some(post) = found else { return not_found(req, mut db)? }
+    if !can_edit_post_row(user.clone(), post.clone()) {
+        return forbidden()
+    }
     let site = site_title(mut db)?
     let message = form_get(pairs, "message")
     let is_page = post.post_type == "page"
@@ -774,6 +822,9 @@ fn handle_post_action(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
     let id = parse_uint(form_get(pairs, "post"))
     let found = get_post(mut db, id)?
     let .Some(post) = found else { return not_found(req, mut db)? }
+    if !can_edit_post_row(user.clone(), post.clone()) {
+        return forbidden()
+    }
     let action = form_get(pairs, "action")
     let given = form_get(pairs, "_wpnonce")
     let list_url = if post.post_type == "page" { "/wp-admin/edit.php?post_type=page" } else { "/wp-admin/edit.php" }
@@ -808,6 +859,14 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     let post_id = parse_uint(form_get(pairs, "post_id"))
     let action = form_get(pairs, "action")
     let existing: Option<Post> = if post_id > 0i64 { get_post(mut db, post_id)? } else { Option.None }
+    match existing {
+        .Some(e) => {
+            if !can_edit_post_row(user.clone(), e) {
+                return forbidden()
+            }
+        }
+        .None => {}
+    }
 
     if action == "autosave" && post_id > 0i64 {
         match existing {
@@ -837,6 +896,9 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
         }
     }
     let is_page = post_type == "page"
+    if is_page && !role_can(user.role.clone(), "edit_pages") {
+        return forbidden()
+    }
 
     if title.trim().len() == 0u64 {
         let data = PostFormData {
@@ -856,6 +918,11 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     }
     if !is_valid_post_status(status) {
         return html_response(400, "<!DOCTYPE html><html><head><title>Invalid post status</title></head><body><h1>Invalid post status</h1><p>status is not one of publish, future, draft, pending, and private.</p></body></html>")
+    }
+    let final_status = if (status == "publish" || status == "future" || status == "private") && !role_can(user.role.clone(), "publish_posts") {
+        "pending"
+    } else {
+        status
     }
 
     let category_id = if is_page {
@@ -892,19 +959,19 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
             .Some(e) => e.author_id,
             .None => user.id,
         }
-        if !update_post_full(mut db, post_id, title.trim(), content, slug_input.trim(), status, date_utc, password, format, parent_id, menu_order, template, category_id, author_id)? {
+        if !update_post_full(mut db, post_id, title.trim(), content, slug_input.trim(), final_status, date_utc, password, format, parent_id, menu_order, template, category_id, author_id)? {
             return not_found(req, mut db)?
         }
         post_id
     } else {
         let author_id = user.id
-        create_post_full(mut db, title.trim(), content, slug_input.trim(), status, date_utc, post_type, password, format, parent_id, menu_order, template, category_id, author_id)?
+        create_post_full(mut db, title.trim(), content, slug_input.trim(), final_status, date_utc, post_type, password, format, parent_id, menu_order, template, category_id, author_id)?
     }
     if !is_page {
         let tags_val = form_get(pairs, "tags")
         let _ = set_post_tags(mut db, saved_id, tags_val)?
     }
-    let msg = if status == "publish" { "publish" } else if status == "pending" { "pending" } else if status == "future" { "future" } else if status == "private" { "private" } else { "draft" }
+    let msg = if final_status == "publish" { "publish" } else if final_status == "pending" { "pending" } else if final_status == "future" { "future" } else if final_status == "private" { "private" } else { "draft" }
     redirect_response("/wp-admin/post.php?post=${saved_id}&action=edit&message=${msg}")
 }
 
@@ -929,6 +996,9 @@ fn handle_revision(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
     let post_id = parse_uint(form_get(pairs, "post"))
     let found = get_post(mut db, post_id)?
     let .Some(post) = found else { return not_found(req, mut db)? }
+    if !can_edit_post_row(user.clone(), post.clone()) {
+        return forbidden()
+    }
     let site = site_title(mut db)?
     let revisions = list_revisions(mut db, post_id)?
     let nv = nonce("restore_revision", user.id)
@@ -1646,7 +1716,11 @@ fn handle_comments_post(req: http.Request, mut db: bsqlite.Database) -> http.Res
         if get_option(mut db, "comment_previously_approved", "1")? == "1" && !email_has_approved_comment(mut db, mut_email.clone())? {
             hold = true
         }
-        if mod_keys.trim().len() > 0u64 && keys_match(mod_keys, check_text) {
+        if mod_keys.trim().len() > 0u64 && keys_match(mod_keys, check_text.clone()) {
+            hold = true
+        }
+        let max_links = parse_uint(get_option(mut db, "comment_max_links", "2")?)
+        if max_links > 0i64 && count_comment_links(content.clone()) >= max_links {
             hold = true
         }
     }
@@ -1732,7 +1806,7 @@ fn apply_comment_action(mut db: bsqlite.Database, action: str, id: i64) -> str n
 fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
-    if !role_can(user.role, "manage_comments") {
+    if !role_can(user.role, "moderate_comments") {
         return forbidden()
     }
     let method = http.Request.method(req)
@@ -1853,7 +1927,9 @@ fn render_comments_page(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
     let c_approved = count_comments_filter(mut db, "approved", user.id)?
     let c_spam = count_comments_filter(mut db, "spam", user.id)?
     let c_trash = count_comments_filter(mut db, "trash", user.id)?
-    html_response(200, render_comments_screen(site, user, mut_list.clone(), posts, filter, search, comment_type, open_reply, open_quick, edit_id, c_all, c_mine, c_pending, c_approved, c_spam, c_trash, notice))
+    let date_cfg = site_date_display(mut db)?
+    let avatar_cfg = site_avatar_cfg(mut db)?
+    html_response(200, render_comments_screen(site, user, mut_list.clone(), posts, filter, search, comment_type, open_reply, open_quick, edit_id, c_all, c_mine, c_pending, c_approved, c_spam, c_trash, notice, date_cfg, avatar_cfg))
 }
 
 fn discussion_values(mut db: bsqlite.Database) -> DiscussionSettings needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -2163,13 +2239,15 @@ fn handle_fonts(req: http.Request, mut db: bsqlite.Database) -> http.Response ne
 
 fn handle_legacy_widgets(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
-    let .Some(_) = user_opt else { return login_redirect() }
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
     html_response(500, render_wp_error("The theme you are currently using is not widget-aware, meaning that it has no sidebars that you are able to change. For information on making your theme widget-aware, please follow these instructions ."))
 }
 
 fn handle_legacy_menus(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
-    let .Some(_) = user_opt else { return login_redirect() }
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
     html_response(500, render_wp_error("Your theme does not support navigation menus or widgets."))
 }
 
@@ -2863,6 +2941,7 @@ fn handle_updates(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Dat
 fn handle_about(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") { return forbidden() }
     let site = site_title(mut db)?
     html_response(200, render_about(site, user))
 }
@@ -4890,6 +4969,9 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_comments_admin(req, pairs, mut db)?
     }
     if path == "/wp-admin/comment.php" {
+        let user_opt = guard_admin(req, mut db)?
+        let .Some(user) = user_opt else { return login_redirect() }
+        if !role_can(user.role, "moderate_comments") { return forbidden() }
         let c = parse_uint(form_get(pairs, "c"))
         return redirect_response("/wp-admin/edit-comments.php?action=editcomment&c=${c}")
     }

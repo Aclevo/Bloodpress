@@ -746,6 +746,9 @@ fn rest_save_post(
     if !status_allowed {
         return rest_invalid_param("status", "rest_invalid_status", "status is not one of publish, future, draft, pending, and private.", 400u16)
     }
+    if (status == "publish" || status == "future" || status == "private") && !role_can(user.role.clone(), "publish_posts") {
+        return rest_error(403u16, "rest_cannot_publish", "Sorry, you are not allowed to publish posts as this user.", "")
+    }
     let password = if param_has(body, pairs, is_json, "password") { param_str(body, pairs, is_json, "password", "") } else { ex_password }
     let format = if param_has(body, pairs, is_json, "format") { param_str(body, pairs, is_json, "format", "standard") } else { ex_format }
     let parent = if param_has(body, pairs, is_json, "parent") { param_i64(body, pairs, is_json, "parent", 0i64) } else { ex_parent }
@@ -782,7 +785,14 @@ fn rest_save_post(
             sticky_val = 0i64
         }
     }
-    let author_val = if param_has(body, pairs, is_json, "author") { param_i64(body, pairs, is_json, "author", ex_author) } else { ex_author }
+    let author_in = if param_has(body, pairs, is_json, "author") { param_i64(body, pairs, is_json, "author", ex_author) } else { ex_author }
+    let author_val = if role_can(user.role.clone(), "edit_others_posts") {
+        author_in
+    } else if is_create {
+        user.id
+    } else {
+        match existing { .Some(e) => e.author_id, .None => user.id }
+    }
     let mut_id = 0i64
     if is_create {
         if parent != 0i64 {
@@ -796,6 +806,9 @@ fn rest_save_post(
         mut_id = create_post_full(mut db, title, content, slug_in, status, date_val, post_type, password, format, parent, order, final_template, cat, author_val)?
     } else {
         let found = match existing { .Some(p) => p, .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "") }
+        if !can_edit_post_row(user.clone(), found.clone()) {
+            return rest_error(403u16, "rest_cannot_edit", "Sorry, you are not allowed to edit this post.", "")
+        }
         mut_id = found.id
         let update_status = if status == "trash" { found.status.clone() } else { status.clone() }
         let ok = update_post_full(mut db, found.id, title, content, slug_in, update_status, date_val, password, format, parent, order, final_template, cat, author_val)?
@@ -1221,6 +1234,11 @@ fn rest_posts(
 ) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let post_type = if is_page { "page" } else { "post" }
     let editor = can_edit_posts(user.clone())
+    let can_others = match user.clone() {
+        .Some(u) => role_can(u.role.clone(), "edit_others_posts"),
+        .None => false,
+    }
+    let viewer_id = match user.clone() { .Some(u) => u.id, .None => 0i64 }
     if segs.len() == 3u64 {
         if method is .Get {
             let status = form_get(pairs, "status")
@@ -1237,6 +1255,7 @@ fn rest_posts(
             for i in 0..all.len() {
                 let p = all[i].clone()
                 let mut_ok = true
+                if editor && !can_others && p.author_id != viewer_id { mut_ok = false }
                 if search.len() > 0u64 {
                     let hay = std.text.ascii_lower_str("${p.title} ${p.content}")
                     if !hay.contains(search_c) { mut_ok = false }
@@ -1278,7 +1297,18 @@ fn rest_posts(
         if method is .Get {
             let allow_all = editor
             match find_post_filtered(mut db, id, post_type, allow_all)? {
-                .Some(p) => return rest_json(200u16, post_json(mut db, p, "view")?),
+                .Some(p) => {
+                    if editor && p.status != "publish" {
+                        let allowed = match user.clone() {
+                            .Some(u) => can_edit_post_row(u, p.clone()),
+                            .None => false,
+                        }
+                        if !allowed {
+                            return rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to edit this post.", "")
+                        }
+                    }
+                    return rest_json(200u16, post_json(mut db, p, "view")?)
+                }
                 .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
             }
         }
@@ -1297,6 +1327,9 @@ fn rest_posts(
                 .Some(p) => p,
                 .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
             }
+            if !can_edit_post_row(u.clone(), existing.clone()) {
+                return rest_error(403u16, "rest_cannot_edit", "Sorry, you are not allowed to edit this post.", "")
+            }
             return rest_save_post(mut db, req, pairs, u, post_type, Option.Some(existing), false)?
         }
         if method is .Delete {
@@ -1306,9 +1339,16 @@ fn rest_posts(
             if !editor {
                 return rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to delete this post.", "")
             }
+            let du = match user {
+                .Some(v) => v,
+                .None => return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to delete this post.", ""),
+            }
             let existing = match find_post_filtered(mut db, id, post_type, true)? {
                 .Some(p) => p,
                 .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
+            }
+            if !can_edit_post_row(du, existing.clone()) {
+                return rest_error(403u16, "rest_cannot_delete", "Sorry, you are not allowed to delete this post.", "")
             }
             let force = form_get(pairs, "force") == "true"
             if force {
@@ -1334,6 +1374,13 @@ fn rest_posts(
         let existing = match find_post_filtered(mut db, id, post_type, true)? {
             .Some(p) => p,
             .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
+        }
+        let rev_user = match user.clone() {
+            .Some(v) => v,
+            .None => return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", ""),
+        }
+        if !can_edit_post_row(rev_user, existing.clone()) {
+            return rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")
         }
         let only_auto = segs[4] == "autosaves"
         let revs = list_revisions(mut db, existing.id)?
@@ -2623,9 +2670,17 @@ fn rest_comments(
                         return rest_invalid_param("status", "rest_invalid_comment_status", "status is not one of approve, hold, spam, and trash.", 400u16)
                     }
                 }
+                let check_text = "${author} ${email} ${url} ${content}"
+                let disallowed = get_option(mut db, "disallowed_keys", "")?
+                if disallowed.trim().len() > 0u64 && keys_match(disallowed, check_text.clone()) {
+                    return rest_error(403u16, "rest_comment_disallowed", "Sorry, your comment was not allowed.", "")
+                }
+                let mod_keys = get_option(mut db, "moderation_keys", "")?
+                let max_links = parse_uint(get_option(mut db, "comment_max_links", "2")?)
+                let keyword_hold = (mod_keys.trim().len() > 0u64 && keys_match(mod_keys, check_text.clone())) || (max_links > 0i64 && count_comment_links(content.clone()) >= max_links)
                 let prev = get_option(mut db, "comment_previously_approved", "1")?
                 let moderation = get_option(mut db, "comment_moderation", "0")?
-                if moderation == "1" || (prev == "1" && !email_has_approved_comment(mut db, email.clone())?) {
+                if moderation == "1" || keyword_hold || (prev == "1" && !email_has_approved_comment(mut db, email.clone())?) {
                     approved = "0"
                 } else {
                     approved = "1"

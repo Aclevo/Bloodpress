@@ -75,6 +75,60 @@ fn excerpt(content: str) -> str {
     "${esc(flat[0..cut].clone())}…"
 }
 
+fn avatar_seed(name: str, email: str) -> i64 {
+    let s = "${email}|${name}"
+    let n = 0i64
+    for i in 0..s.len() {
+        n = (n * 31i64 + s.byte(i).to_i64()) % 1000003i64
+    }
+    if n < 0i64 { -n } else { n }
+}
+
+fn avatar_hex(n: i64, salt: i64) -> str {
+    let v = (n * 7i64 + salt * 13i64) % 256i64
+    let hx = "0123456789abcdef"
+    let hi = (v / 16i64).to_u64()
+    let lo = (v % 16i64).to_u64()
+    "${hx[hi..hi + 1u64]}${hx[lo..lo + 1u64]}"
+}
+
+// Rendered avatar: an inline SVG so it works offline. The default style and
+// rating change the drawing and data attributes; show_avatars=0 removes it.
+pub fn avatar_html(name: str, email: str, size: i64, cfg: AvatarCfg) -> str {
+    if cfg.show_avatars == "0" {
+        return ""
+    }
+    let d = if cfg.avatar_default.len() > 0u64 { cfg.avatar_default.clone() } else { "mystery" }
+    let r = if cfg.avatar_rating.len() > 0u64 { cfg.avatar_rating.clone() } else { "G" }
+    let seed = avatar_seed(name.clone(), email.clone())
+    let pal = if d == "gravatar_default" { 1i64 } else if d == "identicon" { 2i64 } else if d == "wavatar" { 3i64 } else if d == "monster_id" { 4i64 } else if d == "retro" { 5i64 } else { 0i64 }
+    let bg = "#${avatar_hex(seed, pal)}${avatar_hex(seed / 3i64, pal + 1i64)}${avatar_hex(seed / 7i64, pal + 2i64)}"
+    let fg = if pal == 2i64 { "#1d2327" } else if pal == 5i64 { "#ffffff" } else { "#f6f7f7" }
+    let ring = if r == "X" { "#d63638" } else if r == "R" { "#dba617" } else if r == "PG" { "#2271b1" } else { "#00a32a" }
+    let sz = "${size}"
+    let shape: str = ""
+    if d == "identicon" {
+        let bx = (seed % 4i64) * 4i64 + 4i64
+        let by = ((seed / 5i64) % 4i64) * 4i64 + 4i64
+        shape = "<rect x=\"${bx}\" y=\"${by}\" width=\"8\" height=\"8\" fill=\"${fg}\"/><rect x=\"${28i64 - bx}\" y=\"${28i64 - by}\" width=\"6\" height=\"6\" fill=\"${fg}\"/>"
+    } else if d == "wavatar" {
+        shape = "<circle cx=\"10\" cy=\"12\" r=\"2\" fill=\"${fg}\"/><circle cx=\"22\" cy=\"12\" r=\"2\" fill=\"${fg}\"/><path d=\"M9 21 Q16 27 23 21\" stroke=\"${fg}\" stroke-width=\"2\" fill=\"none\"/>"
+    } else if d == "monster_id" {
+        shape = "<polygon points=\"6,8 10,2 12,8\" fill=\"${fg}\"/><polygon points=\"26,8 22,2 20,8\" fill=\"${fg}\"/><circle cx=\"10\" cy=\"15\" r=\"2.5\" fill=\"${fg}\"/><circle cx=\"22\" cy=\"15\" r=\"2.5\" fill=\"${fg}\"/><rect x=\"10\" y=\"22\" width=\"12\" height=\"3\" fill=\"${fg}\"/>"
+    } else if d == "retro" {
+        shape = "<rect x=\"4\" y=\"4\" width=\"8\" height=\"8\" fill=\"${fg}\"/><rect x=\"20\" y=\"4\" width=\"8\" height=\"8\" fill=\"${fg}\"/><rect x=\"12\" y=\"14\" width=\"8\" height=\"8\" fill=\"${fg}\"/>"
+    } else if d == "gravatar_default" {
+        shape = "<text x=\"16\" y=\"23\" font-size=\"18\" font-family=\"sans-serif\" font-weight=\"700\" text-anchor=\"middle\" fill=\"${fg}\">B</text>"
+    } else {
+        shape = "<circle cx=\"16\" cy=\"11\" r=\"5\" fill=\"${fg}\"/><path d=\"M5 29 Q5 20 16 20 Q27 20 27 29 Z\" fill=\"${fg}\"/>"
+    }
+    "<svg class=\"avatar avatar-${sz} photo\" width=\"${sz}\" height=\"${sz}\" viewBox=\"0 0 32 32\" role=\"img\" aria-label=\"Avatar\" data-avatar-default=\"${esc(d)}\" data-avatar-rating=\"${esc(r)}\"><rect width=\"32\" height=\"32\" rx=\"4\" fill=\"${bg}\" stroke=\"${ring}\" stroke-width=\"2\"/>${shape}</svg>"
+}
+
+fn format_post_date(utc: str, cfg: DateDisplay) -> str {
+    format_datetime_display(utc, cfg.timezone, cfg.date_format, cfg.time_format)
+}
+
 fn private_prefix(status: str) -> str {
     if status == "private" { "Private: " } else { "" }
 }
@@ -120,8 +174,10 @@ const FRONT_CSS: str = """
     .admin-bar .avatar { display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: #8a3b2e; color: #fff; text-align: center; line-height: 20px; font-size: 12px; margin-right: 6px; }
 """
 
-fn admin_bar_html(site: str, user: User, edit_post_id: i64, comment_count: i64) -> str {
+fn admin_bar_html(site: str, user: User, edit_post_id: i64, comment_count: i64, avatar_cfg: AvatarCfg) -> str {
     let initial = user.display_name[0..1].clone()
+    let avatar = avatar_html(user.display_name.clone(), user.email.clone(), 20i64, avatar_cfg)
+    let avatar_part = if avatar.len() > 0u64 { avatar } else { "<span class=\"avatar\">${esc(initial)}</span>" }
     let edit_link = if edit_post_id > 0i64 {
         "<a href=\"/wp-admin/post.php?post=${edit_post_id}&amp;action=edit\">Edit Post</a>"
     } else {
@@ -141,7 +197,7 @@ fn admin_bar_html(site: str, user: User, edit_post_id: i64, comment_count: i64) 
       <a href="/wp-admin/post-new.php">+ New</a>
       ${edit_link}
       <span class="spacer"></span>
-      <span><span class="avatar">${esc(initial)}</span>Howdy, ${name_esc}</span>
+      <span>${avatar_part}Howdy, ${name_esc}</span>
       <a href="/wp-login.php?action=logout&amp;_wpnonce=${logout_nonce(user.id)}">Log Out</a>
     </div></div>
     """
@@ -191,10 +247,10 @@ fn post_link(p: Post) -> str {
     if p.post_type == "page" { "/?page_id=${p.id}" } else { "/?p=${p.id}" }
 }
 
-fn post_card_html(p: Post) -> str {
+fn post_card_html(p: Post, date_cfg: DateDisplay) -> str {
     let title_esc = esc(p.title)
     let prefix = private_prefix(p.status)
-    let date = format_date_display(p.date_utc)
+    let date = format_post_date(p.date_utc, date_cfg)
     let cat = if p.category_name.len() > 0u64 { " · ${esc(p.category_name)}" } else { "" }
     let link = post_link(p)
     """
@@ -248,6 +304,7 @@ pub fn render_home(
     is_search: bool,
     query: str,
     nav: str,
+    date_cfg: DateDisplay,
 ) -> str {
     let content: str = ""
     if is_search {
@@ -265,7 +322,7 @@ pub fn render_home(
             .Some(p) => {
                 if is_search {
                     let title_esc = esc(p.title)
-                    let date = format_date_display(p.date_utc)
+                    let date = format_post_date(p.date_utc, date_cfg)
                     let cat = if p.category_name.len() > 0u64 { " · ${esc(p.category_name)}" } else { "" }
                     let link = post_link(p)
                     content.push("""
@@ -276,7 +333,7 @@ pub fn render_home(
                     </article>
                     """)
                 } else {
-                    content.push(post_card_html(p.to_owned()))
+                    content.push(post_card_html(p.to_owned(), date_cfg))
                 }
             }
             .None => {}
@@ -304,10 +361,11 @@ pub fn render_single(
     comment_count: i64,
     unapproved: i64,
     pending_html: str,
+    date_cfg: DateDisplay,
 ) -> str {
     let prefix = if locked { "Protected: " } else { private_prefix(post.status) }
     let title_esc = esc(post.title)
-    let date = format_date_display(post.date_utc)
+    let date = format_post_date(post.date_utc, date_cfg)
     let cat = if post.category_name.len() > 0u64 { " · ${esc(post.category_name)}" } else { "" }
     let body: str = ""
     if locked {
@@ -401,6 +459,7 @@ pub fn render_archive(
     admin_bar: str,
     logged_in: bool,
     nav: str,
+    date_cfg: DateDisplay,
 ) -> str {
     let content = "<h1>${esc(heading)}</h1>\n"
     if posts.is_empty() {
@@ -408,7 +467,7 @@ pub fn render_archive(
     }
     for i in 0..posts.len() {
         match posts.get_view(i) {
-            .Some(p) => content.push(post_card_html(p.to_owned())),
+            .Some(p) => content.push(post_card_html(p.to_owned(), date_cfg)),
             .None => {}
         }
     }
@@ -659,21 +718,28 @@ pub fn admin_shell(
     let initial = esc(user.display_name[0..1].clone())
     let dash = if active == "dashboard" { "active" } else { "" }
     let is_admin = user.role == "administrator"
-    let can_edit = is_admin || user.role == "editor"
+    let can_edit = role_can(user.role.clone(), "edit_posts")
+    let can_pages = role_can(user.role.clone(), "edit_pages")
+    let can_cats = role_can(user.role.clone(), "manage_categories")
+    let can_media = role_can(user.role.clone(), "upload_files")
+    let can_moderate = role_can(user.role.clone(), "moderate_comments")
     let posts_act = if active == "posts" { "active" } else { "" }
     let new_act = if active == "new" { "active" } else { "" }
     let pages_act = if active == "pages" { "active" } else { "" }
     let page_new_act = if active == "page-new" { "active" } else { "" }
     let cats_act = if active == "categories" { "active" } else { "" }
     let tags_act = if active == "tags" { "active" } else { "" }
-    let posts_menu = if can_edit {
-        "<a class=\"${posts_act}\" href=\"/wp-admin/edit.php\">All Posts</a><a class=\"${new_act}\" href=\"/wp-admin/post-new.php\">Add Post</a><a class=\"${cats_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=category\">Categories</a><a class=\"${tags_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=post_tag\">Tags</a>"
+    let cats_menu = if can_cats {
+        "<a class=\"${cats_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=category\">Categories</a><a class=\"${tags_act}\" href=\"/wp-admin/edit-tags.php?taxonomy=post_tag\">Tags</a>"
     } else { "" }
-    let pages_menu = if can_edit {
+    let posts_menu = if can_edit {
+        "<a class=\"${posts_act}\" href=\"/wp-admin/edit.php\">All Posts</a><a class=\"${new_act}\" href=\"/wp-admin/post-new.php\">Add Post</a>${cats_menu}"
+    } else { "" }
+    let pages_menu = if can_pages {
         "<a class=\"${pages_act}\" href=\"/wp-admin/edit.php?post_type=page\">All Pages</a><a class=\"${page_new_act}\" href=\"/wp-admin/post-new.php?post_type=page\">Add Page</a>"
     } else { "" }
     let ml = if active == "media" { "active" } else { "" }
-    let media_menu = if is_admin {
+    let media_menu = if can_media {
         "<a class=\"${ml}\" href=\"/wp-admin/upload.php\">Library</a><a class=\"${ml}\" href=\"/wp-admin/media-new.php\">Add Media File</a>"
     } else { "" }
     let c_act = if active == "comments" { "active" } else { "" }
@@ -681,7 +747,7 @@ pub fn admin_shell(
         let word = if pending_comments == 1i64 { "Comment" } else { "Comments" }
         "<span class=\"awaiting-mod\" title=\"${pending_comments} ${word} in moderation\">${pending_comments}</span>"
     } else { "" }
-    let comments_menu = if user.role == "administrator" || user.role == "editor" {
+    let comments_menu = if can_moderate {
         "<a class=\"${c_act}\" href=\"/wp-admin/edit-comments.php\">Comments ${bubble}</a>"
     } else { "" }
     let up = if active == "profile" { "active" } else { "" }
@@ -932,6 +998,7 @@ pub fn render_posts_list(
     author_f: str,
     authors: Vec<UserRow>,
     comments_n: i64,
+    date_cfg: DateDisplay,
 ) -> str {
     let is_page = post_type == "page"
     let type_hidden = if is_page { "<input type=\"hidden\" name=\"post_type\" value=\"page\">" } else { "" }
@@ -1038,7 +1105,7 @@ pub fn render_posts_list(
             .Some(p) => {
                 let title_esc = esc(p.title)
                 let cat = esc(p.category_name)
-                let date = format_date_display(p.date_utc)
+                let date = format_post_date(p.date_utc, date_cfg)
                 let st = status_label(p.status)
                 let st_class = if p.status == "draft" { "status-draft" } else { "" }
                 let author = if p.author_name.len() > 0u64 { esc(p.author_name) } else { "admin" }
@@ -2501,8 +2568,9 @@ fn comment_author_html(c: Comment) -> str {
     }
 }
 
-fn comment_item_html(c: Comment, post_id: i64, can_moderate: bool, depth: i64, reply_author: str) -> str {
-    let date = format_date_display(c.date_utc)
+fn comment_item_html(c: Comment, post_id: i64, can_moderate: bool, depth: i64, reply_author: str, date_cfg: DateDisplay, avatar_cfg: AvatarCfg) -> str {
+    let date = format_post_date(c.date_utc, date_cfg)
+    let avatar = avatar_html(c.author.clone(), c.email.clone(), 32i64, avatar_cfg)
     let link = "/?p=${post_id}#comment-${c.id}"
     let reply_line = if c.parent > 0i64 && reply_author.len() > 0u64 {
         "<p class=\"comment-reply-to\">In reply to <a href=\"#comment-${c.parent}\">${esc(reply_author)}</a></p>"
@@ -2517,7 +2585,7 @@ fn comment_item_html(c: Comment, post_id: i64, can_moderate: bool, depth: i64, r
     <li id="comment-${c.id}" class="comment even thread-even depth-${depth}${by_post_author}">
       <article class="comment-body">
         <footer class="comment-meta">
-          <div class="comment-author vcard">${comment_author_html(c.clone())}</div>
+          <div class="comment-author vcard">${avatar}${comment_author_html(c.clone())}</div>
           <a href="${link}"><time datetime="${esc(c.date_utc)}">${date}</time></a>
         </footer>
         ${reply_line}
@@ -2529,15 +2597,16 @@ fn comment_item_html(c: Comment, post_id: i64, can_moderate: bool, depth: i64, r
 }
 
 // Pending comment detail shown to moderators who open the moderation link.
-pub fn render_pending_comment_detail(c: Comment, post_id: i64, nonce_v: str) -> str {
-    let date = format_date_display(c.date_utc.clone())
+pub fn render_pending_comment_detail(c: Comment, post_id: i64, nonce_v: str, date_cfg: DateDisplay, avatar_cfg: AvatarCfg) -> str {
+    let date = format_post_date(c.date_utc.clone(), date_cfg)
+    let avatar = avatar_html(c.author.clone(), c.email.clone(), 32i64, avatar_cfg)
     let url_line = if c.url.len() > 0u64 { "<a href=\"${esc(c.url)}\" rel=\"nofollow\">${esc(c.url)}</a>" } else { "" }
     let nv = esc(nonce_v)
     let base = "/wp-admin/edit-comments.php"
     """
     <div class="pending-comment-detail card" id="pending-comment-${c.id}">
       <h3>Pending comment</h3>
-      <p class="pending-author"><strong>${esc(c.author)}</strong> &lt;<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>&gt;</p>
+      <p class="pending-author">${avatar}<strong>${esc(c.author)}</strong> &lt;<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>&gt;</p>
       <p class="pending-url">${url_line}</p>
       <p class="pending-post">In response to <a href="/?p=${post_id}">/?p=${post_id}</a></p>
       <p class="pending-date">Submitted on ${date}</p>
@@ -2553,7 +2622,7 @@ pub fn render_pending_comment_detail(c: Comment, post_id: i64, nonce_v: str) -> 
     """
 }
 
-pub fn render_comment_list(comments: Vec<Comment>, post_id: i64, can_moderate: bool, order_desc: bool) -> str {
+pub fn render_comment_list(comments: Vec<Comment>, post_id: i64, can_moderate: bool, order_desc: bool, date_cfg: DateDisplay, avatar_cfg: AvatarCfg) -> str {
     if comments.is_empty() {
         return "<p class=\"no-comments\">No comments yet.</p>"
     }
@@ -2564,7 +2633,7 @@ pub fn render_comment_list(comments: Vec<Comment>, post_id: i64, can_moderate: b
             .Some(cv) => {
                 let c = cv.to_owned()
                 if comment_has_approved_parent(comments, c.clone()) { continue }
-                out.push(comment_item_html(c.clone(), post_id, can_moderate, 1i64, ""))
+                out.push(comment_item_html(c.clone(), post_id, can_moderate, 1i64, "", date_cfg, avatar_cfg))
                 let kids: str = ""
                 for j in 0..comments.len() {
                     match comments.get_view(j) {
@@ -2576,7 +2645,7 @@ pub fn render_comment_list(comments: Vec<Comment>, post_id: i64, can_moderate: b
                                     .Some(p) => p.author,
                                     .None => "",
                                 }
-                                kids.push(comment_item_html(d, post_id, can_moderate, 2i64, parent_author))
+                                kids.push(comment_item_html(d, post_id, can_moderate, 2i64, parent_author, date_cfg, avatar_cfg))
                             }
                         }
                         .None => {}
@@ -2726,6 +2795,8 @@ pub fn render_comments_screen(
     count_spam: i64,
     count_trash: i64,
     notice: str,
+    date_cfg: DateDisplay,
+    avatar_cfg: AvatarCfg,
 ) -> str {
     let base = "/wp-admin/edit-comments.php"
     let nv = nonce("moderate-comment", user.id)
@@ -2797,7 +2868,8 @@ pub fn render_comments_screen(
                 let row_class = if c.approved == "0" { "pending unapproved" } else if c.approved == "spam" { "spam" } else if c.approved == "trash" { "trash" } else { "approved" }
                 let post_title = comment_post_title(posts, c.post_id)
                 let post_link = "/?p=${c.post_id}"
-                let date = format_date_display(c.date_utc)
+                let date = format_post_date(c.date_utc, date_cfg)
+                let avatar = avatar_html(c.author.clone(), c.email.clone(), 32i64, avatar_cfg)
                 let url_line = if c.url.len() > 0u64 { "<a href=\"${esc(c.url)}\" rel=\"nofollow\">${esc(c.url)}</a>" } else { "" }
                 let view_link = "/?p=${c.post_id}&amp;unapproved=${c.id}#comment-${c.id}"
                 let actions: str = ""
@@ -2815,7 +2887,7 @@ pub fn render_comments_screen(
                 rows.push("""
                 <tr id="comment-${c.id}" class="comment-row ${row_class}">
                   <th scope="row" class="check-column"><input type="checkbox" name="delete_comments[]" value="${c.id}"></th>
-                  <td class="author column-author"><strong>${esc(c.author)}</strong><br><a href="mailto:${esc(c.email)}">${esc(c.email)}</a><br>${url_line}</td>
+                  <td class="author column-author">${avatar}<strong>${esc(c.author)}</strong><br><a href="mailto:${esc(c.email)}">${esc(c.email)}</a><br>${url_line}</td>
                   <td class="comment column-comment"><div class="comment-content">${paragraphs(c.content)}</div><div class="row-actions">${actions}</div></td>
                   <td class="response column-response"><a href="${post_link}">${esc(post_title)}</a></td>
                   <td class="date column-date">${date}</td>
