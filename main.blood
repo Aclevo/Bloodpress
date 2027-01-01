@@ -97,6 +97,8 @@ fn front_admin_bar(mut db: bsqlite.Database, user: Option<User>, edit_post_id: i
 }
 
 fn front_nav(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let menu_nav = m27_front_nav(mut db)?
+    if menu_nav.len() > 0u64 { return menu_nav }
     let pages = list_published_pages(mut db)?
     render_page_nav(pages)
 }
@@ -2844,7 +2846,7 @@ fn handle_fonts(req: http.Request, mut db: bsqlite.Database) -> http.Response ne
         return forbidden()
     }
     let site = site_title(mut db)?
-    let families = installed_font_families()
+    let families = installed_font_families(mut db)?
     let notice = ""
     let error = ""
     if http.Request.method(req) is .Post {
@@ -2855,7 +2857,7 @@ fn handle_fonts(req: http.Request, mut db: bsqlite.Database) -> http.Response ne
         if form_get(bp.clone(), "_wpnonce") != nonce("font_family_${slug}", user.id) {
             return forbidden()
         }
-        if !font_family_exists(slug.clone()) {
+        if !font_family_exists(mut db, slug.clone())? {
             error = "Font family not found."
         } else if action == "activate_font" {
             let _ = set_font_family_active(mut db, slug.clone(), true)?

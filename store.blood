@@ -569,11 +569,33 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
         let _ = db.exec("ALTER TABLE privacy_requests ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''")?
     }
     let _ = db.exec("CREATE TABLE IF NOT EXISTS application_passwords (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL, app_id TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, last_used TEXT NOT NULL DEFAULT '', last_ip TEXT NOT NULL DEFAULT '')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS nav_menus (term_id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', locations TEXT NOT NULL DEFAULT '', auto_add INTEGER NOT NULL DEFAULT 0)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS nav_menu_items (id INTEGER PRIMARY KEY AUTOINCREMENT, menu_id INTEGER NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', item_type TEXT NOT NULL DEFAULT 'custom', object TEXT NOT NULL DEFAULT 'custom', object_id INTEGER NOT NULL DEFAULT 0, parent INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0, classes TEXT NOT NULL DEFAULT '')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS sidebars (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', class TEXT NOT NULL DEFAULT '', before_widget TEXT NOT NULL DEFAULT '', after_widget TEXT NOT NULL DEFAULT '', before_title TEXT NOT NULL DEFAULT '', after_title TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS widgets (id TEXT PRIMARY KEY, id_base TEXT NOT NULL, sidebar TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS font_families (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, font_family TEXT NOT NULL, categories TEXT NOT NULL DEFAULT '')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS font_faces (id INTEGER PRIMARY KEY AUTOINCREMENT, font_family_id INTEGER NOT NULL, src TEXT NOT NULL DEFAULT '', font_weight TEXT NOT NULL DEFAULT '400', font_style TEXT NOT NULL DEFAULT 'normal', font_display TEXT NOT NULL DEFAULT 'auto')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS font_collections (slug TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS pattern_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '', parent INTEGER NOT NULL DEFAULT 0)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS block_patterns (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', categories TEXT NOT NULL DEFAULT '[]', block_types TEXT NOT NULL DEFAULT '[]', keywords TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL DEFAULT 'core')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS icon_collections (slug TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '')")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS icons (name TEXT PRIMARY KEY, collection TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', svg TEXT NOT NULL DEFAULT '')")?
     ()
 }
 
 pub fn drop_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec("DROP TABLE IF EXISTS post_tags")?
+    let _ = db.exec("DROP TABLE IF EXISTS nav_menu_items")?
+    let _ = db.exec("DROP TABLE IF EXISTS nav_menus")?
+    let _ = db.exec("DROP TABLE IF EXISTS widgets")?
+    let _ = db.exec("DROP TABLE IF EXISTS sidebars")?
+    let _ = db.exec("DROP TABLE IF EXISTS font_faces")?
+    let _ = db.exec("DROP TABLE IF EXISTS font_families")?
+    let _ = db.exec("DROP TABLE IF EXISTS font_collections")?
+    let _ = db.exec("DROP TABLE IF EXISTS pattern_categories")?
+    let _ = db.exec("DROP TABLE IF EXISTS block_patterns")?
+    let _ = db.exec("DROP TABLE IF EXISTS icons")?
+    let _ = db.exec("DROP TABLE IF EXISTS icon_collections")?
     let _ = db.exec("DROP TABLE IF EXISTS revisions")?
     let _ = db.exec("DROP TABLE IF EXISTS tags")?
     let _ = db.exec("DROP TABLE IF EXISTS comments")?
@@ -725,6 +747,7 @@ pub fn seed_default_content(mut db: bsqlite.Database) needs { std.sys.Fs, std.sy
             ],
         )?
     }
+    m27_seed_data(mut db)?
     ()
 }
 
@@ -2384,6 +2407,8 @@ pub fn theme_save_style(mut db: bsqlite.Database, key: str, value: str) needs { 
 }
 
 pub fn theme_global_styles_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let stored = get_option(mut db, "ipsum_global_styles", "")?
+    if stored.trim().len() > 0u64 { return stored }
     let accent = theme_style_value(mut db, "accent", "#8a4b2a")?
     let bg = theme_style_value(mut db, "background", "#fdfbf7")?
     let text = theme_style_value(mut db, "text", "#1d1d1f")?
@@ -2411,7 +2436,9 @@ pub fn theme_global_css(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fa
     let bg = theme_style_value(mut db, "background", "#fdfbf7")?
     let text = theme_style_value(mut db, "text", "#1d1d1f")?
     let size = theme_style_value(mut db, "font_size", "17px")?
-    "<style id=\"global-styles-inline-css\">:root{--accent:${accent};--bg:${bg};--text:${text};}body{background:${bg};color:${text};font-size:${size};}</style>"
+    let font = m27_first_font_family(mut db)?
+    let font_rule = if font.len() > 0u64 { "font-family:${font};" } else { "" }
+    "<style id=\"global-styles-inline-css\">:root{--accent:${accent};--bg:${bg};--text:${text};--font:${font};}body{background:${bg};color:${text};font-size:${size};${font_rule}}</style>"
 }
 
 // ---------- Phase 7: themes and plugins state ----------
@@ -3012,10 +3039,15 @@ pub struct FontFamily {
     pub font_family: str,
 }
 
-pub fn installed_font_families() -> Vec<FontFamily> {
+pub fn installed_font_families(mut db: bsqlite.Database) -> Vec<FontFamily> needs { std.sys.Fs } fails { bsqlite.Error } {
     let out: Vec<FontFamily> = Vec.new()
-    out.push(FontFamily { slug: "ipsum-sans", name: "Ipsum Sans", font_family: "system-ui, -apple-system, Segoe UI, sans-serif" })
-    out.push(FontFamily { slug: "ipsum-serif", name: "Ipsum Serif", font_family: "Georgia, Cambria, serif" })
+    let rs = db.query_params("SELECT slug, name, font_family FROM font_families ORDER BY id ASC", [])?
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(FontFamily { slug: cell_text(row, 0), name: cell_text(row, 1), font_family: cell_text(row, 2) }),
+            .None => {}
+        }
+    }
     out
 }
 
@@ -3031,18 +3063,13 @@ pub fn active_font_families(mut db: bsqlite.Database) -> Vec<str> needs { std.sy
     out
 }
 
-pub fn font_family_exists(slug: str) -> bool {
-    let families = installed_font_families()
-    for i in 0..families.len() {
-        if families[i].slug == slug {
-            return true
-        }
-    }
-    false
+pub fn font_family_exists(mut db: bsqlite.Database, slug: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT 1 FROM font_families WHERE slug = ?", [pv_text(slug)])?
+    !rs.is_empty()
 }
 
 pub fn set_font_family_active(mut db: bsqlite.Database, slug: str, active: bool) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    if !font_family_exists(slug.clone()) {
+    if !font_family_exists(mut db, slug.clone())? {
         return false
     }
     let cur = active_font_families(mut db)?

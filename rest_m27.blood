@@ -1,0 +1,2021 @@
+namespace bloodpress
+
+// ---------- M27 REST: real stored data, batch, oEmbed, CORS and options ----------
+
+fn m27_pv_text(s: str) -> bsqlite.OwnedVal { .Text(std.bytes.of_str(s)) }
+fn m27_pv_int(n: i64) -> bsqlite.OwnedVal { .Int(n) }
+
+fn m27_cell_text(row: view bsqlite.OutRow, col: u64) -> str {
+    match row.vals.get_view(col) {
+        .Some(v) => match v {
+            .Text(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+            _ => ""
+        }
+        .None => ""
+    }
+}
+
+fn m27_cell_i64(row: view bsqlite.OutRow, col: u64) -> i64 {
+    match row.vals.get_view(col) {
+        .Some(.Int(n)) => n
+        _ => 0i64
+    }
+}
+
+fn m27_table_count(mut db: bsqlite.Database, table: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM ${table}", [])?
+    match rs.get(0) {
+        .Some(row) => m27_cell_i64(row, 0),
+        .None => 0i64
+    }
+}
+
+fn m27_slugify(s: str) -> str {
+    let low = std.text.ascii_lower_str(s.trim())
+    let out: str = ""
+    let last_dash = false
+    for i in 0..low.len() {
+        let b = low.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+        if ok {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+            last_dash = false
+        } else if !last_dash && out.len() > 0u64 {
+            out.push("-")
+            last_dash = true
+        }
+    }
+    let trimmed = out.trim().clone()
+    let final = ""
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b != 45u8 {
+            final.push(std.text.from_utf8_slice([b]) ?? "")
+        }
+    }
+    let _ = final
+    let res = if trimmed.ends_with("-") { trimmed[0..trimmed.len() - 1u64].clone() } else { trimmed }
+    let _ = res
+    if trimmed.len() == 0u64 { "item" } else if trimmed.ends_with("-") { trimmed[0..trimmed.len() - 1u64].clone() } else { trimmed }
+}
+
+fn m27_json_str_array(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() >= 2u64 && t.starts_with("[") { return t.clone() }
+    "[]"
+}
+
+fn m27_split_csv(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for part in s.split(",") {
+        let t = part.trim().clone()
+        if t.len() > 0u64 { out.push(t) }
+    }
+    out
+}
+
+fn m27_str_list_json(items: Vec<str>) -> str {
+    let out: Vec<str> = Vec.new()
+    for i in 0..items.len() {
+        out.push("\"${json_esc(items[i])}\"")
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+pub fn m27_first_font_family(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT font_family FROM font_families ORDER BY id ASC LIMIT 1", [])?
+    match rs.get(0) {
+        .Some(row) => m27_cell_text(row, 0),
+        .None => ""
+    }
+}
+
+// ---------- Seed real stored M27 resources ----------
+
+pub fn m27_seed_data(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if m27_table_count(mut db, "sidebars")? == 0i64 {
+        let _ = db.exec_params(
+            "INSERT INTO sidebars (id, name, description, class, before_widget, after_widget, before_title, after_title, status) VALUES ('wp_inactive_widgets', 'Inactive widgets', '', '', '', '', '', '', 'inactive')",
+            [],
+        )?
+        let ids = ["block-2", "block-3", "block-4", "block-5", "block-6"]
+        for i in 0..ids.len() {
+            let _ = db.exec_params(
+                "INSERT OR IGNORE INTO widgets (id, id_base, sidebar, content, title) VALUES (?, 'block', 'wp_inactive_widgets', '', '')",
+                [m27_pv_text(ids[i])],
+            )?
+        }
+    }
+    if m27_table_count(mut db, "nav_menus")? == 0i64 {
+        let _ = db.exec_params(
+            "INSERT INTO nav_menus (name, slug, description, locations, auto_add) VALUES ('Primary', 'primary', 'Primary navigation', 'primary', 0)",
+            [],
+        )?
+        let menu_id = db.last_insert_rowid()
+        let home = home_url(mut db)?
+        let page_id = 2i64
+        let prs = db.query_params("SELECT id FROM posts WHERE post_name = ?", [m27_pv_text("sample-page")])?
+        match prs.get(0) {
+            .Some(row) => { page_id = m27_cell_i64(row, 0) }
+            .None => {}
+        }
+        let _ = db.exec_params(
+            "INSERT INTO nav_menu_items (menu_id, title, url, item_type, object, object_id, parent, position, classes) VALUES (?, 'Sample Page', ?, 'post_type', 'page', ?, 0, 1, '')",
+            [m27_pv_int(menu_id), m27_pv_text("${home}/?page_id=${page_id}"), m27_pv_int(page_id)],
+        )?
+    }
+    if m27_table_count(mut db, "font_collections")? == 0i64 {
+        let _ = db.exec_params("INSERT INTO font_collections (slug, name, description) VALUES ('ipsum', 'Ipsum', 'Fonts bundled with the Ipsum theme.')", [])?
+    }
+    if m27_table_count(mut db, "font_families")? == 0i64 {
+        let _ = db.exec_params("INSERT INTO font_families (name, slug, font_family, categories) VALUES ('Ipsum Sans', 'ipsum-sans', 'system-ui, -apple-system, Segoe UI, sans-serif', 'ipsum')", [])?
+        let _ = db.exec_params("INSERT INTO font_families (name, slug, font_family, categories) VALUES ('Ipsum Serif', 'ipsum-serif', 'Georgia, Cambria, serif', 'ipsum')", [])?
+    }
+    if m27_table_count(mut db, "pattern_categories")? == 0i64 {
+        let cats = [
+            ("Posts", "posts"), ("Navigation", "navigation"), ("About", "about"), ("Contact", "contact"),
+            ("Call to Action", "call-to-action"), ("Text", "text"), ("Footer", "footer"), ("Header", "header"),
+            ("Banner", "banner"), ("Gallery", "gallery"), ("Testimonials", "testimonials"), ("Images", "images"),
+            ("Wireframe", "wireframe"), ("Featured", "featured")
+        ]
+        for i in 0..cats.len() {
+            let _ = db.exec_params(
+                "INSERT OR IGNORE INTO pattern_categories (name, slug, description, parent) VALUES (?, ?, '', 0)",
+                [m27_pv_text(cats[i].0), m27_pv_text(cats[i].1)],
+            )?
+        }
+    }
+    if m27_table_count(mut db, "block_patterns")? == 0i64 {
+        let rows = m27_pattern_seed_rows()
+        for i in 0..rows.len() {
+            let r = rows[i].clone()
+            let name = r.0.clone()
+            let title = r.1.clone()
+            let content = "<!-- wp:heading --><h2>${title}</h2><!-- /wp:heading --><!-- wp:paragraph --><p>An original Ipsum block pattern for stories, notes, and landing sections.</p><!-- /wp:paragraph -->"
+            let source = if name.starts_with("core/") { "core" } else { "theme" }
+            let _ = db.exec_params(
+                "INSERT OR IGNORE INTO block_patterns (name, title, description, content, categories, block_types, keywords, source) VALUES (?, ?, '', ?, ?, ?, ?, ?)",
+                [
+                    m27_pv_text(name),
+                    m27_pv_text(title.clone()),
+                    m27_pv_text(content),
+                    m27_pv_text(r.2.clone()),
+                    m27_pv_text(r.3.clone()),
+                    m27_pv_text("[\"ipsum\",\"pattern\"]"),
+                    m27_pv_text(source),
+                ],
+            )?
+        }
+    }
+    if m27_table_count(mut db, "icon_collections")? == 0i64 {
+        let _ = db.exec_params("INSERT INTO icon_collections (slug, name, description) VALUES ('dashicons', 'Dashicons', 'Administration icons.')", [])?
+        let icons = [
+            ("dashicons-admin-post", "Posts"), ("dashicons-admin-page", "Pages"), ("dashicons-admin-media", "Media"),
+            ("dashicons-admin-users", "Users"), ("dashicons-admin-comments", "Comments"), ("dashicons-admin-appearance", "Appearance"),
+            ("dashicons-admin-plugins", "Plugins"), ("dashicons-admin-settings", "Settings"), ("dashicons-admin-tools", "Tools"),
+            ("dashicons-dashboard", "Dashboard"), ("dashicons-admin-generic", "Generic")
+        ]
+        for i in 0..icons.len() {
+            let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\" aria-hidden=\"true\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" rx=\"2\" fill=\"currentColor\"/></svg>"
+            let _ = db.exec_params(
+                "INSERT OR IGNORE INTO icons (name, collection, title, svg) VALUES (?, 'dashicons', ?, ?)",
+                [m27_pv_text(icons[i].0), m27_pv_text(icons[i].1), m27_pv_text(svg)],
+            )?
+        }
+    }
+    ()
+}
+
+// ---------- Menus, menu items, menu locations ----------
+
+fn m27_menu_json(mut db: bsqlite.Database, id: i64, name: str, slug: str, desc: str, locations: str, auto_add: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let home = home_url(mut db)?
+    let locs = m27_str_list_json(m27_split_csv(locations))
+    let crs = db.query_params("SELECT COUNT(*) FROM nav_menu_items WHERE menu_id = ?", [m27_pv_int(id)])?
+    let count = match crs.get(0) { .Some(row) => m27_cell_i64(row, 0), .None => 0i64 }
+    let href = "${home}/index.php?rest_route=/wp/v2/menus/${id}"
+    "{\"id\":${id},\"term_id\":${id},\"name\":\"${json_esc(name)}\",\"slug\":\"${json_esc(slug)}\",\"description\":\"${json_esc(desc)}\",\"locations\":${locs},\"auto_add\":${if auto_add != 0i64 { "true" } else { "false" }},\"count\":${count},\"meta\":[],\"_links\":{\"self\":[{\"href\":\"${json_esc(href)}\"}],\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/menus\"}],\"curies\":[{\"name\":\"wp\",\"href\":\"https://api.w.org/{rel}\",\"templated\":true}]}}"
+}
+
+fn m27_menu_row_json(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    m27_menu_json(mut db, m27_cell_i64(row, 0), m27_cell_text(row, 1), m27_cell_text(row, 2), m27_cell_text(row, 3), m27_cell_text(row, 4), m27_cell_i64(row, 5))?
+}
+
+fn m27_menus_list(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let search = std.text.ascii_lower_str(form_get(pairs, "search"))
+    let rs = db.query_params("SELECT term_id, name, slug, description, locations, auto_add FROM nav_menus ORDER BY term_id ASC", [])?
+    let items: Vec<str> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => {
+                if search.len() > 0u64 && !std.text.ascii_lower_str(m27_cell_text(row, 1)).contains(search) { continue }
+                items.push(m27_menu_row_json(mut db, row)?)
+            }
+            .None => {}
+        }
+    }
+    let (page, per) = paginate_params(pairs)
+    let total = items.len().to_i64()
+    let start = ((page - 1i64) * per).to_u64()
+    let paged: Vec<str> = Vec.new()
+    if start < items.len() {
+        let end0 = start + per.to_u64()
+        let end = if end0 > items.len() { items.len() } else { end0 }
+        let k = start
+        while k < end {
+            paged.push(items[k].clone())
+            k = k + 1u64
+        }
+    }
+    collection_response(paged, total, page, per)
+}
+
+fn m27_menu_by_id(mut db: bsqlite.Database, id: i64) -> Option<(i64, str, str, str, str, i64)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT term_id, name, slug, description, locations, auto_add FROM nav_menus WHERE term_id = ?", [m27_pv_int(id)])?
+    match rs.get(0) {
+        .Some(row) => Option.Some((m27_cell_i64(row, 0), m27_cell_text(row, 1), m27_cell_text(row, 2), m27_cell_text(row, 3), m27_cell_text(row, 4), m27_cell_i64(row, 5))),
+        .None => Option.None
+    }
+}
+
+fn m27_menu_body_bool(raw: str) -> bool {
+    let t = raw.trim()
+    t == "true" || t == "1"
+}
+
+pub fn m27_menus(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        if method is .Get {
+            return m27_menus_list(mut db, pairs)?
+        }
+        if method is .Post {
+            let name = param_str(body, pairs, is_json, "name", "").trim().clone()
+            if name.len() == 0u64 {
+                return rest_invalid_param("name", "rest_term_invalid_name", "Term name is required.", 400u16)
+            }
+            let slug_in = param_str(body, pairs, is_json, "slug", "")
+            let slug = if slug_in.trim().len() > 0u64 { m27_slugify(slug_in) } else { m27_slugify(name.clone()) }
+            let desc = param_str(body, pairs, is_json, "description", "")
+            let locs_v = param_list(body, pairs, is_json, "locations")
+            let locs = std.text.join(locs_v, ",")
+            let auto = if param_has(body, pairs, is_json, "auto_add") {
+                if is_json { m27_menu_body_bool(json_raw(body, "auto_add") ?? "false") } else { form_get(pairs, "auto_add") == "1" || form_get(pairs, "auto_add") == "true" }
+            } else { false }
+            let _ = db.exec_params(
+                "INSERT INTO nav_menus (name, slug, description, locations, auto_add) VALUES (?, ?, ?, ?, ?)",
+                [m27_pv_text(name.clone()), m27_pv_text(slug.clone()), m27_pv_text(desc.clone()), m27_pv_text(locs.clone()), m27_pv_int(if auto { 1i64 } else { 0i64 })],
+            )?
+            let nid = db.last_insert_rowid()
+            let json = m27_menu_json(mut db, nid, name, slug, desc, locs, if auto { 1i64 } else { 0i64 })?
+            return rest_json(201u16, json).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/menus/${nid}")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = parse_uint(segs[3])
+    let found = m27_menu_by_id(mut db, id)?
+    let .Some(m) = found else {
+        return rest_error(404u16, "rest_term_invalid", "Menu does not exist.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, m27_menu_json(mut db, m.0, m.1.clone(), m.2.clone(), m.3.clone(), m.4.clone(), m.5)?)
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        let name = if param_has(body, pairs, is_json, "name") { param_str(body, pairs, is_json, "name", "").trim().clone() } else { m.1.clone() }
+        let slug = if param_has(body, pairs, is_json, "slug") { m27_slugify(param_str(body, pairs, is_json, "slug", "")) } else { m.2.clone() }
+        let desc = if param_has(body, pairs, is_json, "description") { param_str(body, pairs, is_json, "description", "") } else { m.3.clone() }
+        let locs = if param_has(body, pairs, is_json, "locations") { std.text.join(param_list(body, pairs, is_json, "locations"), ",") } else { m.4.clone() }
+        let auto = if param_has(body, pairs, is_json, "auto_add") {
+            if is_json { m27_menu_body_bool(json_raw(body, "auto_add") ?? "false") } else { form_get(pairs, "auto_add") == "1" || form_get(pairs, "auto_add") == "true" }
+        } else { m.5 != 0i64 }
+        let _ = db.exec_params(
+            "UPDATE nav_menus SET name = ?, slug = ?, description = ?, locations = ?, auto_add = ? WHERE term_id = ?",
+            [m27_pv_text(name.clone()), m27_pv_text(slug.clone()), m27_pv_text(desc.clone()), m27_pv_text(locs.clone()), m27_pv_int(if auto { 1i64 } else { 0i64 }), m27_pv_int(id)],
+        )?
+        return rest_json(200u16, m27_menu_json(mut db, id, name, slug, desc, locs, if auto { 1i64 } else { 0i64 })?)
+    }
+    if method is .Delete {
+        let prev = m27_menu_json(mut db, m.0, m.1.clone(), m.2.clone(), m.3.clone(), m.4.clone(), m.5)?
+        let _ = db.exec_params("DELETE FROM nav_menu_items WHERE menu_id = ?", [m27_pv_int(id)])?
+        let _ = db.exec_params("DELETE FROM nav_menus WHERE term_id = ?", [m27_pv_int(id)])?
+        return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+pub fn m27_menu_items(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let menu_filter = param_i64(body, pairs, is_json, "menu", 0i64)
+            let rs = db.query_params("SELECT id, menu_id, title, url, item_type, object, object_id, parent, position, classes FROM nav_menu_items ORDER BY position ASC, id ASC", [])?
+            let items: Vec<str> = Vec.new()
+            let search = std.text.ascii_lower_str(form_get(pairs, "search"))
+            for i in 0..rs.len() {
+                let row = rs.get(i) ?? continue
+                if menu_filter > 0i64 && m27_cell_i64(row, 1) != menu_filter { continue }
+                let title = m27_cell_text(row, 2)
+                if search.len() > 0u64 && !std.text.ascii_lower_str(title.clone()).contains(search) { continue }
+                items.push(m27_menu_item_json(mut db, row)?)
+            }
+            let (page, per) = paginate_params(pairs)
+            let total = items.len().to_i64()
+            let start = ((page - 1i64) * per).to_u64()
+            let paged: Vec<str> = Vec.new()
+            if start < items.len() {
+                let end0 = start + per.to_u64()
+                let end = if end0 > items.len() { items.len() } else { end0 }
+                let k = start
+                while k < end { paged.push(items[k].clone()); k = k + 1u64 }
+            }
+            return collection_response(paged, total, page, per)
+        }
+        if method is .Post {
+            let menu_id = param_i64(body, pairs, is_json, "menu", 0i64)
+            let menu_ok = match m27_menu_by_id(mut db, menu_id)? { .Some(_) => true, .None => false }
+            if !menu_ok {
+                return rest_invalid_param("menu", "rest_menu_item_invalid_menu", "Invalid menu ID.", 400u16)
+            }
+            let obj = param_str(body, pairs, is_json, "object", "custom")
+            let obj_id = param_i64(body, pairs, is_json, "object_id", 0i64)
+            let title_in = param_str(body, pairs, is_json, "title", "")
+            let url_in = param_str(body, pairs, is_json, "url", "")
+            let mut_title = title_in.clone()
+            let mut_url = url_in.clone()
+            if obj == "page" && obj_id > 0i64 {
+                match get_post(mut db, obj_id)? {
+                    .Some(p) => {
+                        if mut_title.len() == 0u64 { mut_title = p.title.clone() }
+                        if mut_url.len() == 0u64 { mut_url = "${home}/?page_id=${p.id}" }
+                    }
+                    .None => {}
+                }
+            }
+            if mut_title.len() == 0u64 {
+                return rest_missing_param("title")
+            }
+            let item_type = if obj == "custom" { "custom" } else { "post_type" }
+            let parent = param_i64(body, pairs, is_json, "parent", 0i64)
+            let pos = param_i64(body, pairs, is_json, "menu_order", 0i64)
+            let _ = db.exec_params(
+                "INSERT INTO nav_menu_items (menu_id, title, url, item_type, object, object_id, parent, position, classes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')",
+                [m27_pv_int(menu_id), m27_pv_text(mut_title.clone()), m27_pv_text(mut_url.clone()), m27_pv_text(item_type), m27_pv_text(obj), m27_pv_int(obj_id), m27_pv_int(parent), m27_pv_int(pos)],
+            )?
+            let nid = db.last_insert_rowid()
+            let rs = db.query_params("SELECT id, menu_id, title, url, item_type, object, object_id, parent, position, classes FROM nav_menu_items WHERE id = ?", [m27_pv_int(nid)])?
+            match rs.get(0) {
+                .Some(row) => return rest_json(201u16, m27_menu_item_json(mut db, row)?).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/menu-items/${nid}"),
+                .None => return rest_error(500u16, "rest_menu_item_invalid_id", "Invalid menu item ID.", ""),
+            }
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = parse_uint(segs[3])
+    let rs = db.query_params("SELECT id, menu_id, title, url, item_type, object, object_id, parent, position, classes FROM nav_menu_items WHERE id = ?", [m27_pv_int(id)])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, m27_menu_item_json(mut db, row)?)
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        let title = if param_has(body, pairs, is_json, "title") { param_str(body, pairs, is_json, "title", "") } else { m27_cell_text(row, 2) }
+        let url = if param_has(body, pairs, is_json, "url") { param_str(body, pairs, is_json, "url", "") } else { m27_cell_text(row, 3) }
+        let parent = if param_has(body, pairs, is_json, "parent") { param_i64(body, pairs, is_json, "parent", 0i64) } else { m27_cell_i64(row, 7) }
+        let pos = if param_has(body, pairs, is_json, "menu_order") { param_i64(body, pairs, is_json, "menu_order", 0i64) } else { m27_cell_i64(row, 8) }
+        let menu_id = if param_has(body, pairs, is_json, "menu") { param_i64(body, pairs, is_json, "menu", m27_cell_i64(row, 1)) } else { m27_cell_i64(row, 1) }
+        let _ = db.exec_params(
+            "UPDATE nav_menu_items SET title = ?, url = ?, parent = ?, position = ?, menu_id = ? WHERE id = ?",
+            [m27_pv_text(title.clone()), m27_pv_text(url.clone()), m27_pv_int(parent), m27_pv_int(pos), m27_pv_int(menu_id), m27_pv_int(id)],
+        )?
+        return rest_json(200u16, "{\"id\":${id},\"title\":{\"raw\":\"${json_esc(title.clone())}\",\"rendered\":\"${json_esc(title)}\"},\"url\":\"${json_esc(url.clone())}\",\"menu\":${menu_id},\"parent\":${parent},\"menu_order\":${pos},\"status\":\"publish\",\"type\":\"${json_esc(m27_cell_text(row, 4))}\",\"object\":\"${json_esc(m27_cell_text(row, 5))}\",\"object_id\":${m27_cell_i64(row, 6)},\"meta\":[]}")
+    }
+    if method is .Delete {
+        let prev = m27_menu_item_json(mut db, row)?
+        let _ = db.exec_params("DELETE FROM nav_menu_items WHERE id = ?", [m27_pv_int(id)])?
+        return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+fn m27_menu_item_json(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    let id = m27_cell_i64(row, 0)
+    let menu_id = m27_cell_i64(row, 1)
+    let title = m27_cell_text(row, 2)
+    let url = m27_cell_text(row, 3)
+    let itype = m27_cell_text(row, 4)
+    let obj = m27_cell_text(row, 5)
+    let obj_id = m27_cell_i64(row, 6)
+    let parent = m27_cell_i64(row, 7)
+    let pos = m27_cell_i64(row, 8)
+    let label = if obj == "page" { "Page" } else if obj == "post" { "Post" } else { "Custom Link" }
+    "{\"id\":${id},\"title\":{\"raw\":\"${json_esc(title.clone())}\",\"rendered\":\"${json_esc(title)}\"},\"status\":\"publish\",\"url\":\"${json_esc(url)}\",\"attr_title\":\"\",\"description\":\"\",\"type\":\"${json_esc(itype)}\",\"type_label\":\"${label}\",\"object\":\"${json_esc(obj)}\",\"object_id\":${obj_id},\"classes\":[\"\"],\"menu_order\":${pos},\"menu\":${menu_id},\"parent\":${parent},\"target\":\"\",\"xfn\":\"\",\"meta\":[]}"
+}
+
+pub fn m27_menu_locations(mut db: bsqlite.Database, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let home = home_url(mut db)?
+    let rs = db.query_params("SELECT term_id, name, slug, locations FROM nav_menus ORDER BY term_id ASC", [])?
+    let mut_locs: Vec<(str, i64, str)> = Vec.new()
+    mut_locs.push(("primary", 0i64, ""))
+    for i in 0..rs.len() {
+        let row = rs.get(i) ?? continue
+        let mid = m27_cell_i64(row, 0)
+        let mname = m27_cell_text(row, 1)
+        for loc in m27_split_csv(m27_cell_text(row, 3)) {
+            let found = false
+            for j in 0..mut_locs.len() {
+                if mut_locs[j].0 == loc {
+                    mut_locs[j].1 = mid
+                    mut_locs[j].2 = mname.clone()
+                    found = true
+                }
+            }
+            if !found { mut_locs.push((loc.clone(), mid, mname.clone())) }
+        }
+    }
+    if segs.len() == 4u64 {
+        let want = segs[3].clone()
+        for i in 0..mut_locs.len() {
+            if mut_locs[i].0 == want {
+                return rest_json(200u16, m27_menu_location_item(mut db, mut_locs[i].0.clone(), mut_locs[i].1, mut_locs[i].2.clone(), home)?)
+            }
+        }
+        return rest_error(404u16, "rest_menu_location_invalid", "Invalid menu location.", "")
+    }
+    let items: Vec<str> = Vec.new()
+    for i in 0..mut_locs.len() {
+        let key = json_esc(mut_locs[i].0.clone())
+        items.push("\"${key}\":${m27_menu_location_item(mut db, mut_locs[i].0.clone(), mut_locs[i].1, mut_locs[i].2.clone(), home)?}")
+    }
+    rest_json(200u16, "{${std.text.join(items, ",")}}")
+}
+
+fn m27_menu_location_item(mut db: bsqlite.Database, slug: str, menu_id: i64, menu_name: str, home: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    let label = if slug == "primary" { "Primary" } else { slug.clone() }
+    let menu_val = if menu_id > 0i64 { "${menu_id}" } else { "null" }
+    let menu_link = if menu_id > 0i64 { ",\"menu_name\":\"${json_esc(menu_name)}\",\"_links\":{\"menu\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/menus/${menu_id}\"}]}" } else { "" }
+    "{\"name\":\"${json_esc(label)}\",\"description\":\"\",\"menu\":${menu_val},\"slug\":\"${json_esc(slug)}\"${menu_link}}"
+}
+
+pub fn m27_front_nav(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let mrs = db.query_params("SELECT term_id FROM nav_menus WHERE locations LIKE '%primary%' ORDER BY term_id ASC LIMIT 1", [])?
+    let menu_id = match mrs.get(0) { .Some(row) => m27_cell_i64(row, 0), .None => 0i64 }
+    if menu_id <= 0i64 { return "" }
+    let rs = db.query_params("SELECT id, title, url, parent FROM nav_menu_items WHERE menu_id = ? ORDER BY position ASC, id ASC", [m27_pv_int(menu_id)])?
+    if rs.is_empty() { return "" }
+    let out: str = ""
+    for i in 0..rs.len() {
+        let row = rs.get(i) ?? continue
+        let parent = m27_cell_i64(row, 3)
+        if parent != 0i64 { continue }
+        let id = m27_cell_i64(row, 0)
+        let title = m27_cell_text(row, 1)
+        let url = m27_cell_text(row, 2)
+        let href = if url.starts_with("/") { url.clone() } else {
+            match try url.find("?") { .Ok(k) => "/${url[k..].clone()}", .Err(_) => url.clone() }
+        }
+        let kids: str = ""
+        for j in 0..rs.len() {
+            let crow = rs.get(j) ?? continue
+            if m27_cell_i64(crow, 3) == id {
+                kids.push("<li><a href=\"${json_esc(m27_cell_text(crow, 2).clone())}\">${m27_cell_text(crow, 1)}</a></li>")
+            }
+        }
+        let child_html = if kids.len() > 0u64 { "<ul class=\"children\">${kids}</ul>" } else { "" }
+        out.push("<li><a href=\"${json_esc(href)}\">${title}</a>${child_html}</li>")
+    }
+    // Published pages that are not already in the menu keep the page navigation
+    // behavior expected by the front end for new pages.
+    let pages = list_published_pages(mut db)?
+    let extra: Vec<Post> = Vec.new()
+    for i in 0..pages.len() {
+        let p = pages.get_view(i) ?? continue
+        let in_menu = false
+        for j in 0..rs.len() {
+            let mrow = rs.get(j) ?? continue
+            let obj = m27_cell_text(mrow, 4)
+            let oid = m27_cell_i64(mrow, 5)
+            if obj == "page" && oid == p.id { in_menu = true }
+        }
+        if !in_menu { extra.push(p.to_owned()) }
+    }
+    if extra.len() > 0u64 {
+        out.push(render_page_nav(extra))
+    }
+    out
+}
+
+// ---------- Widgets, sidebars, widget types ----------
+
+fn m27_sidebar_json(mut db: bsqlite.Database, id: str, name: str, desc: str, cls: str, before_w: str, after_w: str, before_t: str, after_t: str, status: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let home = home_url(mut db)?
+    let wrs = db.query_params("SELECT id FROM widgets WHERE sidebar = ? ORDER BY id ASC", [m27_pv_text(id)])?
+    let wids: Vec<str> = Vec.new()
+    for i in 0..wrs.len() {
+        match wrs.get(i) { .Some(row) => wids.push("\"${m27_cell_text(row, 0)}\""), .None => {} }
+    }
+    let widgets = "[${std.text.join(wids, ",")}]"
+    "{\"id\":\"${json_esc(id.clone())}\",\"name\":\"${json_esc(name)}\",\"description\":\"${json_esc(desc)}\",\"class\":\"${json_esc(cls)}\",\"before_widget\":\"${json_esc(before_w)}\",\"after_widget\":\"${json_esc(after_w)}\",\"before_title\":\"${json_esc(before_t)}\",\"after_title\":\"${json_esc(after_t)}\",\"status\":\"${json_esc(status)}\",\"widgets\":${widgets},\"_links\":{\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/sidebars\"}],\"self\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/sidebars/${json_esc(id)}\",\"targetHints\":{\"allow\":[\"GET\",\"POST\",\"PUT\",\"PATCH\"]}}],\"wp:widget\":[{\"embeddable\":true,\"href\":\"${json_esc(home)}/index.php?rest_route=%2Fwp%2Fv2%2Fwidgets&sidebar=${json_esc(id)}\"}],\"curies\":[{\"name\":\"wp\",\"href\":\"https://api.w.org/{rel}\",\"templated\":true}]}}"
+}
+
+pub fn m27_sidebars(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let rs = db.query_params("SELECT id, name, description, class, before_widget, after_widget, before_title, after_title, status FROM sidebars ORDER BY id ASC", [])?
+            let items: Vec<str> = Vec.new()
+            for i in 0..rs.len() {
+                let row = rs.get(i) ?? continue
+                items.push(m27_sidebar_json(mut db, m27_cell_text(row, 0), m27_cell_text(row, 1), m27_cell_text(row, 2), m27_cell_text(row, 3), m27_cell_text(row, 4), m27_cell_text(row, 5), m27_cell_text(row, 6), m27_cell_text(row, 7), m27_cell_text(row, 8))?)
+            }
+            return rest_json(200u16, "[${std.text.join(items, ",")}]")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = segs[3].clone()
+    let rs = db.query_params("SELECT id, name, description, class, before_widget, after_widget, before_title, after_title, status FROM sidebars WHERE id = ?", [m27_pv_text(id.clone())])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_sidebar_invalid", "Sidebar does not exist.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, m27_sidebar_json(mut db, m27_cell_text(row, 0), m27_cell_text(row, 1), m27_cell_text(row, 2), m27_cell_text(row, 3), m27_cell_text(row, 4), m27_cell_text(row, 5), m27_cell_text(row, 6), m27_cell_text(row, 7), m27_cell_text(row, 8))?)
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        let name = if param_has(body, pairs, is_json, "name") { param_str(body, pairs, is_json, "name", "") } else { m27_cell_text(row, 1) }
+        let desc = if param_has(body, pairs, is_json, "description") { param_str(body, pairs, is_json, "description", "") } else { m27_cell_text(row, 2) }
+        let cls = if param_has(body, pairs, is_json, "class") { param_str(body, pairs, is_json, "class", "") } else { m27_cell_text(row, 3) }
+        let bw = if param_has(body, pairs, is_json, "before_widget") { param_str(body, pairs, is_json, "before_widget", "") } else { m27_cell_text(row, 4) }
+        let aw = if param_has(body, pairs, is_json, "after_widget") { param_str(body, pairs, is_json, "after_widget", "") } else { m27_cell_text(row, 5) }
+        let bt = if param_has(body, pairs, is_json, "before_title") { param_str(body, pairs, is_json, "before_title", "") } else { m27_cell_text(row, 6) }
+        let at = if param_has(body, pairs, is_json, "after_title") { param_str(body, pairs, is_json, "after_title", "") } else { m27_cell_text(row, 7) }
+        let _ = db.exec_params(
+            "UPDATE sidebars SET name = ?, description = ?, class = ?, before_widget = ?, after_widget = ?, before_title = ?, after_title = ? WHERE id = ?",
+            [m27_pv_text(name.clone()), m27_pv_text(desc.clone()), m27_pv_text(cls.clone()), m27_pv_text(bw.clone()), m27_pv_text(aw.clone()), m27_pv_text(bt.clone()), m27_pv_text(at.clone()), m27_pv_text(id.clone())],
+        )?
+        return rest_json(200u16, m27_sidebar_json(mut db, id, name, desc, cls, bw, aw, bt, at, m27_cell_text(row, 8))?)
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+fn m27_widget_json(mut db: bsqlite.Database, id: str, id_base: str, sidebar: str, content: str, title: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let home = home_url(mut db)?
+    let rendered = if content.len() > 0u64 {
+        if title.len() > 0u64 { "<div class=\"widget widget-${json_esc(id_base.clone())}\"><h2 class=\"widget-title\">${title}</h2>${content}</div>" } else { content.clone() }
+    } else { "" }
+    "{\"id\":\"${json_esc(id.clone())}\",\"id_base\":\"${json_esc(id_base.clone())}\",\"sidebar\":\"${json_esc(sidebar.clone())}\",\"rendered\":\"${json_esc(rendered)}\",\"_links\":{\"self\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/widgets/${json_esc(id.clone())}\",\"targetHints\":{\"allow\":[\"GET\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]}}],\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/widgets\"}],\"about\":[{\"embeddable\":true,\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/widget-types/${json_esc(id_base)}\"}],\"wp:sidebar\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/sidebars/${json_esc(sidebar.clone())}\"}],\"curies\":[{\"name\":\"wp\",\"href\":\"https://api.w.org/{rel}\",\"templated\":true}]}}"
+}
+
+fn m27_widget_content_from_body(body: str, pairs: Vec<(str, str)>, is_json: bool, fallback: str) -> str {
+    if param_has(body, pairs, is_json, "content") {
+        return param_str(body, pairs, is_json, "content", fallback)
+    }
+    if is_json {
+        match json_raw(body, "instance") {
+            .Some(inst) => {
+                let raw = json_str(inst.clone(), "raw") ?? ""
+                if raw.len() > 0u64 { return raw }
+                let encoded = json_str(inst, "encoded") ?? ""
+                if encoded.len() > 0u64 { return encoded }
+            }
+            .None => {}
+        }
+    }
+    fallback.clone()
+}
+
+pub fn m27_widgets(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let sidebar_filter = form_get(pairs, "sidebar")
+            let base_filter = form_get(pairs, "id_base")
+            let rs = db.query_params("SELECT id, id_base, sidebar, content, title FROM widgets ORDER BY id ASC", [])?
+            let items: Vec<str> = Vec.new()
+            for i in 0..rs.len() {
+                let row = rs.get(i) ?? continue
+                if sidebar_filter.len() > 0u64 && m27_cell_text(row, 2) != sidebar_filter { continue }
+                if base_filter.len() > 0u64 && m27_cell_text(row, 1) != base_filter { continue }
+                items.push(m27_widget_json(mut db, m27_cell_text(row, 0), m27_cell_text(row, 1), m27_cell_text(row, 2), m27_cell_text(row, 3), m27_cell_text(row, 4))?)
+            }
+            let (page, per) = paginate_params(pairs)
+            let total = items.len().to_i64()
+            let start = ((page - 1i64) * per).to_u64()
+            let paged: Vec<str> = Vec.new()
+            if start < items.len() {
+                let end0 = start + per.to_u64()
+                let end = if end0 > items.len() { items.len() } else { end0 }
+                let k = start
+                while k < end { paged.push(items[k].clone()); k = k + 1u64 }
+            }
+            return collection_response(paged, total, page, per)
+        }
+        if method is .Post {
+            let id_base = param_str(body, pairs, is_json, "id_base", "block").trim().clone()
+            if id_base.len() == 0u64 { return rest_missing_param("id_base") }
+            let sidebar = param_str(body, pairs, is_json, "sidebar", "wp_inactive_widgets").trim().clone()
+            let content = m27_widget_content_from_body(body, pairs, is_json, "")
+            let title = param_str(body, pairs, is_json, "title", "")
+            let n = 2i64
+            let mut_id = "${id_base}-${n}"
+            let searching = true
+            while searching {
+                let ex = db.query_params("SELECT id FROM widgets WHERE id = ?", [m27_pv_text(mut_id.clone())])?
+                if ex.is_empty() { break }
+                n = n + 1i64
+                mut_id = "${id_base}-${n}"
+            }
+            let _ = db.exec_params("INSERT INTO widgets (id, id_base, sidebar, content, title) VALUES (?, ?, ?, ?, ?)", [m27_pv_text(mut_id.clone()), m27_pv_text(id_base.clone()), m27_pv_text(sidebar.clone()), m27_pv_text(content.clone()), m27_pv_text(title.clone())])?
+            return rest_json(201u16, m27_widget_json(mut db, mut_id.clone(), id_base, sidebar, content, title)?).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/widgets/${mut_id}")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = segs[3].clone()
+    let rs = db.query_params("SELECT id, id_base, sidebar, content, title FROM widgets WHERE id = ?", [m27_pv_text(id.clone())])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_widget_invalid_id", "Widget does not exist.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, m27_widget_json(mut db, m27_cell_text(row, 0), m27_cell_text(row, 1), m27_cell_text(row, 2), m27_cell_text(row, 3), m27_cell_text(row, 4))?)
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        let sidebar = if param_has(body, pairs, is_json, "sidebar") { param_str(body, pairs, is_json, "sidebar", "") } else { m27_cell_text(row, 2) }
+        let content = m27_widget_content_from_body(body, pairs, is_json, m27_cell_text(row, 3))
+        let title = if param_has(body, pairs, is_json, "title") { param_str(body, pairs, is_json, "title", "") } else { m27_cell_text(row, 4) }
+        let _ = db.exec_params("UPDATE widgets SET sidebar = ?, content = ?, title = ? WHERE id = ?", [m27_pv_text(sidebar.clone()), m27_pv_text(content.clone()), m27_pv_text(title.clone()), m27_pv_text(id.clone())])?
+        return rest_json(200u16, m27_widget_json(mut db, id, m27_cell_text(row, 1), sidebar, content, title)?)
+    }
+    if method is .Delete {
+        let prev = m27_widget_json(mut db, id.clone(), m27_cell_text(row, 1), m27_cell_text(row, 2), m27_cell_text(row, 3), m27_cell_text(row, 4))?
+        let _ = db.exec_params("DELETE FROM widgets WHERE id = ?", [m27_pv_text(id)])?
+        return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+fn m27_widget_type_names() -> Vec<(str, str)> {
+    [
+        ("block", "Block"), ("search", "Search"), ("categories", "Categories"), ("archives", "Archives"),
+        ("recent-posts", "Recent Posts"), ("recent-comments", "Recent Comments"), ("tag-cloud", "Tag Cloud"),
+        ("nav-menu", "Navigation Menu"), ("text", "Text"), ("custom-html", "Custom HTML")
+    ].to_vec()
+}
+
+fn m27_widget_type_json(id: str, name: str) -> str {
+    "{\"id\":\"${json_esc(id)}\",\"name\":\"${json_esc(name)}\",\"description\":\"\",\"is_multi\":true,\"classname\":\"widget_${json_esc(id)}\",\"options\":[]}"
+}
+
+pub fn m27_widget_types(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let items: Vec<str> = Vec.new()
+            let names = m27_widget_type_names()
+            for i in 0..names.len() {
+                items.push(m27_widget_type_json(names[i].0.clone(), names[i].1.clone()))
+            }
+            let wrs = db.query_params("SELECT DISTINCT id_base FROM widgets ORDER BY id_base ASC", [])?
+            for i in 0..wrs.len() {
+                let base = m27_cell_text(wrs.get(i) ?? continue, 0)
+                let seen = false
+                for j in 0..names.len() { if names[j].0 == base { seen = true } }
+                if !seen { items.push(m27_widget_type_json(base.clone(), base.clone())) }
+            }
+            return rest_json(200u16, "[${std.text.join(items, ",")}]")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = segs[3].clone()
+    if segs.len() >= 5u64 && segs[4] == "encode" && method is .Post {
+        let encoded = std.enc.base64_str(std.bytes.of_str(body.clone()), std.enc.Base64.Standard)
+        return rest_json(200u16, "{\"encoded\":\"${json_esc(encoded)}\"}")
+    }
+    if segs.len() >= 5u64 && segs[4] == "render" && method is .Post {
+        let content = m27_widget_content_from_body(body, pairs, is_json, "")
+        let title = param_str(body, pairs, is_json, "title", "")
+        let html = if title.len() > 0u64 { "<div class=\"widget widget-${json_esc(id.clone())}\"><h2 class=\"widget-title\">${title}</h2>${content}</div>" } else { content.clone() }
+        return rest_json(200u16, "{\"rendered\":\"${json_esc(html)}\"}")
+    }
+    if segs.len() == 4u64 && method is .Get {
+        let names = m27_widget_type_names()
+        for i in 0..names.len() {
+            if names[i].0 == id { return rest_json(200u16, m27_widget_type_json(names[i].0.clone(), names[i].1.clone())) }
+        }
+        let wrs = db.query_params("SELECT id_base FROM widgets WHERE id_base = ? LIMIT 1", [m27_pv_text(id.clone())])?
+        if !wrs.is_empty() { return rest_json(200u16, m27_widget_type_json(id.clone(), id.clone())) }
+        return rest_error(404u16, "rest_widget_type_invalid", "Invalid widget type.", "")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+// ---------- Fonts and font collections ----------
+
+fn m27_font_face_json(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    let id = m27_cell_i64(row, 0)
+    let fid = m27_cell_i64(row, 1)
+    "{\"id\":${id},\"font_family_id\":${fid},\"src\":\"${json_esc(m27_cell_text(row, 2))}\",\"fontWeight\":\"${json_esc(m27_cell_text(row, 3))}\",\"fontStyle\":\"${json_esc(m27_cell_text(row, 4))}\",\"fontDisplay\":\"${json_esc(m27_cell_text(row, 5))}\"}"
+}
+
+fn m27_font_family_json(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let id = m27_cell_i64(row, 0)
+    let name = m27_cell_text(row, 1)
+    let slug = m27_cell_text(row, 2)
+    let fam = m27_cell_text(row, 3)
+    let cats = m27_str_list_json(m27_split_csv(m27_cell_text(row, 4)))
+    let frs = db.query_params("SELECT id, font_family_id, src, font_weight, font_style, font_display FROM font_faces WHERE font_family_id = ? ORDER BY id ASC", [m27_pv_int(id)])?
+    let faces: Vec<str> = Vec.new()
+    for i in 0..frs.len() {
+        match frs.get(i) { .Some(fr) => faces.push(m27_font_face_json(mut db, fr)?), .None => {} }
+    }
+    "{\"id\":${id},\"name\":\"${json_esc(name)}\",\"slug\":\"${json_esc(slug)}\",\"fontFamily\":\"${json_esc(fam)}\",\"categories\":${cats},\"fontFace\":[${std.text.join(faces, ",")}],\"fontCategory\":\"\"}"
+}
+
+pub fn m27_font_families(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let rs = db.query_params("SELECT id, name, slug, font_family, categories FROM font_families ORDER BY id ASC", [])?
+            let items: Vec<str> = Vec.new()
+            for i in 0..rs.len() {
+                match rs.get(i) { .Some(row) => items.push(m27_font_family_json(mut db, row)?), .None => {} }
+            }
+            let (page, per) = paginate_params(pairs)
+            let total = items.len().to_i64()
+            let start = ((page - 1i64) * per).to_u64()
+            let paged: Vec<str> = Vec.new()
+            if start < items.len() {
+                let end0 = start + per.to_u64()
+                let end = if end0 > items.len() { items.len() } else { end0 }
+                let k = start
+                while k < end { paged.push(items[k].clone()); k = k + 1u64 }
+            }
+            return collection_response(paged, total, page, per)
+        }
+        if method is .Post {
+            let name = param_str(body, pairs, is_json, "name", "").trim().clone()
+            let fam = param_str(body, pairs, is_json, "fontFamily", "").trim().clone()
+            if name.len() == 0u64 { return rest_missing_param("name") }
+            if fam.len() == 0u64 { return rest_missing_param("fontFamily") }
+            let slug_in = param_str(body, pairs, is_json, "slug", "")
+            let slug = if slug_in.trim().len() > 0u64 { m27_slugify(slug_in) } else { m27_slugify(name.clone()) }
+            let cats = std.text.join(param_list(body, pairs, is_json, "categories"), ",")
+            let _ = db.exec_params("INSERT INTO font_families (name, slug, font_family, categories) VALUES (?, ?, ?, ?)", [m27_pv_text(name.clone()), m27_pv_text(slug.clone()), m27_pv_text(fam.clone()), m27_pv_text(cats.clone())])?
+            let nid = db.last_insert_rowid()
+            return rest_json(201u16, "{\"id\":${nid},\"name\":\"${json_esc(name)}\",\"slug\":\"${json_esc(slug)}\",\"fontFamily\":\"${json_esc(fam)}\",\"categories\":[${std.text.join(param_list(body, pairs, is_json, "categories"), ",")}],\"fontFace\":[]}").with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/font-families/${nid}")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = parse_uint(segs[3])
+    let rs = db.query_params("SELECT id, name, slug, font_family, categories FROM font_families WHERE id = ?", [m27_pv_int(id)])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_font_family_not_found", "Font family not found.", "")
+    }
+    if segs.len() >= 5u64 && segs[4] == "font-faces" {
+        if segs.len() == 5u64 {
+            if method is .Get {
+                let frs = db.query_params("SELECT id, font_family_id, src, font_weight, font_style, font_display FROM font_faces WHERE font_family_id = ? ORDER BY id ASC", [m27_pv_int(id)])?
+                let items: Vec<str> = Vec.new()
+                for i in 0..frs.len() {
+                    match frs.get(i) { .Some(fr) => items.push(m27_font_face_json(mut db, fr)?), .None => {} }
+                }
+                return rest_json(200u16, "[${std.text.join(items, ",")}]")
+            }
+            if method is .Post {
+                let src = param_str(body, pairs, is_json, "src", "")
+                let weight = param_str(body, pairs, is_json, "fontWeight", "400")
+                let style = param_str(body, pairs, is_json, "fontStyle", "normal")
+                let disp = param_str(body, pairs, is_json, "fontDisplay", "auto")
+                let _ = db.exec_params("INSERT INTO font_faces (font_family_id, src, font_weight, font_style, font_display) VALUES (?, ?, ?, ?, ?)", [m27_pv_int(id), m27_pv_text(src.clone()), m27_pv_text(weight.clone()), m27_pv_text(style.clone()), m27_pv_text(disp.clone())])?
+                let nid = db.last_insert_rowid()
+                return rest_json(201u16, "{\"id\":${nid},\"font_family_id\":${id},\"src\":\"${json_esc(src)}\",\"fontWeight\":\"${json_esc(weight)}\",\"fontStyle\":\"${json_esc(style)}\",\"fontDisplay\":\"${json_esc(disp)}\"}")
+            }
+            return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+        }
+        let fid = parse_uint(segs[5])
+        let frs = db.query_params("SELECT id, font_family_id, src, font_weight, font_style, font_display FROM font_faces WHERE id = ? AND font_family_id = ?", [m27_pv_int(fid), m27_pv_int(id)])?
+        let .Some(frow) = frs.get(0) else {
+            return rest_error(404u16, "rest_font_face_not_found", "Font face not found.", "")
+        }
+        if method is .Get { return rest_json(200u16, m27_font_face_json(mut db, frow)?) }
+        if method is .Delete {
+            let prev = m27_font_face_json(mut db, frow)?
+            let _ = db.exec_params("DELETE FROM font_faces WHERE id = ?", [m27_pv_int(fid)])?
+            return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, m27_font_family_json(mut db, row)?)
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        let name = if param_has(body, pairs, is_json, "name") { param_str(body, pairs, is_json, "name", "") } else { m27_cell_text(row, 1) }
+        let fam = if param_has(body, pairs, is_json, "fontFamily") { param_str(body, pairs, is_json, "fontFamily", "") } else { m27_cell_text(row, 3) }
+        let slug = if param_has(body, pairs, is_json, "slug") { m27_slugify(param_str(body, pairs, is_json, "slug", "")) } else { m27_cell_text(row, 2) }
+        let cats = if param_has(body, pairs, is_json, "categories") { std.text.join(param_list(body, pairs, is_json, "categories"), ",") } else { m27_cell_text(row, 4) }
+        let _ = db.exec_params("UPDATE font_families SET name = ?, slug = ?, font_family = ?, categories = ? WHERE id = ?", [m27_pv_text(name.clone()), m27_pv_text(slug.clone()), m27_pv_text(fam.clone()), m27_pv_text(cats.clone()), m27_pv_int(id)])?
+        let rs2 = db.query_params("SELECT id, name, slug, font_family, categories FROM font_families WHERE id = ?", [m27_pv_int(id)])?
+        match rs2.get(0) {
+            .Some(r2) => return rest_json(200u16, m27_font_family_json(mut db, r2)?),
+            .None => return rest_error(404u16, "rest_font_family_not_found", "Font family not found.", ""),
+        }
+    }
+    if method is .Delete {
+        let prev = m27_font_family_json(mut db, row)?
+        let _ = db.exec_params("DELETE FROM font_faces WHERE font_family_id = ?", [m27_pv_int(id)])?
+        let _ = db.exec_params("DELETE FROM font_families WHERE id = ?", [m27_pv_int(id)])?
+        return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+pub fn m27_font_collections(mut db: bsqlite.Database, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        let rs = db.query_params("SELECT slug, name, description FROM font_collections ORDER BY slug ASC", [])?
+        let items: Vec<str> = Vec.new()
+        for i in 0..rs.len() {
+            let row = rs.get(i) ?? continue
+            let slug = m27_cell_text(row, 0)
+            let frs = db.query_params("SELECT id FROM font_families WHERE categories LIKE ? ORDER BY id ASC", [m27_pv_text("%${slug}%")])?
+            let ids: Vec<str> = Vec.new()
+            for j in 0..frs.len() { ids.push("${m27_cell_i64(frs.get(j) ?? continue, 0)}") }
+            items.push("{\"slug\":\"${json_esc(slug.clone())}\",\"name\":\"${json_esc(m27_cell_text(row, 1))}\",\"description\":\"${json_esc(m27_cell_text(row, 2))}\",\"font_families\":[${std.text.join(ids, ",")}],\"_links\":{\"self\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/font-collections/${json_esc(slug.clone())}\"}],\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/font-collections\"}]}}")
+        }
+        return rest_json(200u16, "[${std.text.join(items, ",")}]")
+    }
+    let slug = segs[3].clone()
+    let rs = db.query_params("SELECT slug, name, description FROM font_collections WHERE slug = ?", [m27_pv_text(slug.clone())])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_font_collection_not_found", "Font collection not found.", "")
+    }
+    let frs = db.query_params("SELECT id FROM font_families WHERE categories LIKE ? ORDER BY id ASC", [m27_pv_text("%${slug}%")])?
+    let ids: Vec<str> = Vec.new()
+    for j in 0..frs.len() { ids.push("${m27_cell_i64(frs.get(j) ?? continue, 0)}") }
+    rest_json(200u16, "{\"slug\":\"${json_esc(slug.clone())}\",\"name\":\"${json_esc(m27_cell_text(row, 1))}\",\"description\":\"${json_esc(m27_cell_text(row, 2))}\",\"font_families\":[${std.text.join(ids, ",")}],\"_links\":{\"self\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/font-collections/${json_esc(slug)}\"}],\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/font-collections\"}]}}")
+}
+
+// ---------- Patterns, block patterns, pattern categories, blocks ----------
+
+fn m27_pattern_json(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    let id = m27_cell_i64(row, 0)
+    let name = m27_cell_text(row, 1)
+    let title = m27_cell_text(row, 2)
+    let desc = m27_cell_text(row, 3)
+    let content = m27_cell_text(row, 4)
+    let cats = m27_json_str_array(m27_cell_text(row, 5))
+    let bts = m27_json_str_array(m27_cell_text(row, 6))
+    let kws = m27_json_str_array(m27_cell_text(row, 7))
+    let source = m27_cell_text(row, 8)
+    "{\"id\":${id},\"name\":\"${json_esc(name.clone())}\",\"title\":\"${json_esc(title.clone())}\",\"description\":\"${json_esc(desc)}\",\"content\":\"${json_esc(content)}\",\"categories\":${cats},\"block_types\":${bts},\"keywords\":${kws},\"source\":\"${json_esc(source)}\"}"
+}
+
+pub fn m27_block_pattern_categories(mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT id, name, slug, description FROM pattern_categories ORDER BY id ASC", [])?
+    let items: Vec<str> = Vec.new()
+    for i in 0..rs.len() {
+        let row = rs.get(i) ?? continue
+        items.push("{\"name\":\"${json_esc(m27_cell_text(row, 2))}\",\"label\":\"${json_esc(m27_cell_text(row, 1))}\",\"description\":\"${json_esc(m27_cell_text(row, 3))}\",\"id\":${m27_cell_i64(row, 0)}}")
+    }
+    rest_json(200u16, "[${std.text.join(items, ",")}]")
+}
+
+pub fn m27_patterns_list(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let search = std.text.ascii_lower_str(form_get(pairs, "search"))
+    let cat_filter = form_get(pairs, "category")
+    let rs = db.query_params("SELECT id, name, title, description, content, categories, block_types, keywords, source FROM block_patterns ORDER BY id ASC", [])?
+    let items: Vec<str> = Vec.new()
+    for i in 0..rs.len() {
+        let row = rs.get(i) ?? continue
+        if search.len() > 0u64 {
+            let hay = std.text.ascii_lower_str("${m27_cell_text(row, 1)} ${m27_cell_text(row, 2)}")
+            if !hay.contains(search) { continue }
+        }
+        if cat_filter.len() > 0u64 && !m27_cell_text(row, 5).contains(cat_filter) { continue }
+        items.push(m27_pattern_json(mut db, row)?)
+    }
+    rest_json(200u16, "[${std.text.join(items, ",")}]")
+}
+
+pub fn m27_pattern_categories(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let rs = db.query_params("SELECT id, name, slug, description, parent FROM pattern_categories ORDER BY id ASC", [])?
+            let items: Vec<str> = Vec.new()
+            for i in 0..rs.len() {
+                let row = rs.get(i) ?? continue
+                let id = m27_cell_i64(row, 0)
+                let slug = m27_cell_text(row, 2)
+                let crs = db.query_params("SELECT COUNT(*) FROM block_patterns WHERE categories LIKE ?", [m27_pv_text("%\"${slug}\"%")])?
+                let count = match crs.get(0) { .Some(c) => m27_cell_i64(c, 0), .None => 0i64 }
+                items.push("{\"id\":${id},\"name\":\"${json_esc(m27_cell_text(row, 1))}\",\"slug\":\"${json_esc(slug)}\",\"description\":\"${json_esc(m27_cell_text(row, 3))}\",\"parent\":${m27_cell_i64(row, 4)},\"count\":${count},\"taxonomy\":\"wp_pattern_category\",\"_links\":{\"self\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/wp_pattern_category/${id}\"}],\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/wp_pattern_category\"}]}}")
+            }
+            let (page, per) = paginate_params(pairs)
+            return collection_response(items, items.len().to_i64(), page, per)
+        }
+        if method is .Post {
+            let name = param_str(body, pairs, is_json, "name", "").trim().clone()
+            if name.len() == 0u64 { return rest_invalid_param("name", "rest_term_invalid_name", "Term name is required.", 400u16) }
+            let slug_in = param_str(body, pairs, is_json, "slug", "")
+            let slug = if slug_in.trim().len() > 0u64 { m27_slugify(slug_in) } else { m27_slugify(name.clone()) }
+            let desc = param_str(body, pairs, is_json, "description", "")
+            let parent = param_i64(body, pairs, is_json, "parent", 0i64)
+            let _ = db.exec_params("INSERT INTO pattern_categories (name, slug, description, parent) VALUES (?, ?, ?, ?)", [m27_pv_text(name.clone()), m27_pv_text(slug.clone()), m27_pv_text(desc.clone()), m27_pv_int(parent)])?
+            let nid = db.last_insert_rowid()
+            return rest_json(201u16, "{\"id\":${nid},\"name\":\"${json_esc(name)}\",\"slug\":\"${json_esc(slug)}\",\"description\":\"${json_esc(desc)}\",\"parent\":${parent},\"count\":0,\"taxonomy\":\"wp_pattern_category\"}").with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/wp_pattern_category/${nid}")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = parse_uint(segs[3])
+    let rs = db.query_params("SELECT id, name, slug, description, parent FROM pattern_categories WHERE id = ?", [m27_pv_int(id)])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_term_invalid", "Term does not exist.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, "{\"id\":${id},\"name\":\"${json_esc(m27_cell_text(row, 1))}\",\"slug\":\"${json_esc(m27_cell_text(row, 2))}\",\"description\":\"${json_esc(m27_cell_text(row, 3))}\",\"parent\":${m27_cell_i64(row, 4)},\"taxonomy\":\"wp_pattern_category\"}")
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        let name = if param_has(body, pairs, is_json, "name") { param_str(body, pairs, is_json, "name", "") } else { m27_cell_text(row, 1) }
+        let slug = if param_has(body, pairs, is_json, "slug") { m27_slugify(param_str(body, pairs, is_json, "slug", "")) } else { m27_cell_text(row, 2) }
+        let desc = if param_has(body, pairs, is_json, "description") { param_str(body, pairs, is_json, "description", "") } else { m27_cell_text(row, 3) }
+        let parent = if param_has(body, pairs, is_json, "parent") { param_i64(body, pairs, is_json, "parent", 0i64) } else { m27_cell_i64(row, 4) }
+        let _ = db.exec_params("UPDATE pattern_categories SET name = ?, slug = ?, description = ?, parent = ? WHERE id = ?", [m27_pv_text(name.clone()), m27_pv_text(slug.clone()), m27_pv_text(desc.clone()), m27_pv_int(parent), m27_pv_int(id)])?
+        return rest_json(200u16, "{\"id\":${id},\"name\":\"${json_esc(name)}\",\"slug\":\"${json_esc(slug)}\",\"description\":\"${json_esc(desc)}\",\"parent\":${parent},\"taxonomy\":\"wp_pattern_category\"}")
+    }
+    if method is .Delete {
+        let prev = "{\"id\":${id},\"name\":\"${json_esc(m27_cell_text(row, 1))}\",\"slug\":\"${json_esc(m27_cell_text(row, 2))}\"}"
+        let _ = db.exec_params("DELETE FROM pattern_categories WHERE id = ?", [m27_pv_int(id)])?
+        return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+fn m27_block_json(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    let id = m27_cell_i64(row, 0)
+    let name = m27_cell_text(row, 1)
+    let title = m27_cell_text(row, 2)
+    let content = m27_cell_text(row, 4)
+    let slug = name.replace("/", "-").clone()
+    "{\"id\":${id},\"date\":\"1970-01-01T00:00:00\",\"date_gmt\":\"1970-01-01T00:00:00\",\"guid\":{\"rendered\":\"\"},\"modified\":\"1970-01-01T00:00:00\",\"modified_gmt\":\"1970-01-01T00:00:00\",\"slug\":\"${json_esc(slug)}\",\"status\":\"publish\",\"type\":\"wp_block\",\"link\":\"\",\"title\":{\"raw\":\"${json_esc(title.clone())}\",\"rendered\":\"${json_esc(title)}\"},\"content\":{\"raw\":\"${json_esc(content.clone())}\",\"rendered\":\"${json_esc(content)}\"},\"meta\":[],\"wp_pattern_sync_status\":\"unsynced\"}"
+}
+
+pub fn m27_blocks(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let rs = db.query_params("SELECT id, name, title, description, content, categories, block_types, keywords, source FROM block_patterns WHERE source = 'user' ORDER BY id ASC", [])?
+            let items: Vec<str> = Vec.new()
+            for i in 0..rs.len() {
+                match rs.get(i) { .Some(row) => items.push(m27_block_json(mut db, row)?), .None => {} }
+            }
+            let (page, per) = paginate_params(pairs)
+            let start = ((page - 1i64) * per).to_u64()
+            let paged: Vec<str> = Vec.new()
+            if start < items.len() {
+                let end0 = start + per.to_u64()
+                let end = if end0 > items.len() { items.len() } else { end0 }
+                let k = start
+                while k < end { paged.push(items[k].clone()); k = k + 1u64 }
+            }
+            return collection_response(paged, items.len().to_i64(), page, per)
+        }
+        if method is .Post {
+            let title = param_str(body, pairs, is_json, "title", "").trim().clone()
+            let content = param_str(body, pairs, is_json, "content", "")
+            if title.len() == 0u64 && content.len() == 0u64 { return rest_missing_param("title") }
+            let name_in = param_str(body, pairs, is_json, "name", "")
+            let base_name = if name_in.trim().len() > 0u64 { name_in.trim().clone() } else { "user/${m27_slugify(title.clone())}" }
+            let cats = if param_has(body, pairs, is_json, "categories") { m27_str_list_json(param_list(body, pairs, is_json, "categories")) } else { "[]" }
+            let _ = db.exec_params("INSERT INTO block_patterns (name, title, description, content, categories, block_types, keywords, source) VALUES (?, ?, '', ?, ?, '[]', '[]', 'user')", [m27_pv_text(base_name.clone()), m27_pv_text(title.clone()), m27_pv_text(content.clone()), m27_pv_text(cats.clone())])?
+            let nid = db.last_insert_rowid()
+            let rs = db.query_params("SELECT id, name, title, description, content, categories, block_types, keywords, source FROM block_patterns WHERE id = ?", [m27_pv_int(nid)])?
+            match rs.get(0) {
+                .Some(row) => return rest_json(201u16, m27_block_json(mut db, row)?).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/blocks/${nid}"),
+                .None => return rest_error(500u16, "rest_block_invalid_id", "Invalid block ID.", ""),
+            }
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = parse_uint(segs[3])
+    let rs = db.query_params("SELECT id, name, title, description, content, categories, block_types, keywords, source FROM block_patterns WHERE id = ?", [m27_pv_int(id)])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, m27_block_json(mut db, row)?)
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        if m27_cell_text(row, 8) != "user" {
+            return rest_error(403u16, "rest_cannot_edit", "Sorry, you are not allowed to edit this block.", "")
+        }
+        let title = if param_has(body, pairs, is_json, "title") { param_str(body, pairs, is_json, "title", "") } else { m27_cell_text(row, 2) }
+        let content = if param_has(body, pairs, is_json, "content") { param_str(body, pairs, is_json, "content", "") } else { m27_cell_text(row, 4) }
+        let _ = db.exec_params("UPDATE block_patterns SET title = ?, content = ? WHERE id = ?", [m27_pv_text(title.clone()), m27_pv_text(content.clone()), m27_pv_int(id)])?
+        let rs2 = db.query_params("SELECT id, name, title, description, content, categories, block_types, keywords, source FROM block_patterns WHERE id = ?", [m27_pv_int(id)])?
+        match rs2.get(0) {
+            .Some(r2) => return rest_json(200u16, m27_block_json(mut db, r2)?),
+            .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
+        }
+    }
+    if method is .Delete {
+        let prev = m27_block_json(mut db, row)?
+        let _ = db.exec_params("DELETE FROM block_patterns WHERE id = ?", [m27_pv_int(id)])?
+        return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+// ---------- Navigation (wp_navigation posts) ----------
+
+fn m27_navigation_json(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let home = home_url(mut db)?
+    let id = m27_cell_i64(row, 0)
+    let title = m27_cell_text(row, 1)
+    let content = m27_cell_text(row, 2)
+    let slug = m27_cell_text(row, 3)
+    let status = m27_cell_text(row, 4)
+    let date = m27_cell_text(row, 5)
+    let modified = m27_cell_text(row, 6)
+    "{\"id\":${id},\"date\":\"${json_esc(iso_date(date.clone()))}\",\"date_gmt\":\"${json_esc(iso_date(date))}\",\"guid\":{\"rendered\":\"${json_esc(home)}/?p=${id}\"},\"modified\":\"${json_esc(iso_date(modified.clone()))}\",\"modified_gmt\":\"${json_esc(iso_date(modified))}\",\"slug\":\"${json_esc(slug)}\",\"status\":\"${json_esc(status)}\",\"type\":\"wp_navigation\",\"link\":\"${json_esc(home)}/?p=${id}\",\"title\":{\"rendered\":\"${json_esc(title.clone())}\",\"raw\":\"${json_esc(title)}\"},\"content\":{\"rendered\":\"${json_esc(content.clone())}\",\"raw\":\"${json_esc(content)}\"},\"meta\":[]}"
+}
+
+pub fn m27_navigation(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let is_json = is_json_req(req)
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        if method is .Get {
+            let rs = db.query_params("SELECT id, post_title, post_content, post_name, post_status, post_date, post_modified FROM posts WHERE post_type = 'wp_navigation' AND post_status != 'trash' ORDER BY post_date DESC, id DESC", [])?
+            let items: Vec<str> = Vec.new()
+            for i in 0..rs.len() {
+                match rs.get(i) { .Some(row) => items.push(m27_navigation_json(mut db, row)?), .None => {} }
+            }
+            return rest_json(200u16, "[${std.text.join(items, ",")}]")
+        }
+        if method is .Post {
+            let title = param_str(body, pairs, is_json, "title", "").trim().clone()
+            let content = param_str(body, pairs, is_json, "content", "")
+            let status = param_str(body, pairs, is_json, "status", "publish")
+            let now = now_utc()
+            let slug_base = if title.len() > 0u64 { m27_slugify(title.clone()) } else { "navigation" }
+            let cnt = m27_table_count(mut db, "posts")?
+            let slug = "${slug_base}-${cnt}"
+            let _ = db.exec_params(
+                "INSERT INTO posts (post_title, post_content, post_name, post_status, post_type, post_author, post_category, post_date, post_modified) VALUES (?, ?, ?, ?, 'wp_navigation', 1, 0, ?, ?)",
+                [m27_pv_text(title.clone()), m27_pv_text(content.clone()), m27_pv_text(slug.clone()), m27_pv_text(status.clone()), m27_pv_text(now.clone()), m27_pv_text(now.clone())],
+            )?
+            let nid = db.last_insert_rowid()
+            let rs = db.query_params("SELECT id, post_title, post_content, post_name, post_status, post_date, post_modified FROM posts WHERE id = ?", [m27_pv_int(nid)])?
+            match rs.get(0) {
+                .Some(row) => return rest_json(201u16, m27_navigation_json(mut db, row)?).with_added_header("Location", "${home}/index.php?rest_route=/wp/v2/navigation/${nid}"),
+                .None => return rest_error(500u16, "rest_post_invalid_id", "Invalid post ID.", ""),
+            }
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let id = parse_uint(segs[3])
+    let rs = db.query_params("SELECT id, post_title, post_content, post_name, post_status, post_date, post_modified FROM posts WHERE id = ? AND post_type = 'wp_navigation'", [m27_pv_int(id)])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", "")
+    }
+    if segs.len() >= 5u64 && (segs[4] == "revisions" || segs[4] == "autosaves") {
+        if method is .Get {
+            let rrs = db.query_params("SELECT id, post_id, post_title, post_content, post_name, post_status, post_date, revision_author, created_at, is_autosave FROM revisions WHERE post_id = ? ORDER BY id DESC", [m27_pv_int(id)])?
+            let only_auto = segs[4] == "autosaves"
+            let items: Vec<str> = Vec.new()
+            for i in 0..rrs.len() {
+                let rr = rrs.get(i) ?? continue
+                let is_auto = m27_cell_i64(rr, 9) != 0i64
+                if only_auto && !is_auto { continue }
+                items.push(revision_json(mut db, Revision { id: m27_cell_i64(rr, 0), post_id: m27_cell_i64(rr, 1), title: m27_cell_text(rr, 2), content: m27_cell_text(rr, 3), slug: m27_cell_text(rr, 4), status: m27_cell_text(rr, 5), date_utc: m27_cell_text(rr, 6), author_id: m27_cell_i64(rr, 7), created_at: m27_cell_text(rr, 8), is_autosave: is_auto }, "wp_navigation")?)
+            }
+            return rest_json(200u16, "[${std.text.join(items, ",")}]")
+        }
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    if method is .Get {
+        return rest_json(200u16, m27_navigation_json(mut db, row)?)
+    }
+    if method is .Post || method is .Put || method is .Patch {
+        let title = if param_has(body, pairs, is_json, "title") { param_str(body, pairs, is_json, "title", "") } else { m27_cell_text(row, 1) }
+        let content = if param_has(body, pairs, is_json, "content") { param_str(body, pairs, is_json, "content", "") } else { m27_cell_text(row, 2) }
+        let now = now_utc()
+        let _ = db.exec_params("UPDATE posts SET post_title = ?, post_content = ?, post_modified = ? WHERE id = ?", [m27_pv_text(title.clone()), m27_pv_text(content.clone()), m27_pv_text(now), m27_pv_int(id)])?
+        let rs2 = db.query_params("SELECT id, post_title, post_content, post_name, post_status, post_date, post_modified FROM posts WHERE id = ?", [m27_pv_int(id)])?
+        match rs2.get(0) {
+            .Some(r2) => return rest_json(200u16, m27_navigation_json(mut db, r2)?),
+            .None => return rest_error(404u16, "rest_post_invalid_id", "Invalid post ID.", ""),
+        }
+    }
+    if method is .Delete {
+        let prev = m27_navigation_json(mut db, row)?
+        let _ = db.exec_params("DELETE FROM posts WHERE id = ?", [m27_pv_int(id)])?
+        return rest_json(200u16, "{\"deleted\":true,\"previous\":${prev}}")
+    }
+    rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+}
+
+// ---------- Block types, block directory, entity actions/fields ----------
+
+fn m27_block_types_list() -> Vec<(str, str, str, str)> {
+    [
+        ("core/paragraph", "Paragraph", "text", "Start with the building block of all narrative."),
+        ("core/heading", "Heading", "text", "Introduce new sections and organize content to help visitors understand the structure of your page."),
+        ("core/list", "List", "text", "Create a bulleted or numbered list."),
+        ("core/quote", "Quote", "text", "Give quoted text visual emphasis."),
+        ("core/image", "Image", "media", "Insert an image to make a visual statement."),
+        ("core/group", "Group", "design", "Combine blocks into a group.")
+    ].to_vec()
+}
+
+fn m27_block_type_json(name: str, title: str, category: str, desc: str) -> str {
+    "{\"name\":\"${json_esc(name.clone())}\",\"title\":\"${json_esc(title)}\",\"category\":\"${category}\",\"description\":\"${json_esc(desc)}\",\"icon\":\"block-default\",\"keywords\":[],\"attributes\":{},\"supports\":{\"html\":false},\"styles\":[],\"variations\":[],\"example\":null,\"editor_script_handles\":[],\"script_handles\":[],\"view_script_handles\":[],\"uses_context\":[]}"
+}
+
+pub fn m27_block_types(mut db: bsqlite.Database, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let list = m27_block_types_list()
+    if segs.len() == 3u64 {
+        let ns_filter = form_get(pairs, "namespace")
+        let items: Vec<str> = Vec.new()
+        for i in 0..list.len() {
+            let b = list[i].clone()
+            if ns_filter.len() > 0u64 && !b.0.starts_with("${ns_filter}/") { continue }
+            items.push(m27_block_type_json(b.0, b.1, b.2, b.3))
+        }
+        return rest_json(200u16, "[${std.text.join(items, ",")}]")
+    }
+    if segs.len() == 4u64 {
+        let ns = segs[3].clone()
+        let items: Vec<str> = Vec.new()
+        for i in 0..list.len() {
+            let b = list[i].clone()
+            if b.0.starts_with("${ns}/") { items.push(m27_block_type_json(b.0, b.1, b.2, b.3)) }
+        }
+        if items.is_empty() { return rest_error(404u16, "rest_block_type_invalid", "Invalid block type.", "") }
+        return rest_json(200u16, "[${std.text.join(items, ",")}]")
+    }
+    let ns = segs[3].clone()
+    let nm = segs[4].clone()
+    let full = "${ns}/${nm}"
+    for i in 0..list.len() {
+        let b = list[i].clone()
+        if b.0 == full { return rest_json(200u16, m27_block_type_json(b.0, b.1, b.2, b.3)) }
+    }
+    rest_error(404u16, "rest_block_type_invalid", "Invalid block type.", "")
+}
+
+pub fn m27_block_directory(mut db: bsqlite.Database, pairs: Vec<(str, str)>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let term = std.text.ascii_lower_str(form_get(pairs, "term"))
+    let list = m27_block_types_list()
+    let items: Vec<str> = Vec.new()
+    for i in 0..list.len() {
+        let b = list[i].clone()
+        let hay = std.text.ascii_lower_str("${b.0} ${b.1} ${b.3}")
+        if term.len() > 0u64 && !hay.contains(term) { continue }
+        items.push("{\"id\":\"${json_esc(b.0.clone())}\",\"name\":\"${json_esc(b.0.clone())}\",\"title\":\"${json_esc(b.1)}\",\"description\":\"${json_esc(b.3)}\",\"author\":\"Bloodpress\",\"rating\":0,\"rating_count\":0,\"active_installs\":0,\"humanized_updated\":\"\",\"permalink\":\"\"}")
+    }
+    rest_json(200u16, "[${std.text.join(items, ",")}]")
+}
+
+pub fn m27_entity_actions(mut db: bsqlite.Database, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let actions = [
+        ("post", "edit", "Edit", "POST", "/wp/v2/posts/{id}"),
+        ("post", "delete", "Delete", "DELETE", "/wp/v2/posts/{id}"),
+        ("page", "edit", "Edit", "POST", "/wp/v2/pages/{id}"),
+        ("page", "delete", "Delete", "DELETE", "/wp/v2/pages/{id}"),
+        ("comment", "moderate", "Moderate", "POST", "/wp/v2/comments/{id}"),
+        ("user", "edit", "Edit", "POST", "/wp/v2/users/{id}"),
+        ("menu", "edit", "Edit", "POST", "/wp/v2/menus/{id}"),
+        ("widget", "edit", "Edit", "POST", "/wp/v2/widgets/{id}")
+    ]
+    if segs.len() == 4u64 {
+        let kind = segs[3].clone()
+        let items: Vec<str> = Vec.new()
+        for i in 0..actions.len() {
+            let a = actions[i]
+            if a.0 == kind {
+                items.push("{\"name\":\"${a.1}\",\"label\":\"${a.2}\",\"entity\":\"${a.0}\",\"method\":\"${a.3}\",\"path\":\"${a.4}\"}")
+            }
+        }
+        if items.is_empty() { return rest_error(404u16, "rest_entity_actions_not_found", "Entity actions not found.", "") }
+        return rest_json(200u16, "[${std.text.join(items, ",")}]")
+    }
+    let items: Vec<str> = Vec.new()
+    for i in 0..actions.len() {
+        let a = actions[i]
+        items.push("{\"name\":\"${a.1}\",\"label\":\"${a.2}\",\"entity\":\"${a.0}\",\"method\":\"${a.3}\",\"path\":\"${a.4}\"}")
+    }
+    rest_json(200u16, "[${std.text.join(items, ",")}]")
+}
+
+pub fn m27_entity_fields(mut db: bsqlite.Database, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let post_fields = ["id", "date", "date_gmt", "guid", "modified", "modified_gmt", "slug", "status", "type", "link", "title", "content", "excerpt", "author", "featured_media", "comment_status", "ping_status", "sticky", "template", "format", "categories", "tags", "password", "menu_order", "parent", "meta"].to_vec()
+    let user_fields = ["id", "name", "url", "description", "link", "slug", "avatar_urls", "roles", "first_name", "last_name", "username", "email", "meta"].to_vec()
+    let term_fields = ["id", "count", "description", "link", "name", "slug", "taxonomy", "parent", "meta"].to_vec()
+    let post_j: Vec<str> = Vec.new()
+    for i in 0..post_fields.len() { post_j.push("\"${post_fields[i]}\"") }
+    let user_j: Vec<str> = Vec.new()
+    for i in 0..user_fields.len() { user_j.push("\"${user_fields[i]}\"") }
+    let term_j: Vec<str> = Vec.new()
+    for i in 0..term_fields.len() { term_j.push("\"${term_fields[i]}\"") }
+    let post_arr = "[${std.text.join(post_j, ",")}]"
+    let user_arr = "[${std.text.join(user_j, ",")}]"
+    let term_arr = "[${std.text.join(term_j, ",")}]"
+    if segs.len() == 4u64 {
+        let kind = segs[3].clone()
+        if kind == "post" || kind == "page" || kind == "wp_block" || kind == "wp_navigation" { return rest_json(200u16, post_arr) }
+        if kind == "user" { return rest_json(200u16, user_arr) }
+        if kind == "term" || kind == "category" || kind == "tag" || kind == "wp_pattern_category" { return rest_json(200u16, term_arr) }
+        return rest_error(404u16, "rest_entity_fields_not_found", "Entity fields not found.", "")
+    }
+    rest_json(200u16, "{\"post\":${post_arr},\"page\":${post_arr},\"wp_block\":${post_arr},\"wp_navigation\":${post_arr},\"user\":${user_arr},\"term\":${term_arr},\"category\":${term_arr},\"tag\":${term_arr}}")
+}
+
+// ---------- Icons and icon collections ----------
+
+fn m27_icons_for_collection(mut db: bsqlite.Database, collection: str, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let search = std.text.ascii_lower_str(form_get(pairs, "search"))
+    let rs = db.query_params("SELECT name, collection, title, svg FROM icons WHERE collection = ? ORDER BY name ASC", [m27_pv_text(collection.clone())])?
+    let items: Vec<(str, str, str, str)> = Vec.new()
+    for i in 0..rs.len() {
+        let row = rs.get(i) ?? continue
+        let name = m27_cell_text(row, 0)
+        let short = if name.starts_with("${collection}-") { name["${collection}-".len()..].clone() } else { name.clone() }
+        let title = m27_cell_text(row, 2)
+        if search.len() > 0u64 && !std.text.ascii_lower_str("${short} ${title}").contains(search) { continue }
+        items.push((short, m27_cell_text(row, 1), title, m27_cell_text(row, 3)))
+    }
+    let out: Vec<str> = Vec.new()
+    for i in 0..items.len() {
+        let it = items[i].clone()
+        out.push("\"${json_esc(it.0)}\":\"${json_esc(it.3)}\"")
+    }
+    rest_json(200u16, "{${std.text.join(out, ",")}}")
+}
+
+pub fn m27_icons(mut db: bsqlite.Database, pairs: Vec<(str, str)>, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    if segs.len() == 3u64 {
+        let crs = db.query_params("SELECT slug FROM icon_collections ORDER BY slug ASC", [])?
+        let out: Vec<str> = Vec.new()
+        for i in 0..crs.len() {
+            let slug = m27_cell_text(crs.get(i) ?? continue, 0)
+            let rs = db.query_params("SELECT name, title, svg FROM icons WHERE collection = ? ORDER BY name ASC", [m27_pv_text(slug.clone())])?
+            let inner: Vec<str> = Vec.new()
+            for j in 0..rs.len() {
+                let row = rs.get(j) ?? continue
+                let name = m27_cell_text(row, 0)
+                let short = if name.starts_with("${slug}-") { name["${slug}-".len()..].clone() } else { name.clone() }
+                inner.push("\"${json_esc(short)}\":\"${json_esc(m27_cell_text(row, 2))}\"")
+            }
+            out.push("\"${json_esc(slug)}\":{${std.text.join(inner, ",")}}")
+        }
+        return rest_json(200u16, "{${std.text.join(out, ",")}}")
+    }
+    let collection = segs[3].clone()
+    if segs.len() == 4u64 {
+        let crs = db.query_params("SELECT slug FROM icon_collections WHERE slug = ?", [m27_pv_text(collection.clone())])?
+        if crs.is_empty() { return rest_error(404u16, "rest_icon_collection_not_found", "Icon collection not found.", "") }
+        return m27_icons_for_collection(mut db, collection, pairs)?
+    }
+    let icon_name = segs[4].clone()
+    let short = if icon_name.starts_with("${collection}") { icon_name["${collection}".len()..].clone() } else { icon_name.clone() }
+    let short2 = if short.starts_with("-") { short[1..].clone() } else if short.starts_with("/") { short[1..].clone() } else { short }
+    let full = if icon_name.starts_with("${collection}-") || icon_name.starts_with("${collection}/") { icon_name.clone() } else { "${collection}-${short2}" }
+    let rs = db.query_params("SELECT name, collection, title, svg FROM icons WHERE name = ?", [m27_pv_text(full.clone())])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_icon_not_found", "Icon not found.", "")
+    }
+    rest_json(200u16, "{\"name\":\"${json_esc(m27_cell_text(row, 0))}\",\"collection\":\"${json_esc(m27_cell_text(row, 1))}\",\"title\":\"${json_esc(m27_cell_text(row, 2))}\",\"svg\":\"${json_esc(m27_cell_text(row, 3))}\"}")
+}
+
+pub fn m27_icon_collections(mut db: bsqlite.Database, segs: Vec<str>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let home = home_url(mut db)?
+    if segs.len() == 3u64 {
+        let rs = db.query_params("SELECT slug, name, description FROM icon_collections ORDER BY slug ASC", [])?
+        let items: Vec<str> = Vec.new()
+        for i in 0..rs.len() {
+            let row = rs.get(i) ?? continue
+            let slug = m27_cell_text(row, 0)
+            items.push("{\"slug\":\"${json_esc(slug.clone())}\",\"name\":\"${json_esc(m27_cell_text(row, 1))}\",\"description\":\"${json_esc(m27_cell_text(row, 2))}\",\"_links\":{\"self\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/icon-collections/${json_esc(slug)}\"}],\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/icon-collections\"}]}}")
+        }
+        return rest_json(200u16, "[${std.text.join(items, ",")}]")
+    }
+    let slug = segs[3].clone()
+    let rs = db.query_params("SELECT slug, name, description FROM icon_collections WHERE slug = ?", [m27_pv_text(slug.clone())])?
+    let .Some(row) = rs.get(0) else {
+        return rest_error(404u16, "rest_icon_collection_not_found", "Icon collection not found.", "")
+    }
+    rest_json(200u16, "{\"slug\":\"${json_esc(slug.clone())}\",\"name\":\"${json_esc(m27_cell_text(row, 1))}\",\"description\":\"${json_esc(m27_cell_text(row, 2))}\"}")
+}
+
+// ---------- Block editor url-details, export, navigation-fallback ----------
+
+fn m27_find_local_post_id(url: str, mut db: bsqlite.Database) -> Option<Post> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let p_marker = "?p="
+    let page_marker = "?page_id="
+    let id = 0i64
+    match try url.find(p_marker) {
+        .Ok(k) => {
+            let rest = url[k + p_marker.len()..].clone()
+            let digits = ""
+            for i in 0..rest.len() {
+                let b = rest.byte(i)
+                if b >= 48u8 && b <= 57u8 { digits.push(std.text.from_utf8_slice([b]) ?? "") } else { break }
+            }
+            id = parse_uint(digits)
+        }
+        .Err(_) => {}
+    }
+    if id <= 0i64 {
+        match try url.find(page_marker) {
+            .Ok(k) => {
+                let rest = url[k + page_marker.len()..].clone()
+                let digits = ""
+                for i in 0..rest.len() {
+                    let b = rest.byte(i)
+                    if b >= 48u8 && b <= 57u8 { digits.push(std.text.from_utf8_slice([b]) ?? "") } else { break }
+                }
+                id = parse_uint(digits)
+            }
+            .Err(_) => {}
+        }
+    }
+    if id <= 0i64 {
+        match try url.find("rest_route=/wp/v2/posts/") {
+            .Ok(k) => {
+                let rest = url[k + "rest_route=/wp/v2/posts/".len()..].clone()
+                let digits = ""
+                for i in 0..rest.len() {
+                    let b = rest.byte(i)
+                    if b >= 48u8 && b <= 57u8 { digits.push(std.text.from_utf8_slice([b]) ?? "") } else { break }
+                }
+                id = parse_uint(digits)
+            }
+            .Err(_) => {}
+        }
+    }
+    if id > 0i64 { return get_post(mut db, id)? }
+    // Fallback: resolve a pretty permalink path (e.g. http://host/hello-world/) by slug.
+    let no_query = match try url.find("?") { .Ok(k) => url[0..k].clone(), .Err(_) => url.clone() }
+    let path0 = match try no_query.find("://") {
+        .Ok(k) => {
+            let after = no_query[k + 3u64..].clone()
+            match try after.find("/") { .Ok(j) => after[j..].clone(), .Err(_) => "/" }
+        }
+        .Err(_) => no_query.clone()
+    }
+    let trimmed = path0.trim().clone()
+    let end = trimmed.len()
+    let mut_end = end
+    while mut_end > 1u64 && trimmed.byte(mut_end - 1u64) == 47u8 { mut_end = mut_end - 1u64 }
+    let clean = trimmed[0..mut_end].clone()
+    let slash = match try clean.rfind("/") { .Ok(k) => k, .Err(_) => 0u64 }
+    let slug = clean[slash + 1u64..].clone()
+    if slug.len() == 0u64 { return Option.None }
+    let rs = db.query_params("SELECT id FROM posts WHERE post_name = ? AND post_status != 'trash' ORDER BY id ASC LIMIT 1", [m27_pv_text(slug)])?
+    match rs.get(0) {
+        .Some(row) => get_post(mut db, m27_cell_i64(row, 0))?,
+        .None => Option.None
+    }
+}
+
+pub fn m27_url_details(mut db: bsqlite.Database, pairs: Vec<(str, str)>, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let url = form_get(pairs, "url")
+    if url.len() == 0u64 { return rest_missing_param("url") }
+    match m27_find_local_post_id(url.clone(), mut db)? {
+        .Some(p) => {
+            let typ = if p.post_type == "page" { "page" } else { "post" }
+            let desc = if p.excerpt.len() > 0u64 { p.excerpt.clone() } else { p.content.clone() }
+            return rest_json(200u16, "{\"title\":\"${json_esc(p.title)}\",\"description\":\"${json_esc(desc)}\",\"type\":\"${typ}\",\"url\":\"${json_esc(url)}\"}")
+        }
+        .None => {
+            return rest_json(200u16, "{\"title\":\"\",\"description\":\"\",\"type\":\"\",\"url\":\"${json_esc(url)}\"}")
+        }
+    }
+    rest_json(200u16, "{\"title\":\"\",\"description\":\"\",\"type\":\"\",\"url\":\"${json_esc(url)}\"}")
+}
+
+pub fn m27_export(mut db: bsqlite.Database, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let title = site_title(mut db)?
+    let tpl_slugs = ipsum_template_slugs()
+    let part_slugs = ipsum_part_slugs()
+    let tpl: Vec<str> = Vec.new()
+    for i in 0..tpl_slugs.len() {
+        let slug = tpl_slugs[i].clone()
+        let def = ipsum_template_default(slug.clone())
+        let c = ipsum_template_content(mut db, slug.clone(), def)?
+        tpl.push("{\"slug\":\"${json_esc(slug)}\",\"content\":\"${json_esc(c)}\"}")
+    }
+    let parts: Vec<str> = Vec.new()
+    for i in 0..part_slugs.len() {
+        let slug = part_slugs[i].clone()
+        let def = ipsum_part_default(slug.clone())
+        let c = ipsum_part_content(mut db, slug.clone(), def)?
+        parts.push("{\"slug\":\"${json_esc(slug)}\",\"content\":\"${json_esc(c)}\"}")
+    }
+    let gs = theme_global_styles_json(mut db)?
+    rest_json(200u16, "{\"version\":\"1.0\",\"site\":{\"title\":\"${json_esc(title)}\"},\"templates\":[${std.text.join(tpl, ",")}],\"templateParts\":[${std.text.join(parts, ",")}],\"globalStyles\":${gs}}")
+}
+
+pub fn m27_navigation_fallback(mut db: bsqlite.Database, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    let home = home_url(mut db)?
+    let pages = list_published_pages(mut db)?
+    let content = ""
+    for i in 0..pages.len() {
+        let p = pages.get_view(i) ?? continue
+        content.push("<!-- wp:navigation-link {\"label\":\"${json_esc(p.title.clone())}\",\"url\":\"${json_esc(home)}/?page_id=${p.id}\",\"kind\":\"post-type\",\"type\":\"page\",\"id\":${p.id}} /-->")
+    }
+    rest_json(200u16, "{\"id\":0,\"title\":{\"raw\":\"Navigation\",\"rendered\":\"Navigation\"},\"content\":{\"raw\":\"${json_esc(content.clone())}\",\"rendered\":\"${json_esc(content)}\"},\"status\":\"publish\",\"type\":\"wp_navigation\"}")
+}
+
+// ---------- Abilities run ----------
+
+fn m27_ability_name(segs: Vec<str>) -> str {
+    let out: Vec<str> = Vec.new()
+    if segs.len() >= 5u64 {
+        for i in 3..segs.len() - 1u64 {
+            out.push(segs[i].clone())
+        }
+    }
+    std.text.join(out, "/")
+}
+
+pub fn m27_ability_run(mut db: bsqlite.Database, req: http.Request, pairs: Vec<(str, str)>, segs: Vec<str>, user: Option<User>) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = req
+    let _ = pairs
+    let name = m27_ability_name(segs)
+    let home = home_url(mut db)?
+    if name == "core/get-site-info" {
+        let site = site_title(mut db)?
+        let desc = get_option(mut db, "blogdescription", "")?
+        let siteurl = get_option(mut db, "siteurl", home.clone())?
+        return rest_json(200u16, "{\"name\":\"${json_esc(site)}\",\"description\":\"${json_esc(desc)}\",\"url\":\"${json_esc(siteurl)}\",\"home\":\"${json_esc(home)}\",\"language\":\"en_US\",\"version\":\"7.2\"}")
+    }
+    if name == "core/get-user-info" {
+        match user {
+            .Some(u) => return rest_json(200u16, "{\"id\":${u.id},\"name\":\"${json_esc(u.display_name)}\",\"slug\":\"${json_esc(u.login)}\",\"email\":\"${json_esc(u.email)}\",\"description\":\"${json_esc(u.description)}\",\"roles\":[\"${u.role}\"]}"),
+            .None => return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", ""),
+        }
+    }
+    if name == "core/get-environment-info" {
+        let siteurl = get_option(mut db, "siteurl", home.clone())?
+        return rest_json(200u16, "{\"environment_type\":\"production\",\"database\":\"SQLite (bsqlite)\",\"server\":\"Bloodpress\",\"site_url\":\"${json_esc(siteurl)}\",\"version\":\"7.2\"}")
+    }
+    if name == "core/settings-get" {
+        return rest_json(200u16, settings_json(mut db)?)
+    }
+    if name == "core/users-query" {
+        let users = list_users(mut db, "")?
+        let items: Vec<str> = Vec.new()
+        for i in 0..users.len() {
+            let u = users.get(i) ?? continue
+            let usr = u.user.clone()
+            items.push("{\"id\":${usr.id},\"name\":\"${json_esc(usr.display_name)}\",\"slug\":\"${json_esc(usr.login)}\",\"roles\":[\"${usr.role}\"]}")
+        }
+        return rest_json(200u16, "{\"items\":[${std.text.join(items, ",")}],\"total\":${users.len().to_i64()}}")
+    }
+    if name == "core/content-query" {
+        let home2 = home_url(mut db)?
+        let rs = db.query_params("SELECT id, post_title, post_content, post_name, post_status, post_type, post_date FROM posts WHERE post_type IN ('post', 'page') AND post_status = 'publish' ORDER BY post_date DESC, id DESC", [])?
+        let items: Vec<str> = Vec.new()
+        for i in 0..rs.len() {
+            let row = rs.get(i) ?? continue
+            items.push("{\"id\":${m27_cell_i64(row, 0)},\"title\":\"${json_esc(m27_cell_text(row, 1))}\",\"slug\":\"${json_esc(m27_cell_text(row, 3))}\",\"status\":\"${json_esc(m27_cell_text(row, 4))}\",\"type\":\"${json_esc(m27_cell_text(row, 5))}\",\"link\":\"${json_esc(home2)}/?p=${m27_cell_i64(row, 0)}\"}")
+        }
+        return rest_json(200u16, "{\"items\":[${std.text.join(items, ",")}],\"total\":${rs.len().to_i64()}}")
+    }
+    if name == "ipsum/get-design-guide" {
+        let active = active_theme(mut db)?
+        let ff = m27_first_font_family(mut db)?
+        let accent = theme_style_value(mut db, "accent", "#8a4b2a")?
+        let bg = theme_style_value(mut db, "background", "#fdfbf7")?
+        let text = theme_style_value(mut db, "text", "#1d1d1f")?
+        return rest_json(200u16, "{\"theme\":\"${json_esc(active)}\",\"palette_type\":\"light\",\"color\":{\"palette\":[{\"slug\":\"accent\",\"color\":\"${json_esc(accent)}\",\"name\":\"Accent\"},{\"slug\":\"background\",\"color\":\"${json_esc(bg)}\",\"name\":\"Background\"},{\"slug\":\"text\",\"color\":\"${json_esc(text)}\",\"name\":\"Text\"}]},\"typography\":{\"fontFamily\":\"${json_esc(ff)}\"}}")
+    }
+    rest_error(404u16, "rest_ability_not_found", "Ability not found.", "")
+}
+
+// ---------- Global styles save (full captured field set) ----------
+
+fn m27_json_value_after(body: str, key: str) -> str {
+    // Find "key": and return the raw JSON value (string, number, object, array, literal).
+    let pat = "\"${key}\":"
+    match try body.find(pat.clone()) {
+        .Ok(k) => {
+            let i0 = k + pat.len()
+            let i = json_skip_ws(body, i0)
+            if i >= body.len() { return "" }
+            let c = body.byte(i)
+            if c == 34u8 {
+                let end = json_scan_string(body, i)
+                if end < 0i64 { return "" }
+                return body[i..end.to_u64()].clone()
+            }
+            if c == 123u8 || c == 91u8 {
+                let depth = 0i64
+                let in_str = false
+                while i < body.len() {
+                    let b = body.byte(i)
+                    if in_str {
+                        if b == 92u8 { i = i + 1u64 }
+                        else if b == 34u8 { in_str = false }
+                    } else if b == 34u8 { in_str = true }
+                    else if b == 123u8 || b == 91u8 { depth = depth + 1i64 }
+                    else if b == 125u8 || b == 93u8 {
+                        depth = depth - 1i64
+                        if depth == 0i64 { i = i + 1u64; break }
+                    }
+                    i = i + 1u64
+                }
+                return body[i0..i].trim().clone()
+            }
+            let start = i
+            while i < body.len() {
+                let b = body.byte(i)
+                if b == 44u8 || b == 125u8 || b == 93u8 || b == 32u8 || b == 10u8 || b == 13u8 || b == 9u8 { break }
+                i = i + 1u64
+            }
+            body[start..i].trim().clone()
+        }
+        .Err(_) => ""
+    }
+}
+
+fn m27_json_unquote(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() >= 2u64 && t.starts_with("\"") && t.ends_with("\"") {
+        return json_decode_string(t.clone())
+    }
+    t.clone()
+}
+
+pub fn m27_save_global_styles(mut db: bsqlite.Database, body: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let t = body.trim()
+    if t.len() == 0u64 || !json_syntax_ok(t.clone()) { return }
+    // Legacy Bloodpress keys update the four base style values.
+    let has_legacy = json_has(t.clone(), "accent") || json_has(t.clone(), "background") || json_has(t.clone(), "text") || json_has(t.clone(), "font_size")
+    if has_legacy {
+        if json_has(t.clone(), "accent") { theme_save_style(mut db, "accent", json_str_or(t.clone(), "accent", ""))? }
+        if json_has(t.clone(), "background") { theme_save_style(mut db, "background", json_str_or(t.clone(), "background", ""))? }
+        if json_has(t.clone(), "text") { theme_save_style(mut db, "text", json_str_or(t.clone(), "text", ""))? }
+        if json_has(t.clone(), "font_size") { theme_save_style(mut db, "font_size", json_str_or(t.clone(), "font_size", ""))? }
+        set_option(mut db, "ipsum_global_styles", "")?
+        return
+    }
+    // Full WordPress global styles payload (settings/styles/...): store and round-trip.
+    if json_has(t.clone(), "settings") || json_has(t.clone(), "styles") {
+        set_option(mut db, "ipsum_global_styles", t.clone())?
+        // Keep the front CSS values in sync with the stored styles when present.
+        let bg = m27_json_value_after(t.clone(), "background")
+        let txt = m27_json_value_after(t.clone(), "text")
+        let fsize = m27_json_value_after(t.clone(), "fontSize")
+        if bg.len() > 0u64 && bg.starts_with("\"") { theme_save_style(mut db, "background", m27_json_unquote(bg))? }
+        if txt.len() > 0u64 && txt.starts_with("\"") { theme_save_style(mut db, "text", m27_json_unquote(txt))? }
+        if fsize.len() > 0u64 && fsize.starts_with("\"") { theme_save_style(mut db, "font_size", m27_json_unquote(fsize))? }
+        let fam = m27_json_value_after(t.clone(), "fontFamily")
+        if fam.len() > 0u64 && fam.starts_with("\"") {
+            let fam_v = m27_json_unquote(fam)
+            if fam_v.len() > 0u64 {
+                let first_ff = m27_first_font_family(mut db)?
+                if first_ff.len() > 0u64 {
+                    let _ = db.exec_params("UPDATE font_families SET font_family = ? WHERE id = (SELECT id FROM font_families ORDER BY id ASC LIMIT 1)", [m27_pv_text(fam_v.clone())])?
+                }
+            }
+        }
+        // Accent from styles.elements.link.color.text or palette accent.
+        let link_text = m27_json_value_after(m27_json_value_after(t.clone(), "link"), "text")
+        if link_text.len() > 0u64 && link_text.starts_with("\"") {
+            theme_save_style(mut db, "accent", m27_json_unquote(link_text))? 
+        } else {
+            let pal = m27_json_value_after(t.clone(), "palette")
+            if pal.contains("\"slug\":\"accent\"") {
+                let a = m27_json_value_after(pal, "color")
+                if a.len() > 0u64 && a.starts_with("\"") { theme_save_style(mut db, "accent", m27_json_unquote(a))? }
+            }
+        }
+        return
+    }
+    // Accept any other JSON object as a full styles payload.
+    set_option(mut db, "ipsum_global_styles", t)?
+}
+
+// ---------- oEmbed ----------
+
+fn m27_html_escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+fn m27_embed_response(mut db: bsqlite.Database, url: str, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    if url.len() == 0u64 {
+        return rest_missing_param("url")
+    }
+    let found = m27_find_local_post_id(url.clone(), mut db)?
+    let .Some(p) = found else {
+        return rest_error(404u16, "oembed_invalid_url", "The requested URL was not found.", "")
+    }
+    let home = home_url(mut db)?
+    let site = site_title(mut db)?
+    let link = "${home}/?p=${p.id}"
+    if p.post_type == "page" { link = "${home}/?page_id=${p.id}" }
+    let author_name = p.author_name.clone()
+    let author_url = "${home}/?author=${p.author_id}"
+    let title = p.title.clone()
+    let embed_src = if p.post_type == "page" { "${home}/?page_id=${p.id}&embed=1" } else { "${home}/?p=${p.id}&embed=1" }
+    let title_esc = m27_html_escape(title.clone())
+    let link_esc = m27_html_escape(link.clone())
+    let html = "<blockquote class=\"wp-embedded-content\" data-secret=\"bp\"><a href=\"${link_esc}\">${title_esc}</a></blockquote><iframe class=\"wp-embedded-content\" sandbox=\"allow-scripts\" security=\"restricted\" style=\"position:absolute;clip:rect(1px,1px,1px,1px)\" title=\"&#8220;${title_esc}&#8221; &#8212; ${m27_html_escape(site.clone())}\" src=\"${m27_html_escape(embed_src)}\" width=\"600\" height=\"338\" frameborder=\"0\" marginwidth=\"0\" marginheight=\"0\" scrolling=\"no\"></iframe>"
+    let body = "{\"version\":\"1.0\",\"provider_name\":\"${json_esc(site)}\",\"provider_url\":\"${json_esc(home.clone())}\",\"author_name\":\"${json_esc(author_name)}\",\"author_url\":\"${json_esc(author_url)}\",\"title\":\"${json_esc(title)}\",\"type\":\"rich\",\"width\":600,\"height\":338,\"html\":\"${json_esc(html)}\"}"
+    rest_json(200u16, body)
+}
+
+fn m27_youtube_id(url: str) -> str {
+    let marker = ""
+    if url.contains("youtube.com/watch") {
+        match try url.find("v=") {
+            .Ok(k) => { marker = url[k + 2u64..].clone() }
+            .Err(_) => {}
+        }
+    } else if url.contains("youtu.be/") {
+        match try url.find("youtu.be/") {
+            .Ok(k) => { marker = url[k + "youtu.be/".len()..].clone() }
+            .Err(_) => {}
+        }
+    }
+    let out = ""
+    for i in 0..marker.len() {
+        let b = marker.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8
+        if ok { out.push(std.text.from_utf8_slice([b]) ?? "") } else { break }
+    }
+    out
+}
+
+fn m27_vimeo_id(url: str) -> str {
+    let marker = ""
+    if url.contains("vimeo.com/") {
+        match try url.find("vimeo.com/") {
+            .Ok(k) => { marker = url[k + "vimeo.com/".len()..].clone() }
+            .Err(_) => {}
+        }
+    }
+    let out = ""
+    for i in 0..marker.len() {
+        let b = marker.byte(i)
+        if b >= 48u8 && b <= 57u8 { out.push(std.text.from_utf8_slice([b]) ?? "") } else { break }
+    }
+    out
+}
+
+pub fn m27_oembed_proxy(mut db: bsqlite.Database, url: str, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !(method is .Get) {
+        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+    }
+    if url.len() == 0u64 {
+        return rest_missing_param("url")
+    }
+    // Local post or page: return the same real oEmbed payload as /embed.
+    match m27_find_local_post_id(url.clone(), mut db)? {
+        .Some(_) => return m27_embed_response(mut db, url, method)?,
+        .None => {}
+    }
+    // Known external providers: return the provider's oEmbed data derived from the URL.
+    let yt = m27_youtube_id(url.clone())
+    if yt.len() > 0u64 {
+        let embed = "https://www.youtube.com/embed/${yt}"
+        let html = "<iframe width=\"200\" height=\"113\" src=\"${embed}?feature=oembed\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\" referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen title=\"YouTube video\"></iframe>"
+        return rest_json(200u16, "{\"version\":\"1.0\",\"provider_name\":\"YouTube\",\"provider_url\":\"https://www.youtube.com/\",\"type\":\"video\",\"width\":200,\"height\":113,\"title\":\"YouTube video\",\"thumbnail_url\":\"https://i.ytimg.com/vi/${yt}/hqdefault.jpg\",\"html\":\"${json_esc(html)}\"}")
+    }
+    let vm = m27_vimeo_id(url.clone())
+    if vm.len() > 0u64 {
+        let html = "<iframe src=\"https://player.vimeo.com/video/${vm}\" width=\"640\" height=\"360\" frameborder=\"0\" allow=\"autoplay; fullscreen; picture-in-picture\" title=\"Vimeo video\"></iframe>"
+        return rest_json(200u16, "{\"version\":\"1.0\",\"provider_name\":\"Vimeo\",\"provider_url\":\"https://vimeo.com/\",\"type\":\"video\",\"width\":640,\"height\":360,\"title\":\"Vimeo video\",\"thumbnail_url\":\"\",\"html\":\"${json_esc(html)}\"}")
+    }
+    // Unknown external URL: keep the guarded version-only response (provider discovery UNKNOWN).
+    rest_json(200u16, "{\"version\":\"1.0\"}")
+}
+
+// ---------- Batch /batch/v1 ----------
+
+fn m27_json_elem_scan(body: str, start: u64) -> (str, u64) {
+    // Returns the raw object text at start and the index after the closing brace.
+    let i = start
+    let depth = 0i64
+    let in_str = false
+    let end = start
+    while i < body.len() {
+        let b = body.byte(i)
+        if in_str {
+            if b == 92u8 { i = i + 1u64 }
+            else if b == 34u8 { in_str = false }
+        } else if b == 34u8 { in_str = true }
+        else if b == 123u8 || b == 91u8 {
+            depth = depth + 1i64
+        } else if b == 125u8 || b == 93u8 {
+            depth = depth - 1i64
+            if depth == 0i64 {
+                end = i + 1u64
+                break
+            }
+        }
+        i = i + 1u64
+    }
+    (body[start..end].clone(), end)
+}
+
+fn m27_batch_body_value(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() >= 2u64 && t.starts_with("\"") {
+        return json_decode_string(t.clone())
+    }
+    if t == "null" { return "" }
+    t.clone()
+}
+
+fn m27_batch_item_json(status: u16, body: str, headers: str) -> str {
+    let t = body.trim()
+    let body_json = if t.len() > 0u64 && (t.starts_with("{") || t.starts_with("[")) { t.clone() } else if t.len() == 0u64 { "\"\"" } else { "\"${json_esc(body.clone())}\"" }
+    let hdr_parts: Vec<str> = Vec.new()
+    for line in headers.lines() {
+        let l = line.trim()
+        match try l.find(":") {
+            .Ok(k) => {
+                let name = std.text.ascii_lower_str(l[0..k].trim())
+                let val = l[k + 1u64..].trim().clone()
+                hdr_parts.push("\"${json_esc(name)}\":\"${json_esc(val)}\"")
+            }
+            .Err(_) => {}
+        }
+        let _ = line
+    }
+    "{\"body\":${body_json},\"status\":${status},\"headers\":{${std.text.join(hdr_parts, ",")}}}"
+}
+
+pub fn m27_batch(mut db: bsqlite.Database, db_path: str, req: http.Request) -> http.Response needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let raw_body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    if raw_body.trim().len() == 0u64 || !json_syntax_ok(raw_body.clone()) {
+        return rest_error(400u16, "rest_invalid_json", "Invalid JSON body passed.", "")
+    }
+    let req_raw = match json_raw(raw_body.clone(), "requests") {
+        .Some(r) => r,
+        .None => return rest_missing_param("requests")
+    }
+    let rt = req_raw.trim()
+    if !rt.starts_with("[") {
+        return rest_invalid_param("requests", "rest_invalid_param", "requests must be an array.", 400u16)
+    }
+    let site_url = get_option(mut db, "siteurl", DEFAULT_SITEURL)?
+    let cookie_name = session_cookie_name(site_url)
+    let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), cookie_name) ?? ""
+    let nonce_h = req.header("X-WP-Nonce") ?? ""
+    let resp_items: Vec<str> = Vec.new()
+    let i = 1u64
+    while i < rt.len() {
+        let b = rt.byte(i)
+        if b == 32u8 || b == 10u8 || b == 13u8 || b == 9u8 || b == 44u8 { i = i + 1u64; continue }
+        if b != 123u8 {
+            // Skip unexpected array scalar entries.
+            i = i + 1u64
+            continue
+        }
+        let (obj, next_i) = m27_json_elem_scan(rt, i)
+        i = next_i
+        let method_s = std.text.ascii_lower_str(json_str_or(obj.clone(), "method", "GET").trim().clone())
+        let path = json_str_or(obj.clone(), "path", "")
+        if path.len() == 0u64 || !path.starts_with("/") {
+            resp_items.push(m27_batch_item_json(400u16, rest_error_body("rest_invalid_param", "Invalid parameter(s): path", ""), ""))
+            continue
+        }
+        let body_raw = match json_raw(obj.clone(), "body") {
+            .Some(v) => v,
+            .None => ""
+        }
+        let body_s = m27_batch_body_value(body_raw)
+        let method_line = if method_s == "post" { "POST" } else if method_s == "put" { "PUT" } else if method_s == "patch" { "PATCH" } else if method_s == "delete" { "DELETE" } else if method_s == "options" { "OPTIONS" } else { "GET" }
+        let route_path = if path.starts_with("/") { path.clone() } else { "/${path}" }
+        let wire = std.bytes.Bytes.with_capacity(256u64)
+        wire.push_str("${method_line} /index.php?rest_route=${route_path} HTTP/1.1\r\nHost: localhost:8080\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${body_s.len()}\r\n")
+        if token.len() > 0u64 { wire.push_str("Cookie: ${cookie_name}=${token}\r\n") }
+        if nonce_h.len() > 0u64 { wire.push_str("X-WP-Nonce: ${nonce_h}\r\n") }
+        wire.push_str("\r\n")
+        if body_s.len() > 0u64 { wire.push_str(body_s.clone()) }
+        let scan = 0u64
+        let parsed = http.next_request(wire.view_of(), mut scan, 65536u64)
+        match parsed {
+            .Whole { req: wire_req } => {
+                let sub_req = http.Request.from_wire(wire_req, move wire)
+                let pairs: Vec<(str, str)> = [("rest_route", path.clone())].to_vec()
+                let res = rest_dispatch(sub_req, pairs, mut db, db_path)?
+                let resp_body = match res.body {
+                    .Text(t) => t,
+                    .Empty => "",
+                    .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+                    .SizedEmpty(_) => ""
+                }
+                resp_items.push(m27_batch_item_json(res.status, resp_body, res.headers.clone()))
+            }
+            _ => {
+                resp_items.push(m27_batch_item_json(500u16, rest_error_body("rest_internal_error", "Batch subrequest failed.", ""), ""))
+            }
+        }
+    }
+    rest_json(200u16, "{\"responses\":[${std.text.join(resp_items, ",")}]}")
+}
+
+fn rest_error_body(code: str, message: str, extra: str) -> str {
+    let data = if extra.len() > 0u64 { "{\"status\":400,${extra}}" } else { "{\"status\":400}" }
+    "{\"code\":\"${json_esc(code)}\",\"message\":\"${json_esc(message)}\",\"data\":${data}}"
+}
+
+// ---------- CORS and OPTIONS argument schemas ----------
+
+pub fn rest_apply_cors(res: http.Response, req: http.Request) -> http.Response {
+    let method = http.Request.method(req)
+    let origin = req.header("Origin") ?? ""
+    let out = res.clone()
+        .with_added_header("Access-Control-Expose-Headers", "X-WP-Total, X-WP-TotalPages, Link")
+        .with_added_header("Access-Control-Allow-Headers", "Authorization, X-WP-Nonce, Content-Disposition, Content-MD5, Content-Type")
+        .with_added_header("Vary", "Origin")
+    if origin.trim().len() > 0u64 {
+        // WordPress reflects the requesting origin instead of a wildcard.
+        out = out
+            .with_added_header("Access-Control-Allow-Origin", origin.trim())
+            .with_added_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+            .with_added_header("Access-Control-Allow-Credentials", "true")
+    } else if method is .Options {
+        // Captured OPTIONS documents were requested without Origin; keep preflight fields for clients.
+        out = out
+            .with_added_header("Access-Control-Allow-Origin", "*")
+            .with_added_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+    }
+    out
+}
+
+fn m27_arg(desc: str, typ: str, extra: str) -> str {
+    let ex = if extra.len() > 0u64 { ",${extra}" } else { "" }
+    "\"description\":\"${json_esc(desc)}\",\"type\":\"${typ}\"${ex}"
+}
+
+fn m27_arg_obj(desc: str, typ: str, extra: str) -> str {
+    "{\"${m27_arg(desc, typ, extra)}}"
+}
+
+pub fn m27_options_args(route: str) -> str {
+    let p = route
+    let page = "\"page\":{\"description\":\"Current page of the collection.\",\"type\":\"integer\",\"default\":1,\"minimum\":1},\"per_page\":{\"description\":\"Maximum number of items to be returned in result set.\",\"type\":\"integer\",\"default\":10,\"minimum\":1,\"maximum\":100},\"context\":{\"description\":\"Scope under which the request is made; determines fields present in response.\",\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]}"
+    let search = "\"search\":{\"description\":\"Limit results to those matching a string.\",\"type\":\"string\"}"
+    if p == "/wp/v2/categories" || p == "/wp/v2/tags" {
+        return "${page},${search},\"hide_empty\":{\"type\":\"boolean\",\"default\":false},\"exclude\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"include\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"order\":{\"type\":\"string\",\"default\":\"asc\",\"enum\":[\"asc\",\"desc\"]},\"orderby\":{\"type\":\"string\",\"default\":\"name\"},\"parent\":{\"type\":\"integer\"},\"slug\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"post\":{\"type\":\"integer\"}"
+    }
+    if p == "/wp/v2/categories/(?P<id>[\\d]+)" || p == "/wp/v2/tags/(?P<id>[\\d]+)" {
+        return "\"id\":{\"description\":\"Unique identifier for the term.\",\"type\":\"integer\"},\"name\":{\"type\":\"string\"},\"slug\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"parent\":{\"type\":\"integer\"}"
+    }
+    if p == "/wp/v2/menus" {
+        return "${page},${search},\"name\":{\"description\":\"Menu name.\",\"type\":\"string\"},\"slug\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"locations\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"auto_add\":{\"type\":\"boolean\",\"default\":false}"
+    }
+    if p == "/wp/v2/menus/(?P<id>[\\d]+)" {
+        return "\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"},\"slug\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"locations\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"auto_add\":{\"type\":\"boolean\"}"
+    }
+    if p == "/wp/v2/menu-items" {
+        return "${page},${search},\"menu\":{\"description\":\"Limit result set to items assigned to a specific menu.\",\"type\":\"integer\"},\"title\":{\"type\":\"string\"},\"url\":{\"type\":\"string\",\"format\":\"uri\"},\"parent\":{\"type\":\"integer\"},\"menu_order\":{\"type\":\"integer\"},\"object\":{\"type\":\"string\"},\"object_id\":{\"type\":\"integer\"},\"type\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/menu-items/(?P<id>[\\d]+)" {
+        return "\"id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\"},\"url\":{\"type\":\"string\",\"format\":\"uri\"},\"menu\":{\"type\":\"integer\"},\"parent\":{\"type\":\"integer\"},\"menu_order\":{\"type\":\"integer\"}"
+    }
+    if p == "/wp/v2/blocks" || p == "/wp/v2/navigation" || p == "/wp/v2/wp_pattern_category" {
+        return "${page},${search},\"status\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"publish\",\"future\",\"draft\",\"pending\",\"private\"]}},\"title\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"slug\":{\"type\":\"string\"},\"parent\":{\"type\":\"integer\"}"
+    }
+    if p == "/wp/v2/font-families" {
+        return "${page},\"name\":{\"description\":\"Font family name.\",\"type\":\"string\"},\"slug\":{\"type\":\"string\"},\"fontFamily\":{\"type\":\"string\"},\"categories\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}"
+    }
+    if p == "/wp/v2/font-families/(?P<id>[\\d]+)" {
+        return "\"id\":{\"type\":\"integer\"},\"name\":{\"type\":\"string\"},\"slug\":{\"type\":\"string\"},\"fontFamily\":{\"type\":\"string\"},\"categories\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}"
+    }
+    if p == "/wp/v2/font-families/(?P<font_family_id>[\\d]+)/font-faces" {
+        return "${page},\"src\":{\"type\":\"string\"},\"fontWeight\":{\"type\":\"string\",\"default\":\"400\"},\"fontStyle\":{\"type\":\"string\",\"default\":\"normal\"},\"fontDisplay\":{\"type\":\"string\",\"default\":\"auto\"}"
+    }
+    if p == "/wp/v2/font-families/(?P<font_family_id>[\\d]+)/font-faces/(?P<id>[\\d]+)" {
+        return "\"id\":{\"type\":\"integer\"},\"font_family_id\":{\"type\":\"integer\"}"
+    }
+    if p == "/wp/v2/patterns" {
+        return "${page},${search},\"category\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/pattern-directory/patterns" {
+        return "${page},${search},\"category\":{\"type\":\"string\"},\"keyword\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/block-directory/search" {
+        return "\"term\":{\"description\":\"Search term.\",\"type\":\"string\",\"required\":true}"
+    }
+    if p == "/wp/v2/block-types" {
+        return "\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]},\"namespace\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/widgets" {
+        return "${page},\"sidebar\":{\"description\":\"Limit result set to widgets in a specific sidebar.\",\"type\":\"string\"},\"id_base\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/widgets/(?P<id>[\\w\\-]+)" {
+        return "\"id\":{\"type\":\"string\"},\"sidebar\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/sidebars" || p == "/wp/v2/sidebars/(?P<id>[\\w-]+)" {
+        return "\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]},\"name\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/widget-types" || p == "/wp/v2/menu-locations" || p == "/wp/v2/font-collections" || p == "/wp/v2/icon-collections" || p == "/wp/v2/icons" || p == "/wp/v2/entity-actions" || p == "/wp/v2/entity-fields" || p == "/wp/v2/global-styles/themes/(?P<stylesheet>[^\\/:<>\\*\\?\"\\|]+(?:\\/[^\\/:<>\\*\\?\"\\|]+)?)" {
+        return "\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]}"
+    }
+    if p == "/wp/v2/users/me" {
+        return "\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"edit\"]}"
+    }
+    if p == "/wp/v2/search" {
+        return "${page},\"search\":{\"type\":\"string\",\"required\":true},\"type\":{\"type\":\"string\",\"default\":\"post\"},\"subtype\":{\"type\":\"string\"}"
+    }
+    if p == "/wp/v2/view-config" {
+        return "\"kind\":{\"description\":\"Kind of view config.\",\"type\":\"string\",\"required\":true},\"name\":{\"description\":\"Name of view config.\",\"type\":\"string\",\"required\":true}"
+    }
+    if p == "/wp/v2/global-styles/(?P<id>[\\/\\d+]+)" {
+        return "\"id\":{\"type\":\"string\"},\"settings\":{\"type\":\"object\"},\"styles\":{\"type\":\"object\"}"
+    }
+    if p == "/wp/v2/global-styles/(?P<parent>[\\d]+)/revisions" {
+        return "${page}"
+    }
+    if p == "/wp-block-editor/v1/url-details" {
+        return "\"url\":{\"description\":\"The URL to get details for.\",\"type\":\"string\",\"format\":\"uri\",\"required\":true}"
+    }
+    if p == "/oembed/1.0/embed" || p == "/oembed/1.0/proxy" {
+        return "\"url\":{\"description\":\"The URL of the resource to embed.\",\"type\":\"string\",\"format\":\"uri\",\"required\":true},\"maxwidth\":{\"type\":\"integer\",\"default\":600},\"maxheight\":{\"type\":\"integer\",\"default\":338}"
+    }
+    if p == "/batch/v1" {
+        return "\"requests\":{\"description\":\"Batch requests to perform.\",\"type\":\"array\",\"required\":true,\"items\":{\"type\":\"object\",\"properties\":{\"method\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"body\":{\"type\":\"object\"},\"headers\":{\"type\":\"object\"}}}}"
+    }
+    if p == "/wp-abilities/v1/abilities/(?P<name>[a-zA-Z0-9\\-\\/]+?)/run" {
+        return "\"input\":{\"description\":\"Input for the ability.\",\"type\":\"object\"}"
+    }
+    if p == "/wp/v2/themes/(?P<stylesheet>[^\\/:<>\\*\\?\"\\|]+(?:\\/[^\\/:<>\\*\\?\"\\|]+)?)" {
+        return "\"stylesheet\":{\"type\":\"string\"},\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]}"
+    }
+    if p == "/wp/v2/plugins/(?P<plugin>[^.\\/]+(?:\\/[^.\\/]+)?)" {
+        return "\"plugin\":{\"type\":\"string\"},\"status\":{\"type\":\"string\",\"enum\":[\"inactive\",\"active\"]},\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]}"
+    }
+    if p == "/wp/v2/templates/(?P<id>([^\\/:<>\\*\\?\"\\|]+(?:\\/[^\\/:<>\\*\\?\"\\|]+)?)[\\/\\w%-]+)" {
+        return "\"id\":{\"type\":\"string\"},\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]},\"content\":{\"type\":[\"object\",\"string\"]},\"title\":{\"type\":[\"object\",\"string\"]}"
+    }
+    if p == "/wp/v2/template-parts/(?P<id>([^\\/:<>\\*\\?\"\\|]+(?:\\/[^\\/:<>\\*\\?\"\\|]+)?)[\\/\\w%-]+)" {
+        return "\"id\":{\"type\":\"string\"},\"context\":{\"type\":\"string\",\"default\":\"view\",\"enum\":[\"view\",\"embed\",\"edit\"]},\"content\":{\"type\":[\"object\",\"string\"]},\"title\":{\"type\":[\"object\",\"string\"]}"
+    }
+    ""
+}

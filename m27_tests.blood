@@ -1,0 +1,443 @@
+namespace bloodpress
+
+fn p27_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn p27_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn p27_has(hay: str, needle: str) -> bool {
+    p27_index(hay, needle) >= 0i64
+}
+
+fn p27_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn p27_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(p27_enc(kv.0))
+                out.push("=")
+                out.push(p27_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn p27_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn p27_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", p27_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    p27_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
+}
+
+fn p27_auth(token: str) -> str {
+    "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n"
+}
+
+fn p27_get(token: str, route: str) -> http.Response needs { http.App } {
+    let hdrs = if token.len() > 0u64 { p27_auth(token) } else { "" }
+    http.call(.Get, "/index.php?rest_route=${route}", hdrs)
+}
+
+fn p27_json(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
+    let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else { .Delete }
+    let base = if token.len() > 0u64 { p27_auth(token) } else { "" }
+    http.call(m, "/index.php?rest_route=${route}", "${base}Content-Type: application/json\r\n", body)
+}
+
+fn p27_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+test "m27 batch runs requests in order with results and errors" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp27b")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p27_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p27_login()
+            let body = "{\"requests\":[{\"method\":\"GET\",\"path\":\"/wp/v2/posts/1\"},{\"method\":\"GET\",\"path\":\"/wp/v2/nope\"},{\"method\":\"POST\",\"path\":\"/wp/v2/menus\",\"body\":{\"name\":\"Batch Menu\",\"slug\":\"batch-menu\"}}]}"
+            let rb = p27_json(token.clone(), "POST", "/batch/v1", body)
+            assert rb.status == 200
+            let b = p27_body(rb)
+            assert p27_has(b.clone(), "\"responses\":[")
+            let i1 = p27_index(b.clone(), "\"status\":200")
+            let i2 = p27_index(b.clone(), "\"status\":404")
+            let i3 = p27_index(b.clone(), "\"status\":201")
+            let i4 = p27_index(b.clone(), "Hello world!")
+            assert i1 >= 0i64 && i2 > i1 && i3 > i2 && i4 >= 0i64
+            assert p27_has(b.clone(), "rest_no_route")
+            assert p27_has(b, "\"name\":\"Batch Menu\"")
+            // Invalid JSON is refused as before.
+            let bad = p27_json(token, "POST", "/batch/v1", "{not json")
+            assert bad.status == 400
+            assert p27_has(p27_body(bad), "rest_invalid_json")
+        }
+    }
+}
+
+test "m27 real routes store and serve data" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp27r")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p27_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p27_login()
+            // Menus: seeded Primary plus a created second menu, locations and menu items.
+            let menus0 = p27_body(p27_get(token.clone(), "/wp/v2/menus"))
+            assert p27_has(menus0.clone(), "\"name\":\"Primary\"")
+            let menu_new = p27_json(token.clone(), "POST", "/wp/v2/menus", "{\"name\":\"Footer\",\"slug\":\"footer\",\"locations\":[\"footer\"]}")
+            assert menu_new.status == 201
+            let mb = p27_body(menu_new)
+            assert p27_has(mb.clone(), "\"name\":\"Footer\"")
+            let mid = p27_int_field(mb, "\"id\":")
+            let menus1 = p27_body(p27_get(token.clone(), "/wp/v2/menus"))
+            assert p27_has(menus1.clone(), "Primary") && p27_has(menus1, "Footer")
+            let locs = p27_body(p27_get(token.clone(), "/wp/v2/menu-locations"))
+            assert p27_has(locs.clone(), "\"slug\":\"primary\"") && p27_has(locs.clone(), "\"slug\":\"footer\"")
+            assert p27_has(locs, "\"menu\":${mid}")
+            let item = p27_json(token.clone(), "POST", "/wp/v2/menu-items", "{\"menu\":${mid},\"title\":\"Contact\",\"url\":\"http://localhost/?page_id=2\",\"object\":\"custom\"}")
+            assert item.status == 201
+            let ib = p27_body(item)
+            assert p27_has(ib.clone(), "\"title\":{\"raw\":\"Contact\"")
+            let iid = p27_int_field(ib, "\"id\":")
+            let items = p27_body(p27_get(token.clone(), "/wp/v2/menu-items?menu=${mid}"))
+            assert p27_has(items.clone(), "Contact")
+            let item_up = p27_json(token.clone(), "PATCH", "/wp/v2/menu-items/${iid}", "{\"title\":\"Contact Us\"}")
+            assert item_up.status == 200
+            assert p27_has(p27_body(item_up), "Contact Us")
+            // Front nav reads the Primary menu item (Sample Page).
+            let home = http.call(.Get, "/", "")
+            assert home.status == 200
+            assert p27_has(p27_body(home), "<a href=\"/?page_id=2\">Sample Page</a>")
+
+            // Sidebars, widgets and widget types.
+            let sb0 = p27_body(p27_get(token.clone(), "/wp/v2/sidebars"))
+            assert p27_has(sb0.clone(), "wp_inactive_widgets")
+            let sb_up = p27_json(token.clone(), "POST", "/wp/v2/sidebars/wp_inactive_widgets", "{\"name\":\"Inactive widgets\",\"description\":\"Saved sidebar\"}")
+            assert sb_up.status == 200 && p27_has(p27_body(sb_up), "Saved sidebar")
+            let w0 = p27_body(p27_get(token.clone(), "/wp/v2/widgets"))
+            assert p27_has(w0, "block-2")
+            let wnew = p27_json(token.clone(), "POST", "/wp/v2/widgets", "{\"id_base\":\"block\",\"sidebar\":\"wp_inactive_widgets\",\"content\":\"<p>Widget body</p>\",\"title\":\"Hello widget\"}")
+            assert wnew.status == 201
+            let wb = p27_body(wnew)
+            assert p27_has(wb.clone(), "Widget body")
+            let wid = p27_str_field(wb, "\"id\":\"")
+            let wup = p27_json(token.clone(), "POST", "/wp/v2/widgets/${wid}", "{\"content\":\"<p>Updated widget</p>\",\"title\":\"Hello widget\"}")
+            assert wup.status == 200 && p27_has(p27_body(wup), "Updated widget")
+            let wt = p27_body(p27_get(token.clone(), "/wp/v2/widget-types"))
+            assert p27_has(wt, "\"id\":\"block\"") && p27_has(wt, "\"id\":\"recent-posts\"")
+
+            // Fonts: seeded families plus create, update and font face storage.
+            let ff0 = p27_body(p27_get(token.clone(), "/wp/v2/font-families"))
+            assert p27_has(ff0.clone(), "Ipsum Sans") && p27_has(ff0, "Ipsum Serif")
+            let ffnew = p27_json(token.clone(), "POST", "/wp/v2/font-families", "{\"name\":\"Studio Mono\",\"slug\":\"studio-mono\",\"fontFamily\":\"ui-monospace, monospace\",\"categories\":[\"ipsum\"]}")
+            assert ffnew.status == 201
+            let ffb = p27_body(ffnew)
+            let ffid = p27_int_field(ffb, "\"id\":")
+            let ffup = p27_json(token.clone(), "PATCH", "/wp/v2/font-families/${ffid}", "{\"name\":\"Studio Mono 2\",\"fontFamily\":\"ui-monospace, monospace\"}")
+            assert ffup.status == 200 && p27_has(p27_body(ffup), "Studio Mono 2")
+            let face = p27_json(token.clone(), "POST", "/wp/v2/font-families/${ffid}/font-faces", "{\"src\":\"http://localhost/wp-content/fonts/studio.woff2\",\"fontWeight\":\"400\"}")
+            assert face.status == 201 && p27_has(p27_body(face), "studio.woff2")
+            let faces = p27_body(p27_get(token.clone(), "/wp/v2/font-families/${ffid}/font-faces"))
+            assert p27_has(faces, "studio.woff2")
+            let fc = p27_body(p27_get(token.clone(), "/wp/v2/font-collections"))
+            assert p27_has(fc, "\"slug\":\"ipsum\"")
+
+            // Patterns are real captured patterns, plus custom user blocks.
+            let pats = p27_body(p27_get(token.clone(), "/wp/v2/patterns"))
+            assert p27_has(pats.clone(), "\"name\":\"core/query-standard-posts\"")
+            assert p27_has(pats.clone(), "\"title\":\"Standard\"")
+            assert p27_index(pats.clone(), "ipsum/pattern-") < 0i64
+            let pdir = p27_body(p27_get(token.clone(), "/wp/v2/pattern-directory/patterns?search=standard"))
+            assert p27_has(pdir, "core/query-standard-posts")
+            let pcat = p27_json(token.clone(), "POST", "/wp/v2/wp_pattern_category", "{\"name\":\"Studio\",\"slug\":\"studio\"}")
+            assert pcat.status == 201 && p27_has(p27_body(pcat), "\"slug\":\"studio\"")
+            let bcat = p27_body(p27_get(token.clone(), "/wp/v2/block-patterns/categories"))
+            assert p27_has(bcat, "\"name\":\"studio\"")
+            let blk = p27_json(token.clone(), "POST", "/wp/v2/blocks", "{\"title\":\"My reusable block\",\"content\":\"<p>Reusable body</p>\"}")
+            assert blk.status == 201
+            let blkb = p27_body(blk)
+            assert p27_has(blkb.clone(), "Reusable body")
+            let blkid = p27_int_field(blkb, "\"id\":")
+            let blist = p27_body(p27_get(token.clone(), "/wp/v2/blocks"))
+            assert p27_has(blist, "My reusable block")
+            let bup = p27_json(token.clone(), "PATCH", "/wp/v2/blocks/${blkid}", "{\"title\":\"My reusable block\",\"content\":\"<p>Changed body</p>\"}")
+            assert bup.status == 200 && p27_has(p27_body(bup), "Changed body")
+
+            // Navigation menus stored as wp_navigation posts.
+            let navnew = p27_json(token.clone(), "POST", "/wp/v2/navigation", "{\"title\":\"Header nav\",\"content\":\"<!-- wp:navigation-link {\\\"label\\\":\\\"Home\\\"} /-->\"}")
+            assert navnew.status == 201
+            let navb = p27_body(navnew)
+            let navid = p27_int_field(navb, "\"id\":")
+            assert p27_has(navb, "Header nav")
+            let navlist = p27_body(p27_get(token.clone(), "/wp/v2/navigation"))
+            assert p27_has(navlist, "Header nav")
+            let navup = p27_json(token.clone(), "PATCH", "/wp/v2/navigation/${navid}", "{\"title\":\"Header nav 2\"}")
+            assert navup.status == 200 && p27_has(p27_body(navup), "Header nav 2")
+
+            // Icons, block types, directory, entity actions and fields.
+            let icons = p27_body(p27_get(token.clone(), "/wp/v2/icons"))
+            assert p27_has(icons.clone(), "\"dashicons\"") && p27_has(icons, "admin-post")
+            let icon_one = p27_body(p27_get(token.clone(), "/wp/v2/icons/dashicons/admin-post"))
+            assert p27_has(icon_one, "\"name\":\"dashicons-admin-post\"")
+            let icol = p27_body(p27_get(token.clone(), "/wp/v2/icon-collections"))
+            assert p27_has(icol, "\"slug\":\"dashicons\"")
+            let bt = p27_body(p27_get(token.clone(), "/wp/v2/block-types"))
+            assert p27_has(bt.clone(), "\"name\":\"core/paragraph\"")
+            let bt_one = p27_body(p27_get(token.clone(), "/wp/v2/block-types/core/paragraph"))
+            assert p27_has(bt_one, "\"title\":\"Paragraph\"")
+            let bd = p27_body(p27_get(token.clone(), "/wp/v2/block-directory/search?term=paragraph"))
+            assert p27_has(bd, "core/paragraph")
+            let ea = p27_body(p27_get(token.clone(), "/wp/v2/entity-actions/post"))
+            assert p27_has(ea, "\"name\":\"edit\"")
+            let ef = p27_body(p27_get(token.clone(), "/wp/v2/entity-fields/post"))
+            assert p27_has(ef, "\"title\"")
+
+            // Block editor helpers and abilities run.
+            let ud = p27_body(p27_get(token.clone(), "/wp-block-editor/v1/url-details?url=http://localhost/?p=1"))
+            assert p27_has(ud.clone(), "Hello world!") && p27_has(ud, "\"type\":\"post\"")
+            let udp = p27_body(p27_get(token.clone(), "/wp-block-editor/v1/url-details?url=http://localhost/?page_id=2"))
+            assert p27_has(udp.clone(), "Sample Page") && p27_has(udp, "\"type\":\"page\"")
+            let ex = p27_get(token.clone(), "/wp-block-editor/v1/export")
+            assert ex.status == 200
+            let exb = p27_body(ex)
+            assert p27_has(exb.clone(), "\"templates\":[") && p27_has(exb.clone(), "\"templateParts\":[") && p27_has(exb, "\"globalStyles\":")
+            let nf = p27_body(p27_get(token.clone(), "/wp-block-editor/v1/navigation-fallback"))
+            assert p27_has(nf, "wp:navigation-link")
+            let ab = p27_json(token.clone(), "POST", "/wp-abilities/v1/abilities/core/get-site-info/run", "{}")
+            assert ab.status == 200
+            assert p27_has(p27_body(ab.clone()), "Bloodpress Lab")
+            assert ab.status != 501
+            let run_missing = p27_json(token.clone(), "POST", "/wp-abilities/v1/abilities/core/nope/run", "{}")
+            assert run_missing.status == 404
+        }
+    }
+}
+
+test "m27 global styles save full captured payload and sync front" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp27g")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p27_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p27_login()
+            let gs0 = p27_body(p27_get(token.clone(), "/wp/v2/global-styles/ipsum"))
+            assert p27_has(gs0.clone(), "\"settings\":{") && p27_has(gs0, "\"styles\":{")
+            let payload = "{\"settings\":{\"color\":{\"palette\":[{\"slug\":\"accent\",\"color\":\"#aa0000\",\"name\":\"Accent\"}]},\"typography\":{\"fontSize\":\"19px\",\"fontFamily\":\"Georgia, serif\"},\"layout\":{\"contentSize\":\"720px\"}},\"styles\":{\"color\":{\"background\":\"#123456\",\"text\":\"#234567\"},\"elements\":{\"link\":{\"color\":{\"text\":\"#aa0000\"}}}}}"
+            let save = p27_json(token.clone(), "POST", "/wp/v2/global-styles/ipsum", payload)
+            assert save.status == 200
+            let saved = p27_body(save)
+            assert p27_has(saved.clone(), "\"settings\":{")
+            assert p27_has(saved.clone(), "\"layout\":{\"contentSize\":\"720px\"}")
+            assert p27_has(saved.clone(), "\"typography\":{\"fontSize\":\"19px\"")
+            assert p27_has(saved.clone(), "\"background\":\"#123456\"")
+            let got = p27_body(p27_get(token.clone(), "/wp/v2/global-styles/ipsum"))
+            assert p27_has(got.clone(), "\"contentSize\":\"720px\"") && p27_has(got, "\"background\":\"#123456\"")
+            let front = p27_body(http.call(.Get, "/", ""))
+            assert p27_has(front.clone(), "--bg:#123456")
+            assert p27_has(front.clone(), "--accent:#aa0000")
+            assert p27_has(front, "--font:Georgia, serif")
+        }
+    }
+}
+
+test "m27 oEmbed embed proxy and routes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp27o")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p27_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            // /providers stays 404 like the captured WordPress lab.
+            let prov = p27_get("", "/oembed/1.0/providers")
+            assert prov.status == 404
+            assert p27_has(p27_body(prov), "rest_no_route")
+            // Local post embed returns real post data in WordPress shape.
+            let emb = p27_get("", "/oembed/1.0/embed?url=http://127.0.0.1:8080/?p=1")
+            assert emb.status == 200
+            let eb = p27_body(emb)
+            assert p27_has(eb.clone(), "\"provider_name\":\"Bloodpress Lab\"")
+            assert p27_has(eb.clone(), "\"type\":\"rich\"")
+            assert p27_has(eb.clone(), "\"title\":\"Hello world!\"")
+            assert p27_has(eb.clone(), "wp-embedded-content")
+            assert p27_has(eb.clone(), "\"width\":600")
+            // Local page embed resolves its real title.
+            let embp = p27_get("", "/oembed/1.0/embed?url=http://127.0.0.1:8080/?page_id=2")
+            assert embp.status == 200
+            assert p27_has(p27_body(embp), "Sample Page")
+            // Pretty permalink also resolves.
+            let emb_pretty = p27_get("", "/oembed/1.0/embed?url=http://127.0.0.1:8080/hello-world/")
+            assert emb_pretty.status == 200
+            assert p27_has(p27_body(emb_pretty), "Hello world!")
+            // Missing url and unknown local url.
+            assert p27_get("", "/oembed/1.0/embed").status == 400
+            let bad = p27_get("", "/oembed/1.0/embed?url=http://127.0.0.1:8080/?p=99999")
+            assert bad.status == 404
+            assert p27_has(p27_body(bad), "oembed_invalid_url")
+            // Proxy: missing url 400; local real payload; YouTube and Vimeo provider data; unknown fallback.
+            assert p27_get("", "/oembed/1.0/proxy").status == 400
+            let proxy_local = p27_get("", "/oembed/1.0/proxy?url=http://127.0.0.1:8080/?p=1")
+            assert proxy_local.status == 200
+            assert p27_has(p27_body(proxy_local), "\"title\":\"Hello world!\"")
+            let yt = p27_get("", "/oembed/1.0/proxy?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            assert yt.status == 200
+            let ytb = p27_body(yt)
+            assert p27_has(ytb.clone(), "\"provider_name\":\"YouTube\"")
+            assert p27_has(ytb.clone(), "\"type\":\"video\"")
+            assert p27_has(ytb.clone(), "youtube.com/embed/dQw4w9WgXcQ")
+            let vm = p27_get("", "/oembed/1.0/proxy?url=https://vimeo.com/123456")
+            assert vm.status == 200
+            let vmb = p27_body(vm)
+            assert p27_has(vmb.clone(), "\"provider_name\":\"Vimeo\"")
+            assert p27_has(vmb, "player.vimeo.com/video/123456")
+            let unknown = p27_get("", "/oembed/1.0/proxy?url=http://example.test/")
+            assert unknown.status == 200
+            assert p27_has(p27_body(unknown), "\"version\":\"1.0\"")
+        }
+    }
+}
+
+test "m27 CORS headers and OPTIONS documents" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp27c")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p27_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            // Request with Origin reflects that origin and allows credentials.
+            let with_origin = http.call(.Get, "/index.php?rest_route=/wp/v2/posts", "Origin: http://example.test\r\n")
+            assert with_origin.status == 200
+            assert p27_hdr(with_origin.headers.clone(), "Access-Control-Allow-Origin") == "http://example.test"
+            assert p27_hdr(with_origin.headers.clone(), "Access-Control-Allow-Methods") == "POST, GET, OPTIONS, PUT, DELETE"
+            assert p27_hdr(with_origin.headers.clone(), "Access-Control-Allow-Credentials") == "true"
+            assert p27_has(p27_hdr(with_origin.headers.clone(), "Vary"), "Origin")
+            assert p27_has(p27_hdr(with_origin.headers.clone(), "Access-Control-Allow-Headers"), "X-WP-Nonce")
+            assert p27_has(p27_hdr(with_origin.headers.clone(), "Access-Control-Expose-Headers"), "X-WP-Total")
+            // No Origin on a normal GET: no wildcard allow-origin.
+            let no_origin = http.call(.Get, "/index.php?rest_route=/wp/v2/posts", "")
+            assert p27_hdr(no_origin.headers.clone(), "Access-Control-Allow-Origin") == ""
+            assert p27_has(p27_hdr(no_origin.headers, "Vary"), "Origin")
+            // OPTIONS with Origin reflects; OPTIONS without Origin keeps preflight fields and route args.
+            let opt_o = http.call(.Options, "/index.php?rest_route=/wp/v2/posts", "Origin: http://example.test\r\n")
+            assert opt_o.status == 200
+            assert p27_hdr(opt_o.headers, "Access-Control-Allow-Origin") == "http://example.test"
+            let opt = http.call(.Options, "/index.php?rest_route=/wp/v2/posts", "")
+            assert opt.status == 200
+            assert p27_hdr(opt.headers.clone(), "Access-Control-Allow-Origin") == "*"
+            assert p27_hdr(opt.headers.clone(), "Access-Control-Allow-Methods").len() > 0u64
+            assert p27_hdr(opt.headers, "Access-Control-Allow-Headers").len() > 0u64
+            // One OPTIONS document for a newly real route with derived args.
+            let om = http.call(.Options, "/index.php?rest_route=/wp/v2/menus", "")
+            assert om.status == 200
+            let omb = p27_body(om)
+            assert p27_has(omb.clone(), "\"namespace\":\"wp/v2\"")
+            assert p27_has(omb.clone(), "\"methods\":[\"GET\",\"POST\"]")
+            assert p27_has(omb.clone(), "\"args\":{")
+            assert p27_has(omb.clone(), "\"name\":{")
+            assert p27_has(omb.clone(), "\"slug\":{")
+            assert p27_has(omb, "\"auto_add\":{")
+            let oe = http.call(.Options, "/index.php?rest_route=/oembed/1.0/embed", "")
+            assert oe.status == 200
+            let oeb = p27_body(oe)
+            assert p27_has(oeb.clone(), "\"url\":{") && p27_has(oeb.clone(), "\"maxwidth\":{")
+            // Route without derived args still documents methods and an empty args object.
+            let ox = http.call(.Options, "/index.php?rest_route=/wp-block-editor/v1/export", "")
+            assert ox.status == 200
+            let oxb = p27_body(ox)
+            assert p27_has(oxb.clone(), "\"methods\":[\"GET\"]")
+            assert p27_has(oxb, "\"args\":{}")
+        }
+    }
+}
+
+fn p27_hdr(headers: str, name: str) -> str {
+    let lname = std.text.ascii_lower_str(name)
+    for line in headers.lines() {
+        let l = line.trim()
+        if std.text.ascii_lower_str(l.clone()).starts_with("${lname}:") {
+            return l[name.len() + 1u64..].trim().clone()
+        }
+    }
+    ""
+}
+
+fn p27_int_field(body: str, key: str) -> i64 {
+    match try body.find(key.clone()) {
+        .Ok(k) => {
+            let rest = body[k + key.len()..].clone()
+            let digits = ""
+            for i in 0..rest.len() {
+                let b = rest.byte(i)
+                if b >= 48u8 && b <= 57u8 { digits.push(std.text.from_utf8_slice([b]) ?? "") } else { break }
+            }
+            parse_uint(digits)
+        }
+        .Err(_) => 0i64,
+    }
+}
+
+fn p27_str_field(body: str, key: str) -> str {
+    match try body.find(key.clone()) {
+        .Ok(k) => {
+            let rest = body[k + key.len()..].clone()
+            let out = ""
+            for i in 0..rest.len() {
+                let b = rest.byte(i)
+                if b == 34u8 || b == 44u8 || b == 125u8 { break }
+                out.push(std.text.from_utf8_slice([b]) ?? "")
+            }
+            out
+        }
+        .Err(_) => "",
+    }
+}

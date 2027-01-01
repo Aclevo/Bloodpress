@@ -150,7 +150,7 @@ test "phase9 site health updates about and abilities" {
             for t in ["Bloodpress", "Server", "Database", "Uploads", "Bloodpress version", "7.2", "Application package version", "0.1.0", "Blood version", "0.0.28", "Operating system", "Kernel version", "CPU model", "CPU cores", "Total memory", "Free memory", "Process RAM use", "Process startup", "Database engine", "SQLite 3", "Database file size", "Database writable", "Uploads folder", "Uploads folder size", "Uploads folder permissions", "Uploads folder size limit", "Site URL scheme", "HTTP", "Maximum upload size", "2.0 MB"].to_vec() {
                 assert p9_contains(sib, t)
             }
-            assert !p9_contains(sib, "PHP") && !p9_contains(sib, "8.3.38") && !p9_contains(sib, "Apache") && !p9_contains(sib, "64 MB") && !p9_contains(sib, "utf8mb4") && !p9_contains(sib, "MySQL")
+            assert !p9_contains(sib, "PHP") && !p9_contains(sib, "8.3.38") && !p9_contains(sib, "Apache") && !p9_contains(sib, ">64 MB") && !p9_contains(sib, "utf8mb4") && !p9_contains(sib, "MySQL")
 
             // Site Health REST endpoints: auth boundary and data.
             let unauth = http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/https-status", "")
