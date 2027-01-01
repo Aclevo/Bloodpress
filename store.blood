@@ -215,6 +215,160 @@ pub fn format_date_display(utc: str) -> str {
     "${name} ${d}, ${y}"
 }
 
+pub struct DateDisplay {
+    pub timezone: str,
+    pub date_format: str,
+    pub time_format: str,
+}
+
+pub struct AvatarCfg {
+    pub show_avatars: str,
+    pub avatar_default: str,
+    pub avatar_rating: str,
+}
+
+const MONTHS_SHORT: [str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+]
+
+const WEEKDAYS: [str; 7] = [
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+]
+
+const WEEKDAYS_SHORT: [str; 7] = [
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+]
+
+// Offset from UTC in minutes for the timezone option values written by the
+// settings form (UTC+HH:MM). Common IANA names are mapped as a fallback guess.
+pub fn timezone_offset_minutes(tz: str) -> i64 {
+    let t = tz.trim()
+    if t.len() == 0u64 || t == "UTC" || t == "GMT" {
+        return 0i64
+    }
+    if t == "America/New_York" { return -300i64 }
+    if t == "America/Chicago" { return -360i64 }
+    if t == "America/Denver" { return -420i64 }
+    if t == "America/Los_Angeles" { return -480i64 }
+    if t == "Europe/London" { return 0i64 }
+    if t == "Europe/Berlin" || t == "Europe/Paris" { return 60i64 }
+    if t == "Asia/Kolkata" { return 330i64 }
+    if t == "Asia/Tokyo" { return 540i64 }
+    if t == "Australia/Sydney" { return 600i64 }
+    if t.starts_with("UTC") || t.starts_with("GMT") {
+        let rest = if t.starts_with("UTC") { t[3..].clone() } else { t[3..].clone() }
+        if rest.len() == 0u64 { return 0i64 }
+        let sign = if rest.starts_with("-") { -1i64 } else { 1i64 }
+        let body = if rest.starts_with("+") || rest.starts_with("-") { rest[1..].clone() } else { rest.clone() }
+        let parts = body.split(":")
+        let hh = if parts.len() > 0u64 { parse_uint(parts[0]) } else { 0i64 }
+        let mm = if parts.len() > 1u64 { parse_uint(parts[1]) } else { 0i64 }
+        return sign * (hh * 60i64 + mm)
+    }
+    0i64
+}
+
+fn format_php_date(
+    y_in: i64,
+    m_in: i64,
+    d_in: i64,
+    h_in: i64,
+    mi_in: i64,
+    s_in: i64,
+    day_index: i64,
+    fmt_in: str,
+) -> str {
+    let fmt = if fmt_in.len() == 0u64 { "F j, Y" } else { fmt_in.clone() }
+    let out: str = ""
+    let i = 0u64
+    while i < fmt.len() {
+        let b = fmt.byte(i)
+        if b == 92u8 && i + 1u64 < fmt.len() {
+            out.push(fmt[i + 1u64..i + 2u64].clone())
+            i = i + 2u64
+            continue
+        }
+        let tok = fmt[i..i + 1u64].clone()
+        if tok == "F" {
+            out.push(if m_in >= 1i64 && m_in <= 12i64 { MONTHS[(m_in - 1i64).to_u64()] } else { "" })
+        } else if tok == "M" {
+            out.push(if m_in >= 1i64 && m_in <= 12i64 { MONTHS_SHORT[(m_in - 1i64).to_u64()] } else { "" })
+        } else if tok == "m" {
+            out.push(two(m_in))
+        } else if tok == "n" {
+            out.push("${m_in}")
+        } else if tok == "d" {
+            out.push(two(d_in))
+        } else if tok == "j" {
+            out.push("${d_in}")
+        } else if tok == "Y" {
+            out.push("${y_in}")
+        } else if tok == "y" {
+            out.push(two(y_in % 100i64))
+        } else if tok == "l" {
+            out.push(WEEKDAYS[day_index.to_u64()])
+        } else if tok == "D" {
+            out.push(WEEKDAYS_SHORT[day_index.to_u64()])
+        } else if tok == "H" {
+            out.push(two(h_in))
+        } else if tok == "G" {
+            out.push("${h_in}")
+        } else if tok == "h" {
+            let hh = h_in % 12i64
+            out.push(two(if hh == 0i64 { 12i64 } else { hh }))
+        } else if tok == "g" {
+            let hh = h_in % 12i64
+            out.push("${if hh == 0i64 { 12i64 } else { hh }}")
+        } else if tok == "i" {
+            out.push(two(mi_in))
+        } else if tok == "s" {
+            out.push(two(s_in))
+        } else if tok == "a" {
+            out.push(if h_in < 12i64 { "am" } else { "pm" })
+        } else if tok == "A" {
+            out.push(if h_in < 12i64 { "AM" } else { "PM" })
+        } else {
+            out.push(tok)
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn format_datetime_display(utc: str, timezone: str, date_format: str, time_format: str) -> str {
+    if utc.len() < 16u64 {
+        return utc.clone()
+    }
+    let y = parse_uint(utc[0..4])
+    let m = parse_uint(utc[5..7])
+    let d = parse_uint(utc[8..10])
+    let h = parse_uint(utc[11..13])
+    let mi = parse_uint(utc[14..16])
+    let s = if utc.len() >= 19u64 { parse_uint(utc[17..19]) } else { 0i64 }
+    let offset = timezone_offset_minutes(timezone)
+    let total = days_from_civil(y, m, d) * 1440i64 + h * 60i64 + mi + offset
+    let mut_days = total / 1440i64
+    let mut_rem = total - mut_days * 1440i64
+    if mut_rem < 0i64 {
+        mut_rem = mut_rem + 1440i64
+        mut_days = mut_days - 1i64
+    }
+    let hh = mut_rem / 60i64
+    let mm = mut_rem - hh * 60i64
+    let (ay, am, ad) = civil_from_days(mut_days)
+    let mut_day_index = (mut_days + 4i64) % 7i64
+    if mut_day_index < 0i64 { mut_day_index = mut_day_index + 7i64 }
+    let df = if date_format.len() == 0u64 { "F j, Y" } else { date_format }
+    let tf = if time_format.len() == 0u64 { "g:i a" } else { time_format }
+    let dpart = format_php_date(ay, am, ad, hh, mm, s, mut_day_index, df.clone())
+    if offset == 0i64 && df == "F j, Y" {
+        dpart = format_date_display(utc)
+    }
+    let tpart = format_php_date(ay, am, ad, hh, mm, s, mut_day_index, tf.clone())
+    "${dpart} at ${tpart}"
+}
+
 pub fn date_input_value(utc: str) -> str {
     if utc.len() >= 16 {
         let d = utc[0..10].clone()
@@ -1627,6 +1781,28 @@ pub fn is_valid_url(s: str) -> bool {
     t.len() > prefix
 }
 
+pub fn count_comment_links(content: str) -> i64 {
+    let s = std.text.ascii_lower_str(content)
+    let n = 0i64
+    let i = 0u64
+    while i < s.len() {
+        let rest = s[i..]
+        if rest.starts_with("http://") || rest.starts_with("https://") {
+            n = n + 1i64
+            i = i + 7u64
+            continue
+        }
+        if rest.starts_with("www.") {
+            let prev_ok = if i >= 3u64 { s[i - 3u64..i] != "://" } else { true }
+            if prev_ok { n = n + 1i64 }
+            i = i + 4u64
+            continue
+        }
+        i = i + 1u64
+    }
+    n
+}
+
 pub fn nonce(action: str, user_id: i64) -> str {
     let data = "${action}|${user_id}|bloodpress-nonce"
     let digest = std.crypto.blake2b_512(std.bytes.of_str(data))
@@ -1803,17 +1979,20 @@ pub fn role_can(role: str, cap: str) -> bool {
     if cap == "dashboard" || cap == "profile" {
         return role == "administrator" || role == "editor" || role == "author" || role == "contributor" || role == "subscriber"
     }
-    if cap == "edit_posts" {
+    if cap == "edit_posts" || cap == "delete_posts" {
+        return role == "administrator" || role == "editor" || role == "author" || role == "contributor"
+    }
+    if cap == "publish_posts" || cap == "edit_published_posts" {
+        return role == "administrator" || role == "editor" || role == "author"
+    }
+    if cap == "edit_others_posts" || cap == "manage_categories" || cap == "moderate_comments" || cap == "edit_pages" {
         return role == "administrator" || role == "editor"
     }
-    if cap == "manage_categories" {
-        return role == "administrator" || role == "editor"
+    if cap == "upload_files" {
+        return role == "administrator" || role == "editor" || role == "author"
     }
-    if cap == "manage_options" || cap == "list_users" || cap == "manage_plugins" || cap == "manage_comments" || cap == "upload_files" || cap == "import" || cap == "export" {
+    if cap == "manage_options" || cap == "list_users" || cap == "manage_plugins" || cap == "manage_comments" || cap == "import" || cap == "export" {
         return role == "administrator"
-    }
-    if cap == "moderate_comments" {
-        return role == "administrator" || role == "editor"
     }
     false
 }

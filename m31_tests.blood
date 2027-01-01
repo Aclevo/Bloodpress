@@ -1,0 +1,583 @@
+namespace bloodpress
+
+fn m31_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn m31_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn m31_has(hay: str, needle: str) -> bool {
+    m31_index(hay, needle) >= 0i64
+}
+
+fn m31_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn m31_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(m31_enc(kv.0))
+                out.push("=")
+                out.push(m31_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn m31_cookie(headers: str, token: str) -> str {
+    "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+}
+
+fn m31_login(user: str, pass: str) -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", m31_form([("log", user.clone()), ("pwd", pass.clone())]))
+    assert r.status == 302
+    let marker = "${session_cookie_name(DEFAULT_SITEURL)}="
+    let idx = match try r.headers.find(marker) {
+        .Ok(i) => i,
+        .Err(_) => return "",
+    }
+    let at = idx + marker.len()
+    let out = ""
+    loop {
+        if at >= r.headers.len() { break }
+        let b: u8 = r.headers.byte(at)
+        if b == 59u8 || b == 13u8 || b == 10u8 { break }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+        at += 1u64
+    }
+    out
+}
+
+fn m31_post_id_from_location(loc: str) -> i64 {
+    let marker = "post="
+    match try loc.find(marker) {
+        .Ok(k) => {
+            let rest = loc[k + marker.len()..]
+            let out = ""
+            for i in 0..rest.len() {
+                let b = rest.byte(i)
+                if b >= 48u8 && b <= 57u8 {
+                    out.push(std.text.from_utf8_slice([b]) ?? "")
+                } else {
+                    break
+                }
+            }
+            parse_uint(out)
+        }
+        .Err(_) => 0i64,
+    }
+}
+
+fn m31_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+    let _ = create_user(mut db, "ed1", "ed1@example.test", "edpass1", "Ed Editor", "editor", "", "", "", "")?
+    let _ = create_user(mut db, "au1", "au1@example.test", "aupass1", "Au Author", "author", "", "", "", "")?
+    let _ = create_user(mut db, "co1", "co1@example.test", "copass1", "Co Contributor", "contributor", "", "", "", "")?
+    let _ = create_user(mut db, "sub1", "sub1@example.test", "subpass1", "Sub Subscriber", "subscriber", "", "", "", "")?
+}
+
+fn m31_refusal(r: http.Response, who: str, path: str) {
+    if r.status != 403 { dbg("m31 refusal failed: ${who} ${path} status=${r.status}") }
+    assert r.status == 403
+    let b = m31_body(r.clone())
+    assert m31_index(b, "<title>Bloodpress › Error</title>") >= 0i64
+    assert m31_index(b, "Sorry, you are not allowed to access this page.") >= 0i64
+    let _ = who
+    let _ = path
+}
+
+fn m31_create_post(cookie: str, user_id: i64, title: str, content: str, status: str, date: str, post_type: str) -> i64 needs { http.App } {
+    let body = m31_form([
+        ("action", "editpost"),
+        ("_wpnonce", nonce("post_action", user_id)),
+        ("post_id", "0"),
+        ("post_type", post_type.clone()),
+        ("post_title", title.clone()),
+        ("post_content", content.clone()),
+        ("post_name", ""),
+        ("post_status", status.clone()),
+        ("post_date", date.clone()),
+        ("post_category", "1"),
+        ("tags", ""),
+        ("post_format", "standard"),
+        ("post_password", ""),
+        ("post_parent", "0"),
+        ("menu_order", "0"),
+        ("page_template", "default"),
+    ])
+    let r = http.call(.Post, "/wp-admin/post.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", body)
+    assert r.status == 302
+    match r.header("Location") {
+        .Some(loc) => m31_post_id_from_location(loc),
+        .None => 0i64,
+    }
+}
+
+fn m31_save_general(cookie: str, tz: str, df: str, tf: str) needs { http.App } {
+    let body = m31_form([
+        ("option_page", "general"),
+        ("action", "update"),
+        ("_wpnonce", nonce("options-general", 1i64)),
+        ("_wp_http_referer", "/wp-admin/options-general.php"),
+        ("blogname", "Bloodpress Lab"),
+        ("blogdescription", ""),
+        ("siteurl", DEFAULT_SITEURL),
+        ("home", DEFAULT_SITEURL),
+        ("new_admin_email", "admin@example.test"),
+        ("default_role", "subscriber"),
+        ("WPLANG", ""),
+        ("timezone_string", tz.clone()),
+        ("date_format", df.clone()),
+        ("time_format", tf.clone()),
+        ("start_of_week", "1"),
+    ])
+    let r = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", body)
+    assert r.status == 302
+}
+
+fn m31_save_discussion(
+    cookie: str,
+    moderation: str,
+    prev_approved: str,
+    mod_keys: str,
+    disallowed_keys: str,
+    max_links: str,
+    show_avatars: str,
+    avatar_default: str,
+    avatar_rating: str,
+) needs { http.App } {
+    let body = m31_form([
+        ("option_page", "discussion"),
+        ("_wpnonce", nonce("options-discussion", 1i64)),
+        ("default_pingback_flag", "1"),
+        ("default_ping_status", "open"),
+        ("default_comment_status", "open"),
+        ("require_name_email", "1"),
+        ("show_comments_cookies_opt_in", "1"),
+        ("thread_comments", "1"),
+        ("thread_comments_depth", "5"),
+        ("comments_notify", "1"),
+        ("moderation_notify", "1"),
+        ("wp_notes_notify", "1"),
+        ("comment_previously_approved", prev_approved.clone()),
+        ("show_avatars", show_avatars.clone()),
+        ("close_comments_for_old_posts", "0"),
+        ("close_comments_days_old", "14"),
+        ("comment_registration", "0"),
+        ("page_comments", "0"),
+        ("comments_per_page", "50"),
+        ("default_comments_page", "newest"),
+        ("comment_order", "asc"),
+        ("comment_moderation", moderation.clone()),
+        ("comment_max_links", max_links.clone()),
+        ("moderation_keys", mod_keys.clone()),
+        ("disallowed_keys", disallowed_keys.clone()),
+        ("avatar_rating", avatar_rating.clone()),
+        ("avatar_default", avatar_default.clone()),
+    ])
+    let r = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", body)
+    assert r.status == 302
+}
+
+test "m31 node: role access matrix and post ownership" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp31a")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m31_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let admin_tok = m31_login("admin", "admin123")
+            let ed_tok = m31_login("ed1", "edpass1")
+            let au_tok = m31_login("au1", "aupass1")
+            let co_tok = m31_login("co1", "copass1")
+            let sub_tok = m31_login("sub1", "subpass1")
+            let admin_c = m31_cookie("", admin_tok)
+            let ed_c = m31_cookie("", ed_tok)
+            let au_c = m31_cookie("", au_tok)
+            let co_c = m31_cookie("", co_tok)
+            let sub_c = m31_cookie("", sub_tok)
+
+            // Screens every role may reach.
+            for c in [admin_c.clone(), ed_c.clone(), au_c.clone(), co_c.clone(), sub_c.clone()].to_vec() {
+                assert http.call(.Get, "/wp-admin/", c.clone()).status == 200
+                assert http.call(.Get, "/wp-admin/profile.php", c.clone()).status == 200
+            }
+            let edit_roles = [admin_c.clone(), ed_c.clone(), au_c.clone(), co_c.clone()].to_vec()
+            for c in edit_roles {
+                assert http.call(.Get, "/wp-admin/edit.php", c.clone()).status == 200
+                assert http.call(.Get, "/wp-admin/post-new.php", c.clone()).status == 200
+            }
+            m31_refusal(http.call(.Get, "/wp-admin/edit.php", sub_c.clone()), "subscriber", "/wp-admin/edit.php")
+            m31_refusal(http.call(.Get, "/wp-admin/post-new.php", sub_c.clone()), "subscriber", "/wp-admin/post-new.php")
+
+            // Pages are only for administrator and editor.
+            assert http.call(.Get, "/wp-admin/edit.php?post_type=page", admin_c.clone()).status == 200
+            assert http.call(.Get, "/wp-admin/edit.php?post_type=page", ed_c.clone()).status == 200
+            m31_refusal(http.call(.Get, "/wp-admin/edit.php?post_type=page", au_c.clone()), "author", "pages")
+            m31_refusal(http.call(.Get, "/wp-admin/post-new.php?post_type=page", co_c.clone()), "contributor", "page-new")
+
+            // Comments and categories are for administrator and editor.
+            for c in [admin_c.clone(), ed_c.clone()].to_vec() {
+                assert http.call(.Get, "/wp-admin/edit-comments.php", c.clone()).status == 200
+                assert http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=category", c.clone()).status == 200
+            }
+            for c in [au_c.clone(), co_c.clone(), sub_c.clone()].to_vec() {
+                m31_refusal(http.call(.Get, "/wp-admin/edit-comments.php", c.clone()), "role", "comments")
+                m31_refusal(http.call(.Get, "/wp-admin/edit-tags.php?taxonomy=category", c.clone()), "role", "categories")
+            }
+
+            // Media upload is for administrator, editor and author.
+            for c in [admin_c.clone(), ed_c.clone(), au_c.clone()].to_vec() {
+                assert http.call(.Get, "/wp-admin/upload.php", c.clone()).status == 200
+            }
+            for c in [co_c.clone(), sub_c.clone()].to_vec() {
+                m31_refusal(http.call(.Get, "/wp-admin/upload.php", c.clone()), "role", "upload")
+            }
+
+            // Settings, plugins, themes, users, tools and editors refuse every non-admin role.
+            let admin_only = [
+                "/wp-admin/options-general.php",
+                "/wp-admin/options-writing.php",
+                "/wp-admin/options-reading.php",
+                "/wp-admin/options-discussion.php",
+                "/wp-admin/options-media.php",
+                "/wp-admin/options-permalink.php",
+                "/wp-admin/options-privacy.php",
+                "/wp-admin/options-connectors.php",
+                "/wp-admin/options.php",
+                "/wp-admin/plugins.php",
+                "/wp-admin/plugin-install.php",
+                "/wp-admin/plugin-editor.php",
+                "/wp-admin/themes.php",
+                "/wp-admin/theme-install.php",
+                "/wp-admin/theme-editor.php",
+                "/wp-admin/font-library.php",
+                "/wp-admin/widgets.php",
+                "/wp-admin/nav-menus.php",
+                "/wp-admin/users.php",
+                "/wp-admin/user-new.php",
+                "/wp-admin/tools.php",
+                "/wp-admin/import.php",
+                "/wp-admin/export.php",
+                "/wp-admin/export-personal-data.php",
+                "/wp-admin/erase-personal-data.php",
+                "/wp-admin/site-health.php",
+                "/wp-admin/update-core.php",
+                "/wp-admin/about.php",
+                "/wp-admin/site-editor.php",
+            ].to_vec()
+            for i in 0..admin_only.len() {
+                let p = admin_only[i].clone()
+                let admin_r = http.call(.Get, p, admin_c)
+                if p == "/wp-admin/options.php" {
+                    assert admin_r.status == 302
+                } else if p == "/wp-admin/widgets.php" || p == "/wp-admin/nav-menus.php" {
+                    assert admin_r.status == 500
+                } else {
+                    if admin_r.status != 200 { dbg("admin screen ${p} status=${admin_r.status}") }
+                    assert admin_r.status == 200
+                }
+                m31_refusal(http.call(.Get, p, ed_c), "editor", p)
+                m31_refusal(http.call(.Get, p, au_c), "author", p)
+                m31_refusal(http.call(.Get, p, co_c), "contributor", p)
+                m31_refusal(http.call(.Get, p, sub_c), "subscriber", p)
+            }
+            m31_refusal(http.call(.Get, "/wp-admin/comment.php?c=1", au_c.clone()), "author", "comment.php")
+
+            // Contributor writes a draft, but cannot publish.
+            let co_draft = m31_create_post(co_c.clone(), 4i64, "Contributor Draft", "Draft body", "draft", "2026-12-10T10:00", "post")
+            assert co_draft > 0i64
+            let co_pub = m31_create_post(co_c.clone(), 4i64, "Contributor Publish Try", "Publish body", "publish", "2026-12-10T11:00", "post")
+            assert co_pub > 0i64
+            let co_pub_edit = m31_body(http.call(.Get, "/wp-admin/post.php?post=${co_pub}&action=edit", co_c.clone()))
+            assert m31_index(co_pub_edit, "Pending") >= 0i64
+            let co_pub_front = http.call(.Get, "/?p=${co_pub}")
+            assert co_pub_front.status == 404
+
+            // Contributor cannot edit the administrator's post.
+            m31_refusal(http.call(.Get, "/wp-admin/post.php?post=1&action=edit", co_c.clone()), "contributor", "post 1")
+
+            // Author publishes own post and sees it on the front.
+            let au_post = m31_create_post(au_c.clone(), 3i64, "Author Published Post", "Author published body", "publish", "2026-12-11T10:00", "post")
+            assert au_post > 0i64
+            let au_front = http.call(.Get, "/?p=${au_post}")
+            assert au_front.status == 200
+            assert m31_index(m31_body(au_front), "Author Published Post") >= 0i64
+            // Author cannot edit or trash another user's post.
+            m31_refusal(http.call(.Get, "/wp-admin/post.php?post=1&action=edit", au_c.clone()), "author", "post 1")
+            let au_save_other = m31_form([
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 3i64)), ("post_id", "1"),
+                ("post_type", "post"), ("post_title", "Hijacked"), ("post_content", "Hijacked body"),
+                ("post_status", "publish"), ("post_date", "2026-12-12T10:00"),
+            ])
+            m31_refusal(http.call(.Post, "/wp-admin/post.php", "${au_c}Content-Type: application/x-www-form-urlencoded\r\n", au_save_other), "author", "save post 1")
+
+            // Editor can edit another user's post.
+            let ed_edit = http.call(.Get, "/wp-admin/post.php?post=1&action=edit", ed_c.clone())
+            assert ed_edit.status == 200
+            let ed_save = m31_form([
+                ("action", "editpost"), ("_wpnonce", nonce("post_action", 2i64)), ("post_id", "1"),
+                ("post_type", "post"), ("post_title", "Hello world!"), ("post_content", "Edited by editor body"),
+                ("post_status", "publish"), ("post_date", "2026-12-12T10:00"), ("post_category", "1"),
+            ])
+            let ed_save_r = http.call(.Post, "/wp-admin/post.php", "${ed_c}Content-Type: application/x-www-form-urlencoded\r\n", ed_save)
+            assert ed_save_r.status == 302
+            assert m31_index(m31_body(http.call(.Get, "/?p=1")), "Edited by editor body") >= 0i64
+
+            // REST capability checks.
+            let co_rest_create = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", m31_rest_hdr(co_c.clone(), 4i64), "{\"title\":\"REST Contrib Draft\",\"content\":\"x\",\"status\":\"draft\"}")
+            assert co_rest_create.status == 201
+            let co_rest_pub = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", m31_rest_hdr(co_c.clone(), 4i64), "{\"title\":\"REST Contrib Pub\",\"content\":\"x\",\"status\":\"publish\"}")
+            assert co_rest_pub.status == 403
+            assert m31_index(m31_body(co_rest_pub), "rest_cannot_publish") >= 0i64
+            let au_rest_pub = http.call(.Post, "/index.php?rest_route=/wp/v2/posts", m31_rest_hdr(au_c.clone(), 3i64), "{\"title\":\"REST Author Pub\",\"content\":\"x\",\"status\":\"publish\"}")
+            assert au_rest_pub.status == 201
+            let au_rest_edit_other = http.call(.Put, "/index.php?rest_route=/wp/v2/posts/1", m31_rest_hdr(au_c.clone(), 3i64), "{\"title\":\"Nope\"}")
+            assert au_rest_edit_other.status == 403
+            let ed_rest_edit_other = http.call(.Put, "/index.php?rest_route=/wp/v2/posts/1", m31_rest_hdr(ed_c.clone(), 2i64), "{\"title\":\"Hello world!\"}")
+            assert ed_rest_edit_other.status == 200
+            let ed_rest_settings = http.call(.Get, "/index.php?rest_route=/wp/v2/settings", m31_rest_hdr(ed_c.clone(), 2i64))
+            assert ed_rest_settings.status == 403
+            let au_rest_create_user = http.call(.Post, "/index.php?rest_route=/wp/v2/users", m31_rest_hdr(au_c.clone(), 3i64), "{\"username\":\"bad\",\"email\":\"bad@example.test\",\"password\":\"badpass1\"}")
+            assert au_rest_create_user.status == 403
+            let co_rest_media = http.call(.Post, "/index.php?rest_route=/wp/v2/media", m31_rest_hdr(co_c.clone(), 4i64), "{}")
+            assert co_rest_media.status == 403
+        }
+    }
+}
+
+fn m31_rest_hdr(cookie: str, uid: i64) -> str {
+    "${cookie}Content-Type: application/json\r\nX-WP-Nonce: ${nonce("wp_rest", uid)}\r\n"
+}
+
+fn m31_save_reading(cookie: str, show_on_front: str, page_on_front: str, page_for_posts: str, ppp: str, ppr: str, excerpt: str) needs { http.App } {
+    let body = m31_form([
+        ("option_page", "reading"),
+        ("action", "update"),
+        ("_wpnonce", nonce("options-reading", 1i64)),
+        ("show_on_front", show_on_front.clone()),
+        ("page_on_front", page_on_front.clone()),
+        ("page_for_posts", page_for_posts.clone()),
+        ("posts_per_page", ppp.clone()),
+        ("posts_per_rss", ppr.clone()),
+        ("rss_use_excerpt", excerpt.clone()),
+        ("blog_public", "1"),
+    ])
+    let r = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", body)
+    assert r.status == 302
+}
+
+test "m31 node: reading settings static front page and feed excerpt" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp31b")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m31_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let admin_tok = m31_login("admin", "admin123")
+            let admin_c = m31_cookie("", admin_tok)
+            let front_id = m31_create_post(admin_c.clone(), 1i64, "M31 Front Page", "M31 static front body", "publish", "2026-12-01T10:00", "page")
+            assert front_id > 0i64
+            let long_body = "FeedFullStart word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word FeedFullEnd"
+            let feed_post = m31_create_post(admin_c.clone(), 1i64, "M31 Feed Probe", long_body, "publish", "2026-12-02T10:00", "post")
+            assert feed_post > 0i64
+
+            // Static front page shows that page on / and ?page_id= still works.
+            m31_save_reading(admin_c.clone(), "page", "${front_id}", "0", "10", "10", "0")
+            let home = http.call(.Get, "/")
+            assert home.status == 200
+            let hb = m31_body(home)
+            assert m31_index(hb, "M31 Front Page") >= 0i64
+            assert m31_index(hb, "M31 static front body") >= 0i64
+            assert m31_index(hb, "Hello world!") < 0i64
+            let page_hit = http.call(.Get, "/?page_id=${front_id}")
+            assert page_hit.status == 200
+            assert m31_index(m31_body(page_hit), "M31 static front body") >= 0i64
+            let post_hit = http.call(.Get, "/?p=1")
+            assert post_hit.status == 200 && m31_index(m31_body(post_hit), "Hello world!") >= 0i64
+
+            // Feed excerpt setting changes feed items from full text to a truncated excerpt.
+            m31_save_reading(admin_c.clone(), "posts", "0", "0", "10", "10", "0")
+            let full_feed = m31_body(http.call(.Get, "/?feed=rss2"))
+            assert m31_index(full_feed, "FeedFullStart") >= 0i64
+            assert m31_index(full_feed, "FeedFullEnd") >= 0i64
+            assert m31_index(full_feed, "…") < 0i64
+            m31_save_reading(admin_c.clone(), "posts", "0", "0", "10", "10", "1")
+            let exc_feed = m31_body(http.call(.Get, "/?feed=rss2"))
+            assert m31_index(exc_feed, "FeedFullStart") >= 0i64
+            assert m31_index(exc_feed, "FeedFullEnd") < 0i64
+            assert m31_index(exc_feed, "…") >= 0i64
+            let atom_exc = m31_body(http.call(.Get, "/?feed=atom"))
+            assert m31_index(atom_exc, "FeedFullStart") >= 0i64
+            assert m31_index(atom_exc, "FeedFullEnd") < 0i64
+        }
+    }
+}
+
+test "m31 node: timezone and custom date and time formats in admin and front" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp31c")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m31_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let admin_tok = m31_login("admin", "admin123")
+            let admin_c = m31_cookie("", admin_tok)
+            let pid = m31_create_post(admin_c.clone(), 1i64, "M31 Date Probe", "Date body", "publish", "2026-12-15T10:00", "post")
+            assert pid > 0i64
+
+            m31_save_general(admin_c.clone(), "UTC+0", "F j, Y", "g:i a")
+            let front0 = m31_body(http.call(.Get, "/?p=${pid}"))
+            assert m31_index(front0, "December 15, 2026 at 10:00 am") >= 0i64
+            let admin0 = m31_body(http.call(.Get, "/wp-admin/edit.php", admin_c.clone()))
+            assert m31_index(admin0, "December 15, 2026 at 10:00 am") >= 0i64
+
+            m31_save_general(admin_c.clone(), "UTC+02:00", "Y-m-d", "H:i")
+            let front2 = m31_body(http.call(.Get, "/?p=${pid}"))
+            assert m31_index(front2, "2026-12-15 at 12:00") >= 0i64
+            assert m31_index(front2, "December 15, 2026") < 0i64
+            let admin2 = m31_body(http.call(.Get, "/wp-admin/edit.php", admin_c.clone()))
+            assert m31_index(admin2, "2026-12-15 at 12:00") >= 0i64
+
+            // A negative offset that crosses midnight changes the displayed day.
+            m31_save_general(admin_c.clone(), "UTC-12:00", "Y-m-d", "H:i")
+            let front3 = m31_body(http.call(.Get, "/?p=${pid}"))
+            assert m31_index(front3, "2026-12-14 at 22:00") >= 0i64
+            let admin3 = m31_body(http.call(.Get, "/wp-admin/edit.php", admin_c.clone()))
+            assert m31_index(admin3, "2026-12-14 at 22:00") >= 0i64
+
+            // Custom literals and weekday tokens work.
+            m31_save_general(admin_c.clone(), "UTC+0", "D, d M Y", "H:i")
+            let front4 = m31_body(http.call(.Get, "/?p=${pid}"))
+            assert m31_index(front4, "Tue, 15 Dec 2026 at 10:00") >= 0i64
+        }
+    }
+}
+
+test "m31 node: discussion moderation rules pending count and avatars" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp31d")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m31_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let admin_tok = m31_login("admin", "admin123")
+            let admin_c = m31_cookie("", admin_tok)
+            let sub_tok = m31_login("sub1", "subpass1")
+            let sub_c = m31_cookie("", sub_tok)
+            let post_hdrs = "Content-Type: application/x-www-form-urlencoded\r\n"
+
+            m31_save_discussion(admin_c.clone(), "0", "0", "holdword", "bannedword", "2", "1", "mystery", "G")
+            // Moderation keyword holds the comment and increments the pending count.
+            let held = http.call(.Post, "/wp-comments-post.php", "${sub_c}${post_hdrs}", m31_form([
+                ("comment", "This mentions holdword once"), ("author", "Sub"), ("email", "sub1@example.test"),
+                ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert held.status == 302
+            match held.header("Location") {
+                .Some(loc) => assert loc.starts_with("http://localhost/?p=1&unapproved="),
+                .None => assert false,
+            }
+            let c1 = m31_body(http.call(.Get, "/wp-admin/edit-comments.php", admin_c.clone()))
+            assert m31_index(c1, "Pending <span class=\"count\">(1)</span>") >= 0i64
+            let dash1 = m31_body(http.call(.Get, "/wp-admin/", admin_c.clone()))
+            assert m31_index(dash1, "1 Pending") >= 0i64
+
+            // Disallowed keys reject the comment.
+            let bad = http.call(.Post, "/wp-comments-post.php", "${sub_c}${post_hdrs}", m31_form([
+                ("comment", "This has bannedword"), ("author", "Sub"), ("email", "sub1@example.test"),
+                ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert bad.status == 403
+            assert m31_index(m31_body(bad), "<title>Comment Submission Failure</title>") >= 0i64
+            assert m31_index(m31_body(bad), "Error: Your comment was not allowed.") >= 0i64
+
+            // comment_max_links=2 holds comments with two or more links.
+            let links_held = http.call(.Post, "/wp-comments-post.php", "${sub_c}${post_hdrs}", m31_form([
+                ("comment", "Links http://one.example.test and https://two.example.test here"),
+                ("author", "Sub"), ("email", "sub1@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert links_held.status == 302
+            match links_held.header("Location") {
+                .Some(loc) => assert loc.starts_with("http://localhost/?p=1&unapproved="),
+                .None => assert false,
+            }
+            let c2 = m31_body(http.call(.Get, "/wp-admin/edit-comments.php", admin_c.clone()))
+            assert m31_index(c2, "Pending <span class=\"count\">(2)</span>") >= 0i64
+            // One link stays approved.
+            let one_link = http.call(.Post, "/wp-comments-post.php", sub_c.clone(), m31_form([
+                ("comment", "One link http://one.example.test is fine"),
+                ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert one_link.status == 302
+            match one_link.header("Location") {
+                .Some(loc) => assert !loc.contains("unapproved="),
+                .None => assert false,
+            }
+            let c3 = m31_body(http.call(.Get, "/wp-admin/edit-comments.php", admin_c.clone()))
+            assert m31_index(c3, "Pending <span class=\"count\">(2)</span>") >= 0i64
+
+            // comment_moderation=1 holds any comment without a keyword.
+            m31_save_discussion(admin_c.clone(), "1", "0", "", "", "0", "1", "retro", "PG")
+            let mod_held = http.call(.Post, "/wp-comments-post.php", "${sub_c}${post_hdrs}", m31_form([
+                ("comment", "Clean comment held by manual moderation"), ("author", "Sub Two"), ("email", "subtwo@example.test"),
+                ("comment_post_ID", "1"), ("comment_parent", "0"),
+            ]))
+            assert mod_held.status == 302
+            match mod_held.header("Location") {
+                .Some(loc) => assert loc.starts_with("http://localhost/?p=1&unapproved="),
+                .None => assert false,
+            }
+            let c4 = m31_body(http.call(.Get, "/wp-admin/edit-comments.php", admin_c.clone()))
+            assert m31_index(c4, "Pending <span class=\"count\">(3)</span>") >= 0i64
+
+            // Avatars follow the show_avatars, avatar_default and avatar_rating settings.
+            let av1 = m31_body(http.call(.Get, "/?p=1"))
+            assert m31_index(av1, "data-avatar-default=\"retro\"") >= 0i64
+            assert m31_index(av1, "data-avatar-rating=\"PG\"") >= 0i64
+            assert m31_index(av1, "avatar avatar-32 photo") >= 0i64
+            m31_save_discussion(admin_c.clone(), "0", "0", "", "", "2", "1", "identicon", "R")
+            let av2 = m31_body(http.call(.Get, "/?p=1"))
+            assert m31_index(av2, "data-avatar-default=\"identicon\"") >= 0i64
+            assert m31_index(av2, "data-avatar-rating=\"R\"") >= 0i64
+            assert m31_index(av2, "data-avatar-default=\"retro\"") < 0i64
+            assert av1 != av2
+            m31_save_discussion(admin_c.clone(), "0", "0", "", "", "2", "0", "identicon", "R")
+            let av3 = m31_body(http.call(.Get, "/?p=1"))
+            assert m31_index(av3, "data-avatar-default") < 0i64
+            assert m31_index(av3, "avatar avatar-32 photo") < 0i64
+        }
+    }
+}
+

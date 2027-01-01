@@ -352,14 +352,14 @@ test "m30 comment admin actions with nonce and capability checks" {
                     .None => {}
                 }
             }
-            // Capability check: an editor cannot use comment admin actions.
+            // Capability check: an editor can view the comment screen but cannot use comment admin actions.
             let ed_token = m30_login_as("m30editor", "editorpass")
             let ed_cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${ed_token}${m30_crlf()}"
             let ed_nv = nonce("moderate-comment", 2i64)
             let ed_action = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${ed_nv}", ed_cookie.clone())
             assert ed_action.status == 403
             let ed_screen = http.call(.Get, "/wp-admin/edit-comments.php", ed_cookie)
-            assert ed_screen.status == 403
+            assert ed_screen.status == 200
             // Anonymous is sent to login.
             let anon = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${nv}", "")
             assert anon.status == 302

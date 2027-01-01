@@ -191,10 +191,70 @@ async function main() {
     assert(htests.every(t => t.badge && t.badge.color === 'blue' && (t.badge.label === 'Security' || t.badge.label === 'Performance') && typeof t.actions === 'string' && typeof t.test === 'string'), 'site health test shape and badges');
     assert(htests[4].status === 'recommended' && htests[4].label === 'The authorization header is missing', 'authorization header missing is recommended');
 
+    // 5. Settings side effects rendered in the browser: timezone/date format, avatars, static front page.
+    await navigate(`${base}/?p=1`);
+    const metaBefore = await evaluate(`document.querySelector('.post-meta').textContent.trim()`);
+    await navigate(`${base}/wp-admin/options-general.php`);
+    await evaluate(`
+      document.querySelector('#timezone_string').value = 'UTC+02:00';
+      document.querySelector('input[name="date_format"][value="Y-m-d"]').checked = true;
+      document.querySelector('input[name="time_format"][value="H:i"]').checked = true;
+      document.querySelector('form button[name="submit"]').click();
+      true;
+    `);
+    await waitFor(`location.search.includes('settings-updated=true') && document.readyState === 'complete'`, 'general settings saved');
+    await navigate(`${base}/?p=1`);
+    const metaAfter = await evaluate(`document.querySelector('.post-meta').textContent.trim()`);
+    assert(/^\d{4}-\d{2}-\d{2} at \d{2}:\d{2}/.test(metaAfter), 'custom date/time and timezone rendered on front: ' + metaAfter);
+    assert(metaAfter !== metaBefore, 'date display changed after settings save');
+    await navigate(`${base}/wp-admin/edit.php`);
+    const adminDate = await evaluate(`document.querySelector('.wp-list-table tbody tr td:nth-child(7)').textContent.trim()`);
+    assert(/^\d{4}-\d{2}-\d{2} at \d{2}:\d{2}/.test(adminDate), 'custom date/time rendered in admin list: ' + adminDate);
+
+    await navigate(`${base}/wp-admin/options-discussion.php`);
+    await evaluate(`
+      document.querySelector('[name="avatar_default"]').value = 'retro';
+      document.querySelector('[name="avatar_rating"][value="PG"]').checked = true;
+      document.querySelector('[name="show_avatars"]').checked = true;
+      document.querySelector('form button[name="submit"]').click();
+      true;
+    `);
+    await waitFor(`location.search.includes('settings-updated=true') && document.readyState === 'complete'`, 'discussion settings saved');
+    await navigate(`${base}/?p=1`);
+    const avatarBox = await evaluate(`(() => { const el = document.querySelector('svg.avatar[data-avatar-default="retro"][data-avatar-rating="PG"]'); if (!el) return null; const r = el.getBoundingClientRect(); return {w: r.width, h: r.height}; })()`);
+    assert(avatarBox && avatarBox.w > 0 && avatarBox.h > 0, 'retro avatar rendered visibly');
+    await navigate(`${base}/wp-admin/options-discussion.php`);
+    await evaluate(`
+      document.querySelector('[name="show_avatars"]').checked = false;
+      document.querySelector('form button[name="submit"]').click();
+      true;
+    `);
+    await waitFor(`location.search.includes('settings-updated=true') && document.readyState === 'complete'`, 'discussion settings saved again');
+    await navigate(`${base}/?p=1`);
+    assert(await evaluate(`!document.querySelector('svg.avatar')`), 'avatars hidden when Show Avatars is off');
+
+    await navigate(`${base}/wp-admin/options-reading.php`);
+    await evaluate(`
+      document.querySelector('input[name="show_on_front"][value="page"]').checked = true;
+      const sel = document.querySelector('#page_on_front');
+      const opt = Array.from(sel.options).find(o => o.textContent === 'Sample Page');
+      sel.value = opt.value;
+      document.querySelector('form button[name="submit"]').click();
+      true;
+    `);
+    await waitFor(`location.search.includes('settings-updated=true') && document.readyState === 'complete'`, 'reading settings saved');
+    await navigate(`${base}/`);
+    const staticHome = await evaluate('document.body.textContent');
+    assert(staticHome.includes('Sample Page') && staticHome.includes('This is a sample page.'), 'static front page rendered on /');
+    assert(!staticHome.includes('Welcome to Bloodpress. This is your first post.'), 'posts list hidden on static front');
+    await navigate(`${base}/?page_id=2`);
+    const pageHit = await evaluate('document.body.textContent');
+    assert(pageHit.includes('This is a sample page.'), '?page_id= still works with static front');
+
     if (errors.length > 0) {
       throw new Error(`JavaScript errors:\n${errors.join('\n')}`);
     }
-    console.log('browser smoke phase 9: PASS (Site Health async check flow and Info tab, Updates reinstall form, About headings, XML-RPC list/demo/fault/getPosts/getPost/multicall, admin-ajax, abilities REST, security headers, feeds/embed/CORS; 0 JS errors)');
+    console.log('browser smoke phase 9: PASS (Site Health async check flow and Info tab, Updates reinstall form, About headings, XML-RPC list/demo/fault/getPosts/getPost/multicall, admin-ajax, abilities REST, security headers, feeds/embed/CORS, settings side effects: timezone/date formats, avatars, static front page; 0 JS errors)');
   } finally {
     try { ws?.close(); } catch {}
     browser.kill('SIGKILL');
