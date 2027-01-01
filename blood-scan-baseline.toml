@@ -1,0 +1,25 @@
+# Accepted findings for the HOL Blood Scanner.
+# These files are captured WordPress installer evidence. The password in them is a
+# made-up test value used by the M32 installer tests, not a real credential.
+# The evidence files must stay exactly as captured, so the findings are accepted here.
+
+[[suppress]]
+rule = "HARDCODED_SECRET"
+path = "evidence/m32/installer/fail_bad_email.hdr"
+reason = "Fake test password in captured WordPress installer evidence, not a real secret."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "HARDCODED_SECRET"
+path = "evidence/m32/installer/fail_bad_username.hdr"
+reason = "Fake test password in captured WordPress installer evidence, not a real secret."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "HARDCODED_SECRET"
+path = "evidence/m32/installer/fail_pw_mismatch.hdr"
+reason = "Fake test password in captured WordPress installer evidence, not a real secret."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"

@@ -21,3 +21,4 @@ jobs:
           plugin_dir: .
           min_score: 0
           fail_on_severity: high
+          baseline: blood-scan-baseline.toml
