@@ -322,8 +322,9 @@ test "phase9 protocol surfaces xmlrpc front routes rest extras and headers" {
             assert lm.status == 200
             let lmb = p9_body(lm)
             assert p9_contains(lmb, "<methodResponse>") && p9_contains(lmb, "<string>Hello!</string>") == false
-            assert p9_count(lmb, "<string>") == 80i64
-            for m in ["system.multicall", "system.listMethods", "system.getCapabilities", "demo.addTwoNumbers", "demo.sayHello", "pingback.ping", "mt.getRecentPostTitles", "metaWeblog.newPost", "wp.getUsersBlogs", "wp.newPost", "wp.getPosts"].to_vec() {
+            assert p9_count(lmb, "<string>") == 79i64
+            assert !p9_contains(lmb, "<string>pingback.ping</string>")
+            for m in ["system.multicall", "system.listMethods", "system.getCapabilities", "demo.addTwoNumbers", "demo.sayHello", "pingback.extensions.getPingbacks", "mt.getRecentPostTitles", "metaWeblog.newPost", "wp.getUsersBlogs", "wp.newPost", "wp.getPosts"].to_vec() {
                 assert p9_contains(lmb, m)
             }
             let hello = p9_body(p9_xmlrpc("demo.sayHello", ""))
@@ -541,11 +542,53 @@ test "phase9 xmlrpc argument order reads multicall and writes" {
             let still = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(mwid)].to_vec())))
             assert p9_contains(still, "MetaWeblog Post")
 
-            // pingback missing source fault and GET behavior stay.
+            // pingback.ping is no longer advertised (no captured evidence), so it is an unknown method.
             let pb = p9_body(p9_xmlrpc("pingback.ping", ""))
-            assert p9_contains(pb, "<int>33</int>")
+            assert p9_contains(pb, "<int>404</int>") && p9_contains(pb, "not exists") && !p9_contains(pb, "<int>405</int>")
             let getr = http.call(.Get, "/xmlrpc.php", "")
             assert getr.status == 405
+
+            // mt category reads/writes use post_id in the first argument.
+            let mtcats = p9_body(p9_xmlrpc("mt.getPostCategories", p9_join([p9_pi(1), creds.clone()].to_vec())))
+            assert p9_contains(mtcats, "Uncategorized") && !p9_contains(mtcats, "<fault>")
+            let mtsetarg = "<param><value><array><data><value><struct><member><name>categoryId</name><value><string>1</string></value></member></struct></value></data></array></value></param>"
+            let mtset = p9_body(p9_xmlrpc("mt.setPostCategories", p9_join([p9_pi(1), creds.clone(), mtsetarg].to_vec())))
+            assert p9_contains(mtset, "<boolean>1</boolean>") && !p9_contains(mtset, "<fault>")
+
+            // blogger.newPost uses Blogger argument order: appkey, blog_id, username, password, content, publish.
+            let bnew = p9_body(p9_xmlrpc("blogger.newPost", p9_join([p9_ps("appkey"), p9_pi(1), creds.clone(), mwnew.clone(), "<param><value><boolean>1</boolean></value></param>"].to_vec())))
+            assert p9_contains(bnew, "<methodResponse><params>") && !p9_contains(bnew, "<fault>")
+            let bwid = p9_extract_int(string_after(bnew, "<string>"))
+            let bgot = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(bwid)].to_vec())))
+            assert p9_contains(bgot, "MetaWeblog Post") && p9_contains(bgot, "<string>publish</string>")
+
+            // wp.getMediaItem uses attachment_id in the second argument.
+            let att_id = p9_extract_int(string_after(mres2, "<name>id</name><value><string>"))
+            let mi = p9_body(p9_xmlrpc("wp.getMediaItem", p9_join([p9_pi(1), p9_pi(att_id), creds.clone()].to_vec())))
+            assert p9_contains(mi, "xmlrpc-pixel") && !p9_contains(mi, "<fault>")
+
+            // Nested system.multicall returns inner results instead of fault 405.
+            let hello_call = p9_pcall("demo.sayHello", "")
+            let inner_params = "<param><value><array><data>${hello_call}</data></array></value></param>"
+            let outer_calls = p9_join([p9_pcall("system.multicall", inner_params)].to_vec())
+            let nested = p9_body(p9_xmlrpc("system.multicall", "<param><value><array><data>${outer_calls}</data></array></value></param>"))
+            assert p9_contains(nested, "<string>Hello!</string>") && !p9_contains(nested, "<int>405</int>") && !p9_contains(nested, "<fault>")
+
+            // Every advertised XML-RPC method answers without a 405 fault.
+            let all_methods = xmlrpc_methods()
+            for i in 0..all_methods.len() {
+                let m = all_methods[i].clone()
+                let (ui, pi) = xmlrpc_auth_indices(m.clone())
+                let n = if pi + 2u64 > 6u64 { pi + 2u64 } else { 6u64 }
+                let px = ""
+                for j in 0..n {
+                    let val = if j == ui { "admin" } else if j == pi { "admin123" } else { "x" }
+                    px.push("<param><value><string>${val}</string></value></param>")
+                }
+                let resp = p9_body(p9_xmlrpc(m.clone(), px))
+                assert !p9_contains(resp, "<name>faultCode</name><value><int>405</int></value>")
+                assert !p9_contains(resp, "Method not implemented.")
+            }
         }
     }
 }

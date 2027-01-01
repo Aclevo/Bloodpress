@@ -5187,11 +5187,11 @@ fn xmlrpc_response(value_xml: str) -> http.Response {
     http.Response.text(200, body).with_content_type("text/xml; charset=UTF-8")
 }
 
-fn xmlrpc_methods() -> Vec<str> {
+pub fn xmlrpc_methods() -> Vec<str> {
     [
         "system.multicall", "system.listMethods", "system.getCapabilities",
         "demo.addTwoNumbers", "demo.sayHello",
-        "pingback.extensions.getPingbacks", "pingback.ping",
+        "pingback.extensions.getPingbacks",
         "mt.publishPost", "mt.getTrackbackPings", "mt.supportedTextFilters", "mt.supportedMethods",
         "mt.setPostCategories", "mt.getPostCategories", "mt.getRecentPostTitles", "mt.getCategoryList",
         "metaWeblog.getUsersBlogs", "metaWeblog.deletePost", "metaWeblog.newMediaObject",
@@ -5221,7 +5221,7 @@ fn xmlrpc_listed(method: str) -> bool {
     false
 }
 
-fn xmlrpc_auth_indices(method: str) -> (u64, u64) {
+pub fn xmlrpc_auth_indices(method: str) -> (u64, u64) {
     if method == "wp.getUsersBlogs" {
         return (0u64, 1u64)
     }
@@ -5231,10 +5231,10 @@ fn xmlrpc_auth_indices(method: str) -> (u64, u64) {
     if method == "metaWeblog.getPost" || method == "metaWeblog.newPost" || method == "metaWeblog.editPost" || method == "metaWeblog.newMediaObject" || method == "mt.getRecentPostTitles" || method == "mt.getCategoryList" || method == "mt.publishPost" {
         return (1u64, 2u64)
     }
-    if method == "metaWeblog.deletePost" || method == "blogger.getPost" || method == "blogger.getRecentPosts" || method == "blogger.deletePost" || method == "blogger.editPost" || method == "blogger.newPost" || method == "mt.getPostCategories" || method == "mt.setPostCategories" {
+    if method == "metaWeblog.deletePost" || method == "blogger.getPost" || method == "blogger.getRecentPosts" || method == "blogger.deletePost" || method == "blogger.editPost" || method == "blogger.newPost" {
         return (2u64, 3u64)
     }
-    if method == "wp.getPage" || method == "wp.getComment" || method == "wp.getUser" || method == "wp.editPage" {
+    if method == "wp.getPage" || method == "wp.getComment" || method == "wp.getUser" || method == "wp.editPage" || method == "wp.getMediaItem" {
         return (2u64, 3u64)
     }
     (1u64, 2u64)
@@ -5600,7 +5600,41 @@ fn xr_comment_status_field(v: XrVal) -> str {
     "0"
 }
 
-fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db_path: str) -> XrResult needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError } {
+fn xmlrpc_multicall(params: Vec<XrVal>, mut db: bsqlite.Database, db_path: str, depth: u64) -> XrResult needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError } {
+    if depth > 8u64 {
+        return xr_err(400, "The method 'system.multicall' recursion limit was reached.")
+    }
+    let first = xr_arg(params, 0u64)
+    if first.kind != "array" {
+        return xr_err(400, "The method 'system.multicall' expects an array of method calls.")
+    }
+    let results = "<array><data>"
+    for i in 0..first.items.len() {
+        let call = first.items[i].clone()
+        let m = xr_field_s(call.clone(), "methodName", "")
+        if m.len() == 0u64 {
+            results.push("<value>${xr_fault_value(400, "Method name is not specified.")}</value>")
+            continue
+        }
+        let pv: Vec<XrVal> = match xr_field(call, "params") {
+            .Some(v) => v.items.clone(),
+            .None => Vec.new(),
+        }
+        let r = xmlrpc_dispatch(m, pv, mut db, db_path, depth + 1u64)?
+        if r.fault {
+            results.push("<value>${xr_fault_value(r.code, r.message)}</value>")
+        } else {
+            results.push("<value>${r.value}</value>")
+        }
+    }
+    results.push("</data></array>")
+    xr_ok(results)
+}
+
+fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db_path: str, depth: u64) -> XrResult needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError } {
+    if method == "system.multicall" {
+        return xmlrpc_multicall(params, mut db, db_path, depth)?
+    }
     if method == "system.listMethods" || method == "mt.supportedMethods" {
         let ms = xmlrpc_methods()
         let arr: Vec<str> = Vec.new()
@@ -5619,9 +5653,6 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
         let a = xr_i(xr_arg(params, 0u64))
         let b = xr_i(xr_arg(params, 1u64))
         return xr_ok(xr_vi(a + b))
-    }
-    if method == "pingback.ping" {
-        return xr_err(33, "The source URL does not exist.")
     }
     if method == "pingback.extensions.getPingbacks" {
         let empty: Vec<str> = Vec.new()
@@ -6176,8 +6207,9 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
         if !role_can(user.role.clone(), "edit_posts") {
             return xr_err(403, "Sorry, you are not allowed to create posts as this user.")
         }
-        let content = xr_arg(params, 3u64)
-        let publish_idx = 4u64
+        let content_idx = if method == "blogger.newPost" { 4u64 } else { 3u64 }
+        let publish_idx = if method == "blogger.newPost" { 5u64 } else { 4u64 }
+        let content = xr_arg(params, content_idx)
         let publish = xr_b(xr_arg(params, publish_idx))
         let default_status = if publish { "publish" } else { "draft" }
         let id = xr_new_content(mut db, content, "post", user.id, default_status.clone(), "")?
@@ -6308,7 +6340,7 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
         return xr_ok(xr_vb(true))
     }
     if method == "mt.getPostCategories" {
-        let post_id = xr_i(xr_arg(params, 1u64))
+        let post_id = xr_i(xr_arg(params, 0u64))
         let found = get_post(mut db, post_id)?
         let .Some(p) = found else {
             return xr_err(404, "Invalid post ID.")
@@ -6326,12 +6358,12 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
         return xr_ok(xr_va(items))
     }
     if method == "mt.setPostCategories" {
-        let post_id = xr_i(xr_arg(params, 1u64))
+        let post_id = xr_i(xr_arg(params, 0u64))
         let found = get_post(mut db, post_id)?
         let .Some(p) = found else {
             return xr_err(404, "Invalid post ID.")
         }
-        let cats = xr_arg(params, 4u64)
+        let cats = xr_arg(params, 3u64)
         let mut_cid = p.category_id
         if cats.kind == "array" && cats.items.len() > 0u64 {
             let c0 = cats.items[0].clone()
@@ -6364,34 +6396,7 @@ fn handle_xmlrpc(req: http.Request, mut db: bsqlite.Database, db_path: str) -> h
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let method = xml_tag(body, "methodName")
     let params = xr_parse_params(body)
-    if method == "system.multicall" {
-        let first = xr_arg(params, 0u64)
-        if first.kind != "array" {
-            return xmlrpc_fault(400, "The method 'system.multicall' expects an array of method calls.")
-        }
-        let results = "<array><data>"
-        for i in 0..first.items.len() {
-            let call = first.items[i].clone()
-            let m = xr_field_s(call.clone(), "methodName", "")
-            if m.len() == 0u64 {
-                results.push("<value>${xr_fault_value(400, "Method name is not specified.")}</value>")
-                continue
-            }
-            let pv: Vec<XrVal> = match xr_field(call, "params") {
-                .Some(v) => v.items.clone(),
-                .None => Vec.new(),
-            }
-            let r = xmlrpc_dispatch(m, pv, mut db, db_path)?
-            if r.fault {
-                results.push("<value>${xr_fault_value(r.code, r.message)}</value>")
-            } else {
-                results.push("<value>${r.value}</value>")
-            }
-        }
-        results.push("</data></array>")
-        return xmlrpc_response(results)
-    }
-    let r = xmlrpc_dispatch(method, params, mut db, db_path)?
+    let r = xmlrpc_dispatch(method, params, mut db, db_path, 0u64)?
     if r.fault {
         return xmlrpc_fault(r.code, r.message)
     }

@@ -2347,7 +2347,7 @@ fn rest_dispatch(
     if s0 == "oembed" {
         if segs.len() >= 2u64 && segs[1] == "1.0" {
             if segs.len() == 2u64 {
-                return rest_json(200u16, "{\"namespace\":\"oembed/1.0\",\"routes\":{\"/oembed/1.0\":{},\"/oembed/1.0/embed\":{},\"/oembed/1.0/proxy\":{}}}")
+                return rest_json(200u16, "{\"namespace\":\"oembed/1.0\",\"routes\":{\"/oembed/1.0\":{},\"/oembed/1.0/embed\":{},\"/oembed/1.0/proxy\":{},\"/oembed/1.0/providers\":{}}}")
             }
             if segs.len() == 3u64 && segs[2] == "embed" {
                 let url = form_get(all_pairs, "url")
@@ -2357,9 +2357,10 @@ fn rest_dispatch(
                 let url = form_get(all_pairs, "url")
                 return m27_oembed_proxy(mut db, url, method)?
             }
+            if segs.len() == 3u64 && segs[2] == "providers" {
+                return m27_oembed_providers(method)
+            }
         }
-        // /oembed/1.0/providers returned 404 rest_no_route in the captured WordPress lab,
-        // so it stays unregistered here too (see docs/rest-unknowns.md).
         return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
     }
     if s0 == "wp-site-health" || s0 == "wp-block-editor" || s0 == "wp-abilities" {

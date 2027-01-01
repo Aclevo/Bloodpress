@@ -64,7 +64,8 @@ Changed:
 - XML-RPC handlers in `main.blood` now follow the captured request keys, statuses, delete-to-trash behaviour and response shapes.
 
 Still missing:
-- Nothing for the listed methods in this area.
+- `pingback.ping` has no captured WordPress evidence in this packet. Bloodpress removed it from the advertised XML-RPC method list instead of keeping a fixed fault. `pingback.extensions.getPingbacks` stays and returns an empty array because no pingbacks are recorded.
+- Error codes and messages for `mt.getPostCategories`, `mt.setPostCategories`, `blogger.newPost`, and `wp.getMediaItem` argument-order fixes are based on public WordPress XML-RPC signatures, not new captures.
 
 ## 4. Installer failure strings and password display
 

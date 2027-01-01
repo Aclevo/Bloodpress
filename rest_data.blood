@@ -8,6 +8,7 @@ pub fn rest_route_rows() -> Vec<(str, str, str, str)> {
     out.push(("/oembed/1.0", "oembed/1.0", "[\"GET\"]", "oembed|1.0"))
     out.push(("/oembed/1.0/embed", "oembed/1.0", "[\"GET\"]", "oembed|1.0|embed"))
     out.push(("/oembed/1.0/proxy", "oembed/1.0", "[\"GET\"]", "oembed|1.0|proxy"))
+    out.push(("/oembed/1.0/providers", "oembed/1.0", "[\"GET\"]", "oembed|1.0|providers"))
     out.push(("/wp/v2", "wp/v2", "[\"GET\"]", "wp|v2"))
     out.push(("/wp/v2/posts", "wp/v2", "[\"GET\",\"POST\"]", "wp|v2|posts"))
     out.push(("/wp/v2/posts/(?P<id>[\\d]+)", "wp/v2", "[\"GET\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\"]", "wp|v2|posts|*"))
