@@ -141,7 +141,15 @@ fn not_found(req: http.Request, mut db: bsqlite.Database) -> http.Response needs
     let user = request_user(mut db, req)?
     let (admin_bar, logged) = front_admin_bar(mut db, user, 0i64)?
     let nav = front_nav(mut db)?
-    html_response(404, theme_apply(mut db, render_404(site, admin_bar, logged, nav))?)
+    html_response(404, theme_apply(mut db, "", render_404(site, admin_bar, logged, nav))?)
+}
+
+fn front_not_found(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let site = site_title(mut db)?
+    let user = request_user(mut db, req)?
+    let (admin_bar, logged) = front_admin_bar(mut db, user, 0i64)?
+    let nav = front_nav(mut db)?
+    html_response(404, theme_apply(mut db, db_path, render_404(site, admin_bar, logged, nav))?)
 }
 
 fn posts_per_page_opt(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -178,18 +186,18 @@ fn handle_feed(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Respons
     http.Response.text(404, "Not Found")
 }
 
-fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs: Vec<(str, str)>, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let id = parse_uint(p_str)
     let found = get_post(mut db, id)?
-    let .Some(post) = found else { return not_found(req, mut db)? }
+    let .Some(post) = found else { return front_not_found(req, mut db, db_path.clone())? }
     if post.post_type != "post" || post.status == "trash" {
-        return not_found(req, mut db)?
+        return front_not_found(req, mut db, db_path.clone())?
     }
     let user = request_user(mut db, req)?
     let admin = is_admin_option(user)
     let preview_ok = form_get(pairs, "preview") == "true" && preview_token_valid(post.clone(), form_get(pairs, "preview_token"))
     if post.status != "publish" && !admin && !preview_ok {
-        return not_found(req, mut db)?
+        return front_not_found(req, mut db, db_path.clone())?
     }
     let site = site_title(mut db)?
     let (admin_bar, logged) = front_admin_bar(mut db, user, post.id)?
@@ -274,29 +282,29 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
     let single_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
     let tag_base_clean = clean_term_base(get_option(mut db, "tag_base", "")?)
     let tag_base_path = if tag_base_clean.len() == 0u64 { "/tag" } else { "/${tag_base_clean}" }
-    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved, pending_html, single_structure, tag_base_path, date_display))?
+    let page = theme_apply(mut db, db_path, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved, pending_html, single_structure, tag_base_path, date_display))?
     html_response(200, page).with_added_header("Link", "<${home}/index.php?rest_route=/wp/v2/posts/${post.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
 }
 
-fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64, pairs: Vec<(str, str)>, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let found = get_post(mut db, page_id)?
-    let .Some(page) = found else { return not_found(req, mut db)? }
+    let .Some(page) = found else { return front_not_found(req, mut db, db_path.clone())? }
     if page.post_type != "page" || page.status == "trash" {
-        return not_found(req, mut db)?
+        return front_not_found(req, mut db, db_path.clone())?
     }
     let user = request_user(mut db, req)?
     let admin = is_admin_option(user)
     let preview_ok = form_get(pairs, "preview") == "true" && preview_token_valid(page.clone(), form_get(pairs, "preview_token"))
     if page.status != "publish" && !admin && !preview_ok {
-        return not_found(req, mut db)?
+        return front_not_found(req, mut db, db_path.clone())?
     }
     let site = site_title(mut db)?
     let (admin_bar, logged) = front_admin_bar(mut db, user, 0i64)?
     let nav = front_nav(mut db)?
-    html_response(200, theme_apply(mut db, render_page(site, page, admin_bar, logged, nav))?)
+    html_response(200, theme_apply(mut db, db_path, render_page(site, page, admin_bar, logged, nav))?)
 }
 
-fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, skip_canonical: bool) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, skip_canonical: bool, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     if form_get(pairs, "feed").len() > 0u64 {
         return handle_feed(pairs, mut db)?
     }
@@ -306,7 +314,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
             let home = get_option(mut db, "home", DEFAULT_SITEURL)?
             return text_response(200, render_sitemap_index(home), "application/xml; charset=UTF-8")
         }
-        return not_found(req, mut db)?
+        return front_not_found(req, mut db, db_path.clone())?
     }
     if form_get(pairs, "robots") == "1" {
         let blog_public = get_option(mut db, "blog_public", "1")?
@@ -331,7 +339,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
                         let home = get_option(mut db, "home", DEFAULT_SITEURL)?
                         return html_response(200, render_embed_post(site, ep, home)).with_added_header("X-WP-Embed", "true")
                     }
-                    return not_found(req, mut db)?
+                    return front_not_found(req, mut db, db_path.clone())?
                 }
                 .None => {}
             }
@@ -340,7 +348,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     }
     let page_id = form_get(pairs, "page_id")
     if page_id.len() > 0u64 {
-        return handle_page(mut db, req, parse_uint(page_id), pairs)?
+        return handle_page(mut db, req, parse_uint(page_id), pairs, db_path.clone())?
     }
     let p_str = form_get(pairs, "p")
     if p_str.len() > 0u64 {
@@ -361,7 +369,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
                 .None => {}
             }
         }
-        return handle_single(mut db, req, p_str, pairs)?
+        return handle_single(mut db, req, p_str, pairs, db_path.clone())?
     }
     let site = site_title(mut db)?
     let user = request_user(mut db, req)?
@@ -374,17 +382,17 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let all = search_published(mut db, s.trim())?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
         let home_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
-        return html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav, home_structure, date_display))?)
+        return html_response(200, theme_apply(mut db, db_path.clone(), render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav, home_structure, date_display))?)
     }
     let cat_str = form_get(pairs, "cat")
     if cat_str.len() > 0u64 {
         let cat_id = parse_uint(cat_str)
         let cat = get_category(mut db, cat_id)?
-        let .Some(c) = cat else { return not_found(req, mut db)? }
+        let .Some(c) = cat else { return front_not_found(req, mut db, db_path.clone())? }
         let all = list_posts_by_category(mut db, cat_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
         let cat_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
-        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav, cat_structure, date_display))?)
+        return html_response(200, theme_apply(mut db, db_path.clone(), render_archive(site, "Category: ${c.name}", "${c.name} – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav, cat_structure, date_display))?)
     }
     let tag_slug = form_get(pairs, "tag")
     if tag_slug.len() > 0u64 {
@@ -403,22 +411,22 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
             }
         }
         if !tag_found {
-            return not_found(req, mut db)?
+            return front_not_found(req, mut db, db_path.clone())?
         }
         let all = list_posts_by_tag(mut db, tag_slug)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
         let tag_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
-        return html_response(200, theme_apply(mut db, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav, tag_structure, date_display))?)
+        return html_response(200, theme_apply(mut db, db_path.clone(), render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav, tag_structure, date_display))?)
     }
     let author_str = form_get(pairs, "author")
     if author_str.len() > 0u64 {
         let author_id = parse_uint(author_str)
         let uopt = find_user(mut db, author_id)?
-        let .Some(author) = uopt else { return not_found(req, mut db)? }
+        let .Some(author) = uopt else { return front_not_found(req, mut db, db_path.clone())? }
         let all = list_posts_by_author(mut db, author_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
         let author_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
-        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav, author_structure, date_display))?)
+        return html_response(200, theme_apply(mut db, db_path.clone(), render_archive(site, "Author: ${author.display_name}", "${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav, author_structure, date_display))?)
     }
     let show_on_front = get_option(mut db, "show_on_front", "posts")?
     if show_on_front == "page" {
@@ -428,7 +436,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
             match found {
                 .Some(front) => {
                     if front.post_type == "page" && front.status == "publish" {
-                        return html_response(200, theme_apply(mut db, render_page(site, front, admin_bar, logged_bar, nav))?)
+                        return html_response(200, theme_apply(mut db, db_path.clone(), render_page(site, front, admin_bar, logged_bar, nav))?)
                     }
                 }
                 .None => {}
@@ -438,7 +446,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     let all = list_front(mut db, logged)?
     let posts = limit_posts(all, posts_per_page_opt(mut db)?)
     let front_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
-    html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, false, "", nav, front_structure, date_display))?)
+    html_response(200, theme_apply(mut db, db_path, render_home(site, posts, admin_bar, logged_bar, false, "", nav, front_structure, date_display))?)
 }
 
 fn safe_redirect(target: str) -> str {
@@ -1913,6 +1921,30 @@ fn handle_media_settings_post(mut db: bsqlite.Database, pairs: Vec<(str, str)>) 
     redirect_response("/wp-admin/options-media.php?settings-updated=true")
 }
 
+fn theme_mime(rel: str) -> str {
+    let ext = ext_of(rel)
+    if ext == "css" { return "text/css; charset=UTF-8" }
+    if ext == "js" { return "application/javascript" }
+    if ext == "json" { return "application/json" }
+    if ext == "svg" { return "image/svg+xml" }
+    if ext == "woff2" { return "font/woff2" }
+    if ext == "woff" { return "font/woff" }
+    let mime = mime_for_ext(ext)
+    if mime.len() > 0u64 { mime } else { "application/octet-stream" }
+}
+
+fn serve_theme_asset(path: str, db_path: str) -> http.Response needs { std.sys.Fs } {
+    let rel = path["/wp-content/themes/".len()..].clone()
+    if archive_path_unsafe(rel.clone()) {
+        return http.Response.text(404, "Not Found")
+    }
+    let abs = std.path.join(themes_base_dir(db_path), rel.clone())
+    match try std.sys.Fs.read(abs) {
+        .Ok(bytes) => http.Response.bytes(200u16, bytes).with_content_type(theme_mime(rel)),
+        .Err(_) => http.Response.text(404, "Not Found"),
+    }
+}
+
 fn serve_upload(path: str, db_path: str) -> http.Response needs { std.sys.Fs } {
     let rel = path["/wp-content/uploads/".len()..].clone()
     if rel.contains("..") {
@@ -2562,20 +2594,110 @@ fn handle_discussion_post(mut db: bsqlite.Database, pairs: Vec<(str, str)>) -> h
     redirect_response("/wp-admin/options-discussion.php?settings-updated=true")
 }
 
-fn theme_apply(mut db: bsqlite.Database, page: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+struct ThemeAsset {
+    present: bool,
+    broken: bool,
+    text: str,
+}
+
+fn theme_strip_php(src: str) -> str {
+    let out: str = ""
+    let i = 0u64
+    while i < src.len() {
+        if i + 5u64 <= src.len() && src[i..i + 5u64] == "<?php" {
+            let rest = src[i + 5u64..].clone()
+            match try rest.find("?>") {
+                .Ok(k) => { i = i + 5u64 + k + 2u64 }
+                .Err(_) => { i = src.len() }
+            }
+        } else if i + 2u64 <= src.len() && src[i..i + 2u64] == "<?" {
+            let rest = src[i + 2u64..].clone()
+            match try rest.find("?>") {
+                .Ok(k) => { i = i + 2u64 + k + 2u64 }
+                .Err(_) => { i = src.len() }
+            }
+        } else {
+            out.push(src[i..i + 1u64].clone())
+            i = i + 1u64
+        }
+    }
+    out
+}
+
+fn theme_read_asset(db_path: str, slug: str, file: str) -> ThemeAsset needs { std.sys.Fs } {
+    let missing = ThemeAsset { present: false, broken: false, text: "" }
+    if db_path.len() == 0u64 { return missing }
+    if !safe_install_slug(slug.clone()) || editor_path_unsafe(file.clone()) { return missing }
+    let abs = theme_disk_path(db_path, slug, file)
+    let exists = match try std.sys.Fs.exists(abs.clone()) {
+        .Ok(v) => v,
+        .Err(_) => return ThemeAsset { present: false, broken: true, text: "" },
+    }
+    if !exists { return missing }
+    match try std.sys.Fs.read(abs) {
+        .Ok(bytes) => {
+            let raw = bytes.view_of()
+            for i in 0..raw.len() {
+                if raw[i] == 0u8 {
+                    return ThemeAsset { present: true, broken: true, text: "" }
+                }
+            }
+            match try std.text.from_utf8_slice(raw) {
+                .Ok(t) => ThemeAsset { present: true, broken: false, text: t },
+                .Err(_) => ThemeAsset { present: true, broken: true, text: "" },
+            }
+        }
+        .Err(_) => ThemeAsset { present: true, broken: true, text: "" },
+    }
+}
+
+fn theme_apply(mut db: bsqlite.Database, db_path: str, page: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let active = active_theme(mut db)?
+    let css_asset = theme_read_asset(db_path.clone(), active.clone(), "style.css")
+    let theme_broken = css_asset.broken
+    let theme_css = if !theme_broken && css_asset.present && css_asset.text.trim().len() > 0u64 {
+        "<link rel=\"stylesheet\" id=\"theme-style-css\" href=\"/wp-content/themes/${active}/style.css\" type=\"text/css\" media=\"all\">"
+    } else {
+        ""
+    }
     let css = theme_global_css(mut db)?
-    let out = page.replace("</head>", "${css}</head>")
+    let out = page.replace("</head>", "${css}${theme_css}</head>")
     let hdef = ipsum_part_default("header")
     let hcontent = ipsum_part_content(mut db, "header", hdef)?
     let fdef = ipsum_part_default("footer")
     let fcontent = ipsum_part_content(mut db, "footer", fdef)?
-    let hhtml = if hcontent.len() > 0u64 { "<div class=\"wp-block-template-part\" data-part=\"header\">${render_post_content(hcontent)}</div>" } else { "" }
-    let fhtml = if fcontent.len() > 0u64 { "<div class=\"wp-block-template-part\" data-part=\"footer\">${render_post_content(fcontent)}</div>" } else { "" }
-    out = out.replace("<!--bp-theme-header-->", hhtml)
-    out = out.replace("<!--bp-theme-footer-->", fhtml)
-    let active = active_theme(mut db)?
-    out = out.replace("wp-theme-ipsum", "wp-theme-${active}")
-    out
+    let hhtml = ""
+    let fhtml = ""
+    let header_from_theme = false
+    let footer_from_theme = false
+    if !theme_broken {
+        let ha = theme_read_asset(db_path.clone(), active.clone(), "header.php")
+        if ha.present && !ha.broken {
+            let static = theme_strip_php(ha.text.clone()).trim().clone()
+            if static.len() > 0u64 {
+                hhtml = static
+                header_from_theme = true
+            }
+        }
+        let fa = theme_read_asset(db_path.clone(), active.clone(), "footer.php")
+        if fa.present && !fa.broken {
+            let static = theme_strip_php(fa.text.clone()).trim().clone()
+            if static.len() > 0u64 {
+                fhtml = static
+                footer_from_theme = true
+            }
+        }
+    }
+    if !header_from_theme && hcontent.len() > 0u64 {
+        hhtml = "<div class=\"wp-block-template-part\" data-part=\"header\">${render_post_content(hcontent)}</div>"
+    }
+    if !footer_from_theme && fcontent.len() > 0u64 {
+        fhtml = "<div class=\"wp-block-template-part\" data-part=\"footer\">${render_post_content(fcontent)}</div>"
+    }
+    let mut_out = out.replace("<!--bp-theme-header-->", hhtml)
+    mut_out = mut_out.replace("<!--bp-theme-footer-->", fhtml)
+    mut_out = mut_out.replace("wp-theme-ipsum", "wp-theme-${active}")
+    mut_out
 }
 
 fn theme_file_allowed(file: str) -> bool {
@@ -6160,22 +6282,22 @@ fn pairs_for_feed(base_key: str, base_val: str, feed_kind: str) -> Vec<(str, str
     qp
 }
 
-fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -> Option<http.Response> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database, db_path: str) -> Option<http.Response> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let norm = normalize_path(path)
     let none_pairs: Vec<(str, str)> = Vec.new()
 
     // Root and comment feeds.
     if norm == "/feed" || norm == "/feed/rss2" {
-        return Option.Some(handle_home(req, pairs_for_feed("", "", "rss2"), mut db, true)?)
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "rss2"), mut db, true, db_path.clone())?)
     }
     if norm == "/feed/atom" {
-        return Option.Some(handle_home(req, pairs_for_feed("", "", "atom"), mut db, true)?)
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "atom"), mut db, true, db_path.clone())?)
     }
     if norm == "/feed/rdf" {
-        return Option.Some(handle_home(req, pairs_for_feed("", "", "rdf"), mut db, true)?)
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "rdf"), mut db, true, db_path.clone())?)
     }
     if norm == "/comments/feed" || norm == "/comments/feed/rss2" {
-        return Option.Some(handle_home(req, pairs_for_feed("", "", "comments-rss2"), mut db, true)?)
+        return Option.Some(handle_home(req, pairs_for_feed("", "", "comments-rss2"), mut db, true, db_path.clone())?)
     }
 
     // Category archives and feeds.
@@ -6188,16 +6310,16 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
                 let base = normalize_path("${cat_base}/${c.slug}")
                 let id_s = "${c.id}"
                 if norm == base {
-                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, ""), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, ""), mut db, true, db_path.clone())?)
                 }
                 if norm == "${base}/feed" || norm == "${base}/feed/rss2" {
-                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "rss2"), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "rss2"), mut db, true, db_path.clone())?)
                 }
                 if norm == "${base}/feed/atom" {
-                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "atom"), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "atom"), mut db, true, db_path.clone())?)
                 }
                 if norm == "${base}/feed/rdf" {
-                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "rdf"), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("cat", id_s, "rdf"), mut db, true, db_path.clone())?)
                 }
             }
             .None => {}
@@ -6213,10 +6335,10 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
             .Some(t) => {
                 let base = normalize_path("${tag_base}/${t.slug}")
                 if norm == base {
-                    return Option.Some(handle_home(req, pairs_for_feed("tag", t.slug.clone(), ""), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("tag", t.slug.clone(), ""), mut db, true, db_path.clone())?)
                 }
                 if norm == "${base}/feed" || norm == "${base}/feed/rss2" {
-                    return Option.Some(handle_home(req, pairs_for_feed("tag", t.slug.clone(), "rss2"), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("tag", t.slug.clone(), "rss2"), mut db, true, db_path.clone())?)
                 }
             }
             .None => {}
@@ -6232,10 +6354,10 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
                 let id_base = normalize_path("/author/${row.user.id}")
                 let id_s = "${row.user.id}"
                 if norm == login_base || norm == id_base {
-                    return Option.Some(handle_home(req, pairs_for_feed("author", id_s, ""), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("author", id_s, ""), mut db, true, db_path.clone())?)
                 }
                 if norm == "${login_base}/feed" || norm == "${login_base}/feed/rss2" || norm == "${id_base}/feed" || norm == "${id_base}/feed/rss2" {
-                    return Option.Some(handle_home(req, pairs_for_feed("author", id_s, "rss2"), mut db, true)?)
+                    return Option.Some(handle_home(req, pairs_for_feed("author", id_s, "rss2"), mut db, true, db_path.clone())?)
                 }
             }
             .None => {}
@@ -6249,7 +6371,7 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
             .Some(p) => {
                 let link = normalize_path(post_permalink_path(mut db, p.clone())?)
                 if link == norm {
-                    return Option.Some(handle_single(mut db, req, "${p.id}", none_pairs)?)
+                    return Option.Some(handle_single(mut db, req, "${p.id}", none_pairs, db_path.clone())?)
                 }
             }
             .None => {}
@@ -6263,7 +6385,7 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
             .Some(pg) => {
                 let pp = normalize_path(page_pretty_path(mut db, pg.clone())?)
                 if pp == norm {
-                    return Option.Some(handle_page(mut db, req, pg.id, none_pairs.clone())?)
+                    return Option.Some(handle_page(mut db, req, pg.id, none_pairs.clone(), db_path.clone())?)
                 }
             }
             .None => {}
@@ -6332,9 +6454,9 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         }
         if method is .Get {
             let skip = path == "/index.php" || match forwarded_path(req) { .Some(_) => true, .None => false }
-            return handle_home(req, pairs, mut db, skip)?
+            return handle_home(req, pairs, mut db, skip, db_path.clone())?
         }
-        return not_found(req, mut db)?
+        return front_not_found(req, mut db, db_path.clone())?
     }
     if path == "/favicon.ico" && method is .Get {
         return handle_favicon(mut db, db_path)?
@@ -6342,6 +6464,12 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     if path.starts_with("/wp-content/uploads/") {
         if method is .Get {
             return serve_upload(path, db_path)
+        }
+        return http.Response.text(404, "Not Found")
+    }
+    if path.starts_with("/wp-content/themes/") {
+        if method is .Get {
+            return serve_theme_asset(path, db_path)
         }
         return http.Response.text(404, "Not Found")
     }
@@ -6596,12 +6724,12 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_about(req, mut db)?
     }
     if method is .Get && rewrite_enabled(mut db)? {
-        match rewrite_front_route(req, path, mut db)? {
+        match rewrite_front_route(req, path, mut db, db_path.clone())? {
             .Some(res) => return res,
             .None => {}
         }
     }
-    not_found(req, mut db)?
+    front_not_found(req, mut db, db_path)?
 }
 
 fn add_common_headers(move res: http.Response, host: str) -> http.Response {

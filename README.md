@@ -147,6 +147,8 @@ Some WordPress details were not captured in the reference evidence. Where that h
 - `docs/rest-unknowns.md`: oEmbed external data, batch response details, CORS policy, OPTIONS schemas, external directory searches, global styles, abilities and some entity routes are partly guessed or use local data only.
 - `docs/privacy-unknowns.md` is superseded by `docs/m32-evidence.md`.
 
+- `docs/theme-render.md`: the active theme's `style.css` and static `header.php`/`footer.php` markup are loaded on the front. PHP theme templates, `functions.php` hooks, the WordPress template hierarchy and `theme.json` are not run.
+
 Other limits: mail needs a configured transport. Scheduled publishing runs on the next HTTP request, not in a background worker. External directory and oEmbed calls do not fetch live remote data.
 
 ## Screenshots
