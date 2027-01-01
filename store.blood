@@ -1986,14 +1986,21 @@ pub fn list_posts_by_status(mut db: bsqlite.Database, post_type: str, status_fil
     list_admin_posts(mut db, post_type, status_filter)?
 }
 
-pub fn open_db(path: str) -> Option<bsqlite.Database> needs { std.sys.Fs } {
-    match try bsqlite.Database.open_rw(path) {
-        .Ok(db) => {
-            db.set_busy_timeout(std.time.Duration { ns: 5_000_000_000i64 })
-            Option.Some(db)
+pub fn open_db(path: str) -> Option<bsqlite.Database> needs { std.sys.Fs, std.sys.Clock } {
+    let attempt = 0u64
+    while attempt < 50u64 {
+        match try bsqlite.Database.open_rw(path) {
+            .Ok(db) => {
+                db.set_busy_timeout(std.time.Duration { ns: 5_000_000_000i64 })
+                return Option.Some(db)
+            }
+            .Err(_) => {
+                std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000i64 })
+            }
         }
-        .Err(_) => Option.None
+        attempt = attempt + 1u64
     }
+    Option.None
 }
 
 pub fn random_password() -> str needs { std.sys.Random } fails { std.os.Errno } {

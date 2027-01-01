@@ -91,13 +91,13 @@ fn m20_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails
     let _ = tid
 }
 
-fn m20_option(path: str, name: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+fn m20_option(path: str, name: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let .Some(db) = open_db(path) else { return "" }
     defer db.close()
     get_option(mut db, name, "")?
 }
 
-fn m20_set_option(path: str, name: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+fn m20_set_option(path: str, name: str, value: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let .Some(db) = open_db(path) else { return }
     defer db.close()
     set_option(mut db, name, value)?

@@ -65,7 +65,7 @@ fn m28_stub_serve(listener: std.os.Fd, stop: std.sync.Atomic<u32>) needs { std.s
     }
 }
 
-fn m28_set_option(db_path: str, name: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+fn m28_set_option(db_path: str, name: str, value: str) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let .Some(db) = open_db(db_path) else { return }
     defer db.close()
     set_option(mut db, name, value)?

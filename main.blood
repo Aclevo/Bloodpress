@@ -6332,7 +6332,7 @@ fn handle_favicon(mut db: bsqlite.Database, db_path: str) -> http.Response needs
     }
 }
 
-fn site_icon_links_from_db(db_path: str) -> str needs { std.sys.Fs } {
+fn site_icon_links_from_db(db_path: str) -> str needs { std.sys.Fs, std.sys.Clock } {
     let .Some(db) = open_db(db_path) else { return "" }
     defer db.close()
     let raw = match try get_option(mut db, "site_icon", "0") {
@@ -6350,7 +6350,7 @@ fn site_icon_links_from_db(db_path: str) -> str needs { std.sys.Fs } {
     "<link rel=\"icon\" href=\"${base}/wp-content/uploads/site-icon-32.png\" sizes=\"32x32\">\n<link rel=\"icon\" href=\"${base}/wp-content/uploads/site-icon-180.png\" sizes=\"180x180\">\n<link rel=\"apple-touch-icon\" href=\"${base}/wp-content/uploads/site-icon-180.png\">\n"
 }
 
-fn apply_site_icon_links(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs } {
+fn apply_site_icon_links(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
     match res.body {
         .Text(t) => {
             let links = site_icon_links_from_db(db_path)
