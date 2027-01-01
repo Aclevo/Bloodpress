@@ -5,3 +5,17 @@
 data/
 node_modules/
 test-results/
+
+# build output
+dist/
+build/
+out/
+target/
+bloodpress
+*.o
+
+# local artifacts
+*.log
+*.tar.gz
+.DS_Store
+tmp/
