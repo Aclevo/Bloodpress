@@ -1887,6 +1887,37 @@ fn auth_shell(site: str, doc_title: str, content: str) -> str {
     """
 }
 
+pub fn render_reset_password(site: str, login: str, key: str, error: str, notice: str) -> str {
+    let msg = if error.len() > 0u64 {
+        "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
+    } else if notice.len() > 0u64 {
+        "<div class=\"notice notice-info\"><p>${esc(notice)} <a href=\"/wp-login.php\">Log in</a></p></div>"
+    } else { "" }
+    let form_html = if notice.len() > 0u64 && error.len() == 0u64 {
+        ""
+    } else {
+        "<form name=\"resetpassform\" id=\"resetpassform\" action=\"/wp-login.php?action=rp\" method=\"post\">
+      <p>Enter your new password below.</p>
+      <input type=\"hidden\" name=\"rp_login\" value=\"${esc(login)}\">
+      <input type=\"hidden\" name=\"rp_key\" value=\"${esc(key)}\">
+      <label for=\"pass1\">New password</label>
+      <input type=\"password\" name=\"pass1\" id=\"pass1\" class=\"input\" value=\"\" size=\"20\" autocomplete=\"new-password\">
+      <label for=\"pass2\">Repeat the password</label>
+      <input type=\"password\" name=\"pass2\" id=\"pass2\" class=\"input\" value=\"\" size=\"20\" autocomplete=\"new-password\">
+      <input type=\"hidden\" name=\"_wpnonce\" value=\"\">
+      <input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button\" value=\"Save Password\">
+    </form>"
+    }
+    let doc_title = "Reset Password ‹ ${esc(site)} — Bloodpress"
+    let content = """
+    ${msg}
+    <h1>Reset Password</h1>
+    ${form_html}
+    <p class="below"><a href=\"/wp-login.php\">← Log in</a> | <a href=\"/\">← Go to ${esc(site)}</a></p>
+    """
+    auth_shell(site, doc_title, content)
+}
+
 pub fn render_lost_password(site: str, error: str, notice: str) -> str {
     let msg = if error.len() > 0u64 {
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
@@ -2129,6 +2160,7 @@ pub struct GeneralSettings {
     pub siteurl: str,
     pub home: str,
     pub new_admin_email: str,
+    pub pending_admin_email: str,
     pub users_can_register: str,
     pub default_role: str,
     pub wplang: str,
@@ -2193,11 +2225,15 @@ pub fn render_general_settings(
     errors: Vec<str>,
 ) -> str {
     let notices = notice_boxes(success, errors)
+    let pending_html = if cfg.pending_admin_email.len() > 0u64 {
+        "<div class=\"notice notice-info\"><p>There is a pending email change for ${esc(cfg.pending_admin_email)}. Please check that address for the confirmation link.</p></div>"
+    } else { "" }
     let reg_chk = option_checked(cfg.users_can_register == "1")
     let role_opts = role_select_options(cfg.default_role)
     let content = """
     <h1>General Settings</h1>
     ${notices}
+    ${pending_html}
     <form method="post" action="/wp-admin/options.php" class="card">
       <input type="hidden" name="option_page" value="general">
       <input type="hidden" name="action" value="update">

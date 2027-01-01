@@ -231,7 +231,7 @@ const PASSWORD_PARALLELISM: u32 = 1u32
 const PASSWORD_SALT_LEN: u64 = 16u64
 const PASSWORD_HASH_LEN: u64 = 32u64
 
-fn random_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
+pub fn random_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
     let bytes = std.sys.Random.bytes(24u64)?
     std.enc.hex_str(bytes.view_of())
 }
@@ -2599,10 +2599,25 @@ pub fn relative_age_utc(_utc: str) -> str {
 }
 
 
-// ---------- Phase 9: mail boundary ----------
+// ---------- Mail tokens (M23) ----------
 
-// Central mail adapter. All mail-dependent flows are UNKNOWN in the spec, so this
-// stub always fails without sending a message or inventing a template.
-pub fn send_mail_stub(_to: str, _subject: str, _body: str) -> bool {
-    false
+pub fn set_password_reset_token(mut db: bsqlite.Database, user_id: i64, key: str, expires_at: i64) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    set_option(mut db, "bp_reset_key_${user_id}", key)?
+    set_option(mut db, "bp_reset_expiry_${user_id}", "${expires_at}")?
+    ()
+}
+
+pub fn password_reset_token(mut db: bsqlite.Database, user_id: i64) -> Option<(str, i64)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let key = get_option(mut db, "bp_reset_key_${user_id}", "")?
+    if key.len() == 0u64 {
+        return Option.None
+    }
+    let exp = parse_uint(get_option(mut db, "bp_reset_expiry_${user_id}", "0")?)
+    Option.Some((key, exp))
+}
+
+pub fn clear_password_reset_token(mut db: bsqlite.Database, user_id: i64) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    delete_option(mut db, "bp_reset_key_${user_id}")?
+    delete_option(mut db, "bp_reset_expiry_${user_id}")?
+    ()
 }

@@ -561,7 +561,8 @@ test "phase2 registration toggle and general settings save protocol" {
             assert p2_index(ch, "Settings saved.") >= 0i64
             assert p2_index(ch, "value=\"Saved Site\"") >= 0i64
             assert p2_index(ch, "value=\"Just a tagline\"") >= 0i64
-            assert p2_index(ch, "value=\"boss@example.test\"") >= 0i64
+            assert p2_index(ch, "value=\"admin@example.test\"") >= 0i64
+            assert p2_index(ch, "The email could not be sent. Your site may not be correctly configured to send emails.") >= 0i64
             assert p2_index(ch, "<option value=\"editor\" selected>Editor</option>") >= 0i64
             assert p2_index(ch, "<option value=\"en_GB\" selected>English (UK)</option>") >= 0i64
             assert p2_index(ch, "<option value=\"UTC+02:00\" selected>UTC+02:00</option>") >= 0i64

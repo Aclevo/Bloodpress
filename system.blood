@@ -329,7 +329,7 @@ pub fn debug_is_on(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails 
     low == "1" || low == "true" || low == "on" || low == "yes"
 }
 
-pub fn self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     self_request_path("/", db_path)?
 }
 
@@ -366,7 +366,7 @@ fn has_cache_header(headers: str) -> bool {
     false
 }
 
-fn self_request_headers(path: str, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+fn self_request_headers(path: str, db_path: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
     raw.push_str("GET ")
     raw.push_str(path)
@@ -383,7 +383,7 @@ fn self_request_headers(path: str, db_path: str) -> str needs { std.sys.Fs, std.
     }
 }
 
-pub fn home_cache_header_present(db_path: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+pub fn home_cache_header_present(db_path: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } {
     let headers: Option<str> = try self_request_headers("/", db_path)
     match headers {
         .Some(h) => has_cache_header(h),
@@ -391,11 +391,11 @@ pub fn home_cache_header_present(db_path: str) -> bool needs { std.sys.Fs, std.s
     }
 }
 
-pub fn rest_self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn rest_self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     self_request_path("/index.php?rest_route=/", db_path)?
 }
 
-fn self_request_path(path: str, db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+fn self_request_path(path: str, db_path: str) -> u16 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
     raw.push_str("GET ")
     raw.push_str(path)
@@ -436,7 +436,7 @@ fn json_array_join(items: Vec<str>) -> str {
     out
 }
 
-pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let crit: Vec<str> = Vec.new()
     let rec: Vec<str> = Vec.new()
     let pas: Vec<str> = Vec.new()
@@ -484,12 +484,12 @@ pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<s
     (crit, rec, pas)
 }
 
-pub fn site_health_counts(mut db: bsqlite.Database, db_path: str) -> (i64, i64, i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn site_health_counts(mut db: bsqlite.Database, db_path: str) -> (i64, i64, i64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let (crit, rec, pas) = site_health_check_lists(mut db, db_path)?
     (crit.len().to_i64(), rec.len().to_i64(), pas.len().to_i64())
 }
 
-pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let (crit, rec, pas) = site_health_check_lists(mut db, db_path)?
     "{\"critical\":${json_array_join(crit)},\"recommended\":${json_array_join(rec)},\"passed\":${json_array_join(pas)}}"
 }

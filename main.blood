@@ -520,7 +520,133 @@ fn handle_postpass(req: http.Request, mut db: bsqlite.Database) -> http.Response
     res.with_added_header("Set-Cookie", c1).with_added_header("Set-Cookie", c2)
 }
 
-fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+fn url_encode_component(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn reset_link_for(mut db: bsqlite.Database, user_id: i64, login: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let key = random_token()?
+    let expires = now_secs() + 172800i64
+    set_password_reset_token(mut db, user_id, key.clone(), expires)?
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let link = "${home}/wp-login.php?action=rp&key=${key}&login=${url_encode_component(login.clone())}"
+    (key, link)
+}
+
+fn request_admin_email_change(mut db: bsqlite.Database, new_email: str, site: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let key = random_token()?
+    let expires = now_secs() + 172800i64
+    set_option(mut db, "bp_pending_admin_email", new_email)?
+    set_option(mut db, "bp_admin_email_key", key.clone())?
+    set_option(mut db, "bp_admin_email_key_expiry", "${expires}")?
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let link = "${home}/wp-admin/options-general.php?action=confirm_admin_email&key=${key}"
+    let subject = "[${site}] New Administration Email Address"
+    let body = "A request was made to change the administration email address of ${site} to ${new_email}.\n\nTo confirm this change, visit the following address:\n\n${link}\n\nIf this was a mistake, ignore this email and the address will stay the same.\n"
+    let sent = send_mail(mut db, new_email, subject, body)?
+    if !sent {
+        delete_option(mut db, "bp_pending_admin_email")?
+        delete_option(mut db, "bp_admin_email_key")?
+        delete_option(mut db, "bp_admin_email_key_expiry")?
+    }
+    sent
+}
+
+fn notify_comment_mail(mut db: bsqlite.Database, post: Post, cid: i64, author: str, email: str, content: str, approved: bool) -> () needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net } fails { bsqlite.Error } {
+    let enabled = if approved {
+        get_option(mut db, "comments_notify", "1")? == "1"
+    } else {
+        get_option(mut db, "moderation_notify", "1")? == "1"
+    }
+    if !enabled {
+        return ()
+    }
+    let admin_email = get_option(mut db, "new_admin_email", ADMIN_EMAIL)?
+    let site = site_title(mut db)?
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let subject = if approved {
+        "[${site}] New comment on ${post.title}"
+    } else {
+        "[${site}] Comment awaiting moderation on ${post.title}"
+    }
+    let intro = if approved {
+        "A new comment on \"${post.title}\" has been posted."
+    } else {
+        "A new comment on \"${post.title}\" is awaiting moderation."
+    }
+    let body = "${intro}\n\nAuthor: ${author}\nEmail: ${email}\nComment:\n${content}\n\nView: ${home}/?p=${post.id}#comment-${cid}\n"
+    let _ = send_mail(mut db, admin_email, subject, body)?
+    ()
+}
+
+fn reset_token_user(mut db: bsqlite.Database, login: str, key: str) -> Option<User> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let account = find_account(mut db, login.trim())?
+    match account {
+        .Some(acc) => {
+            match password_reset_token(mut db, acc.user.id)? {
+                .Some(t) => {
+                    if t.0 == key && t.1 >= now_secs() {
+                        Option.Some(acc.user)
+                    } else {
+                        Option.None
+                    }
+                }
+                .None => Option.None,
+            }
+        }
+        .None => Option.None,
+    }
+}
+
+fn handle_reset_password(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let site = site_title(mut db)?
+    let is_post = http.Request.method(req) is .Post
+    let mut_login = form_get(pairs, "login").trim().clone()
+    let mut_key = form_get(pairs, "key").trim().clone()
+    if is_post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        mut_login = form_get(bpairs, "rp_login").trim().clone()
+        mut_key = form_get(bpairs, "rp_key").trim().clone()
+        let user_opt = reset_token_user(mut db, mut_login.clone(), mut_key.clone())?
+        match user_opt {
+            .Some(u) => {
+                let pass1 = form_get(bpairs, "pass1")
+                let pass2 = form_get(bpairs, "pass2")
+                if pass1.len() == 0u64 {
+                    return html_response(200, render_reset_password(site, mut_login, mut_key, "Please enter a new password.", ""))
+                }
+                if pass1 != pass2 {
+                    return html_response(200, render_reset_password(site, mut_login, mut_key, "The two passwords do not match.", ""))
+                }
+                let _ = update_user_password(mut db, u.id, pass1)?
+                clear_password_reset_token(mut db, u.id)?
+                return html_response(200, render_reset_password(site, mut_login, mut_key, "", "Your password has been reset."))
+            }
+            .None => return html_response(200, render_reset_password(site, mut_login, mut_key, "Invalid key.", "")),
+        }
+    }
+    let user_opt = reset_token_user(mut db, mut_login.clone(), mut_key.clone())?
+    match user_opt {
+        .Some(_) => html_response(200, render_reset_password(site, mut_login, mut_key, "", "")),
+        .None => html_response(200, render_reset_password(site, mut_login, mut_key, "Invalid key.", "")),
+    }
+}
+
+fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let site = site_title(mut db)?
     let ident = form_get(pairs, "user_login")
     if ident.trim().len() == 0u64 {
@@ -528,15 +654,23 @@ fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http
     }
     let account = find_account(mut db, ident.trim())?
     match account {
-        .Some(_) => {
-            let err = "Error: The email could not be sent. Your site may not be correctly configured to send emails. Get support for resetting your password."
-            html_response(200, render_lost_password(site, err, ""))
+        .Some(acc) => {
+            let (key, link) = reset_link_for(mut db, acc.user.id, acc.user.login.clone())?
+            let _ = key
+            let subject = "[${site}] Password Reset"
+            let body = "Someone has requested a password reset for the following account:\n\nSite Name: ${site}\nUsername: ${acc.user.login}\n\nIf this was a mistake, ignore this email and nothing will happen.\n\nTo reset your password, visit the following address:\n\n${link}\n"
+            if send_mail(mut db, acc.user.email.clone(), subject, body)? {
+                html_response(200, render_lost_password(site, "", "Check your email for the password reset link."))
+            } else {
+                let err = "Error: The email could not be sent. Your site may not be correctly configured to send emails. Get support for resetting your password."
+                html_response(200, render_lost_password(site, err, ""))
+            }
         }
         .None => html_response(200, render_lost_password(site, "Error: There is no account with that username or email address.", "")),
     }
 }
 
-fn handle_register(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+fn handle_register(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     if !registration_enabled(mut db)? {
         return redirect_absolute(req, "/wp-login.php?registration=disabled")
             .with_added_header("Set-Cookie", "wordpress_test_cookie=WP%20Cookie%20check; path=/; HttpOnly")
@@ -566,7 +700,12 @@ fn handle_register(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
         let role = get_option(mut db, "default_role", "subscriber")?
         let final_role = if is_valid_role(role.clone()) { role } else { "subscriber" }
         let password = random_password()?
-        let _ = create_user(mut db, login.clone(), email.clone(), password, login.clone(), final_role, "", "", "", "")?
+        let uid = create_user(mut db, login.clone(), email.clone(), password, login.clone(), final_role, "", "", "", "")?
+        let (key, link) = reset_link_for(mut db, uid, login.clone())?
+        let _ = key
+        let subject = "[${site}] Registration Confirmation"
+        let body = "Welcome to ${site}.\n\nUsername: ${login}\n\nTo set your password, visit the following address:\n\n${link}\n"
+        let _ = send_mail(mut db, email.clone(), subject, body)?
         let c = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
         return redirect_response("/wp-login.php?checkemail=registered").with_added_header("Set-Cookie", c)
     }
@@ -585,7 +724,7 @@ fn login_redirect() -> http.Response {
     redirect_response("/wp-login.php?redirect_to=%2Fwp-admin%2F")
 }
 
-fn handle_dashboard(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+fn handle_dashboard(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "dashboard") {
@@ -1093,7 +1232,7 @@ fn handle_user_new_get(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     html_response(200, render_user_new(site, user, nv, data, ""))
 }
 
-fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "list_users") {
@@ -1136,6 +1275,11 @@ fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Res
     let display = "${first_name} ${last_name}".trim().clone()
     let final_display = if display.len() > 0u64 { display } else { login.clone() }
     let _ = create_user(mut db, login.clone(), email.clone(), pass1, final_display, norm, first_name, last_name, website, "")?
+    if form_get(pairs, "send_user_notification") == "1" {
+        let subject = "[${site}] New User Registration"
+        let body = "Username: ${login}\nPassword: ${pass1}\n\nLog in at: ${get_option(mut db, "home", DEFAULT_SITEURL)?}/wp-login.php\n"
+        let _ = send_mail(mut db, email.clone(), subject, body)?
+    }
     redirect_response("/wp-admin/users.php?user-created=true")
 }
 
@@ -1199,6 +1343,7 @@ fn general_cfg(mut db: bsqlite.Database) -> GeneralSettings needs { std.sys.Fs }
         siteurl: get_option(mut db, "siteurl", "")?,
         home: get_option(mut db, "home", "")?,
         new_admin_email: get_option(mut db, "new_admin_email", "")?,
+        pending_admin_email: get_option(mut db, "bp_pending_admin_email", "")?,
         users_can_register: get_option(mut db, "users_can_register", "0")?,
         default_role: get_option(mut db, "default_role", "subscriber")?,
         wplang: get_option(mut db, "WPLANG", "")?,
@@ -1216,14 +1361,29 @@ fn handle_general_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
         return forbidden()
     }
     let site = site_title(mut db)?
-    let cfg = general_cfg(mut db)?
-    let success = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
+    let mut_success = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
     let errors = take_flash_notices(mut db)?
+    if form_get(pairs, "action") == "confirm_admin_email" {
+        let key = form_get(pairs, "key")
+        let pending = get_option(mut db, "bp_pending_admin_email", "")?
+        let expected = get_option(mut db, "bp_admin_email_key", "")?
+        let exp = parse_uint(get_option(mut db, "bp_admin_email_key_expiry", "0")?)
+        if pending.len() > 0u64 && expected.len() > 0u64 && key == expected && now_secs() <= exp {
+            set_option(mut db, "new_admin_email", pending)?
+            delete_option(mut db, "bp_pending_admin_email")?
+            delete_option(mut db, "bp_admin_email_key")?
+            delete_option(mut db, "bp_admin_email_key_expiry")?
+            mut_success = "Administration email address updated."
+        } else {
+            errors.push("The confirmation link is invalid or has expired.")
+        }
+    }
+    let cfg = general_cfg(mut db)?
     let nv = nonce("options-general", user.id)
-    html_response(200, render_general_settings(site, user, nv, cfg, success, errors))
+    html_response(200, render_general_settings(site, user, nv, cfg, mut_success, errors))
 }
 
-fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_options") {
@@ -1259,8 +1419,17 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
         set_option(mut db, "blogdescription", form_get(pairs, "blogdescription").trim())?
     }
     let email_in = form_get(pairs, "new_admin_email").trim().clone()
-    if is_valid_email(email_in) {
-        set_option(mut db, "new_admin_email", email_in)?
+    if is_valid_email(email_in.clone()) {
+        let current_email = get_option(mut db, "new_admin_email", ADMIN_EMAIL)?
+        if email_in != current_email {
+            let site = site_title(mut db)?
+            let sent = request_admin_email_change(mut db, email_in.clone(), site)?
+            if sent {
+                push_flash_notice(mut db, "Confirmation email sent to ${email_in}. Please check that address to confirm the change.")?
+            } else {
+                push_flash_notice(mut db, "The email could not be sent. Your site may not be correctly configured to send emails.")?
+            }
+        }
     } else {
         push_flash_notice(mut db, "The email address entered did not appear to be a valid email address. Please enter a valid email address.")?
     }
@@ -1570,7 +1739,7 @@ fn keys_match(keys: str, hay: str) -> bool {
     false
 }
 
-fn handle_comments_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_comments_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock } fails { bsqlite.Error } {
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let pairs = http.Form.parse(body)
     let site = site_title(mut db)?
@@ -1663,7 +1832,8 @@ fn handle_comments_post(req: http.Request, mut db: bsqlite.Database) -> http.Res
             }
         }
     }
-    let cid = create_comment(mut db, post.id, parent, mut_author.clone(), mut_email.clone(), mut_url.clone(), client_ip, content, approved, now_utc(), mut_user_id, "comment")?
+    let cid = create_comment(mut db, post.id, parent, mut_author.clone(), mut_email.clone(), mut_url.clone(), client_ip, content.clone(), approved, now_utc(), mut_user_id, "comment")?
+    notify_comment_mail(mut db, post.clone(), cid, mut_author.clone(), mut_email.clone(), content.clone(), approved == "1")?
     let consent = form_get(pairs, "wp-comment-cookies-consent") == "yes"
     let hash = nonce("comment-moderation-${cid}", 0i64)
     let base_resp = if approved == "1" {
@@ -1729,7 +1899,7 @@ fn apply_comment_action(mut db: bsqlite.Database, action: str, id: i64) -> str n
     ""
 }
 
-fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_comments") {
@@ -1758,7 +1928,11 @@ fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
                     .Some(parent_c) => {
                         let a = if author.len() > 0u64 { author } else { user.display_name.clone() }
                         let e = if email.len() > 0u64 { email } else { user.email.clone() }
-                        let _ = create_comment(mut db, parent_c.post_id, parent_id, a, e, url, "127.0.0.1", reply, "1", now_utc(), user.id, "comment")?
+                        let cid = create_comment(mut db, parent_c.post_id, parent_id, a.clone(), e.clone(), url, "127.0.0.1", reply.clone(), "1", now_utc(), user.id, "comment")?
+                        match get_post(mut db, parent_c.post_id)? {
+                            .Some(rp) => notify_comment_mail(mut db, rp, cid, a, e, reply, true)?,
+                            .None => {},
+                        }
                     }
                     .None => {}
                 }
@@ -2838,7 +3012,7 @@ fn json_ok(body: str) -> http.Response {
     http.Response.text(200, body.clone()).with_content_type("application/json; charset=UTF-8")
 }
 
-fn handle_site_health(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_site_health(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_options") { return forbidden() }
@@ -4678,7 +4852,7 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
     Option.None
 }
 
-fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
     let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
     let pairs = http.Form.parse(query)
@@ -4737,6 +4911,14 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
             }
             let c = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
             return html_response(200, "").with_added_header("Set-Cookie", c)
+        }
+        if action == "rp" {
+            if method is .Post {
+                let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+                let bpairs = http.Form.parse(body)
+                return handle_reset_password(req, bpairs, mut db)?
+            }
+            return handle_reset_password(req, pairs, mut db)?
         }
         if action == "lostpassword" {
             if method is .Post {
@@ -4947,7 +5129,7 @@ fn add_common_headers(move res: http.Response, host: str) -> http.Response {
         .with_added_header("X-Content-Type-Options", "nosniff")
 }
 
-fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } {
     let marker = "<!--site-health-badge-->"
     let hidden = "<span class=\"awaiting-mod site-health-count\" style=\"display:none\"></span>"
     match res.body {
@@ -4970,7 +5152,7 @@ fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response ne
     }
 }
 
-fn site_health_counts_db(db_path: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn site_health_counts_db(db_path: str) -> Option<i64> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } {
     let .Some(db) = open_db(db_path) else { return Option.None }
     defer db.close()
     let counts: Option<(i64, i64, i64)> = try site_health_counts(mut db, db_path)
@@ -4980,7 +5162,7 @@ fn site_health_counts_db(db_path: str) -> Option<i64> needs { std.sys.Fs, std.sy
     }
 }
 
-layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/*rest", 1)?
         b.add(.Post, "/*rest", 2, http.RoutePolicy { max_body: Option.Some(4194304u64) })?
