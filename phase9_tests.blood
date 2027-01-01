@@ -118,11 +118,21 @@ fn p9_xmlrpc(method: str, params: str) -> http.Response needs { http.App } {
 }
 
 test "phase9 site health updates about and abilities" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let tmp = std.test.TempDir.with_prefix("bp9a")?
         defer std.test.TempDir.close_quiet(move tmp)
         let db_path = std.path.join(tmp.path(), "site.db")
         p9_seed(db_path.clone())?
+        let (stub_listener, stub_port) = m28_stub_listen()?
+        defer std.sys.Net.close_quiet(move stub_listener)
+        let stub_stop: std.sync.Atomic<u32> = std.sync.Atomic.new<u32>(0u32)
+        scope {
+        let stub_srv = fork { m28_stub_serve(stub_listener, stub_stop) }
+        defer {
+            stub_stop.store(1u32, std.sync.Ordering.Release)
+            let _ = std.tasks.Task.join<(), std.tasks.NoError>(move stub_srv)
+        }
+        m28_set_option(db_path.clone(), "home", "http://127.0.0.1:${stub_port}")?
         provide { Web.Live(db_path.clone()) } {
             let token = p9_login()
             let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
@@ -215,6 +225,7 @@ test "phase9 site health updates about and abilities" {
             assert p9_contains(one, "ipsum/get-design-guide")
             let missing = http.call(.Get, "/index.php?rest_route=/wp-abilities/v1/abilities/core/nope", rh.clone())
             assert missing.status == 404 && p9_contains(p9_body(missing), "rest_ability_not_found")
+        }
         }
     }
 }

@@ -585,7 +585,7 @@ fn login_redirect() -> http.Response {
     redirect_response("/wp-login.php?redirect_to=%2Fwp-admin%2F")
 }
 
-fn handle_dashboard(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+fn handle_dashboard(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "dashboard") {
@@ -2867,9 +2867,47 @@ fn handle_about(req: http.Request, mut db: bsqlite.Database) -> http.Response ne
     html_response(200, render_about(site, user))
 }
 
-fn handle_admin_ajax(req: http.Request) -> http.Response {
-    let _ = req
+fn admin_ajax_zero() -> http.Response {
     http.Response.text(200, "0").with_content_type("text/html; charset=UTF-8")
+}
+
+fn admin_ajax_forbidden() -> http.Response {
+    http.Response.text(403, "-1").with_content_type("text/html; charset=UTF-8")
+}
+
+fn handle_admin_ajax(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let _ = db_path
+    let method = http.Request.method(req)
+    let body = if method is .Post { std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? "" } else { "" }
+    let bpairs = http.Form.parse(body)
+    let action = if form_get(bpairs, "action").len() > 0u64 { form_get(bpairs, "action") } else { form_get(pairs, "action") }
+    if action.len() == 0u64 { return admin_ajax_zero() }
+    let user_opt = request_user(mut db, req)?
+    if action == "heartbeat" {
+        let .Some(user) = user_opt else { return admin_ajax_zero() }
+        let provided = if form_get(bpairs, "_nonce").len() > 0u64 { form_get(bpairs, "_nonce") } else if form_get(pairs, "_nonce").len() > 0u64 { form_get(pairs, "_nonce") } else if form_get(bpairs, "_ajax_nonce").len() > 0u64 { form_get(bpairs, "_ajax_nonce") } else { form_get(pairs, "_ajax_nonce") }
+        let expected = nonce("heartbeat", user.id)
+        if provided.len() == 0u64 || provided != expected {
+            return admin_ajax_forbidden()
+        }
+        let t = now_secs()
+        let body_json = "{\"response\":{\"server_time\":${t},\"user_id\":${user.id},\"user_login\":\"${json_esc(user.login)}\",\"wp_version\":\"${PRODUCT_VERSION}\"},\"nonce\":\"${expected}\",\"server_time\":${t}}"
+        return json_ok(body_json)
+    }
+    if action == "health-check-site-status-result" {
+        let .Some(user) = user_opt else { return admin_ajax_zero() }
+        let provided = if form_get(bpairs, "_wpnonce").len() > 0u64 { form_get(bpairs, "_wpnonce") } else if form_get(bpairs, "_ajax_nonce").len() > 0u64 { form_get(bpairs, "_ajax_nonce") } else { form_get(bpairs, "_nonce") }
+        let expected = nonce("health-check-site-status-result", user.id)
+        if provided.len() == 0u64 || provided != expected {
+            return admin_ajax_forbidden()
+        }
+        if !role_can(user.role, "manage_options") {
+            return http.Response.text(403, "-1").with_content_type("text/html; charset=UTF-8")
+        }
+        let checks = site_health_checks_json(mut db, db_path)?
+        return json_ok(checks)
+    }
+    admin_ajax_zero()
 }
 
 fn xmlrpc_escape(s: str) -> str {
@@ -4678,7 +4716,7 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
     Option.None
 }
 
-fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
     let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
     let pairs = http.Form.parse(query)
@@ -4915,7 +4953,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return http.Response.text(405, "XML-RPC server accepts POST requests only.")
     }
     if path == "/wp-admin/admin-ajax.php" {
-        return handle_admin_ajax(req)
+        return handle_admin_ajax(req, pairs, mut db, db_path.clone())?
     }
     if path == "/wp-admin/site-health.php" {
         return handle_site_health(req, pairs, mut db, db_path.clone())?
@@ -4947,7 +4985,7 @@ fn add_common_headers(move res: http.Response, host: str) -> http.Response {
         .with_added_header("X-Content-Type-Options", "nosniff")
 }
 
-fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
     let marker = "<!--site-health-badge-->"
     let hidden = "<span class=\"awaiting-mod site-health-count\" style=\"display:none\"></span>"
     match res.body {
@@ -4970,7 +5008,7 @@ fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response ne
     }
 }
 
-fn site_health_counts_db(db_path: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn site_health_counts_db(db_path: str) -> Option<i64> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
     let .Some(db) = open_db(db_path) else { return Option.None }
     defer db.close()
     let counts: Option<(i64, i64, i64)> = try site_health_counts(mut db, db_path)
@@ -4980,26 +5018,47 @@ fn site_health_counts_db(db_path: str) -> Option<i64> needs { std.sys.Fs, std.sy
     }
 }
 
-layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+fn web_handle(mut req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
+    let host = req.header("Host") ?? "127.0.0.1:8080"
+    let res: Option<http.Response> = try dispatch(req, db_path.clone())
+    let r = match res {
+        .Some(r) => r,
+        .None => http.Response.text(500, "Internal Server Error"),
+    }
+    let with_badge = apply_site_health_badge(r, db_path)
+    add_common_headers(with_badge, host)
+}
+
+layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/*rest", 1)?
         b.add(.Post, "/*rest", 2, http.RoutePolicy { max_body: Option.Some(4194304u64) })?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        let host = req.header("Host") ?? "127.0.0.1:8080"
-        let res: Option<http.Response> = try dispatch(req, db_path)
-        let r = match res {
-            .Some(r) => r,
-            .None => http.Response.text(500, "Internal Server Error"),
-        }
-        let with_badge = apply_site_health_badge(r, db_path.clone())
-        add_common_headers(with_badge, host)
+        web_handle(mut req, db_path.clone())
     }
 }
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict, bsqlite.Error, std.os.Errno } {
-    provide { std.sys.Host } {
+layer Web.Exchange(move db_path: str): http.Exchange needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(http.Method.Get, "/*rest", 1u32, http.BodyPlan.Worker { max_bytes: Option.None })?
+        b.add(http.Method.Post, "/*rest", 2u32, http.RoutePolicy { max_body: Option.Some(4194304u64), body_plan: http.BodyPlan.Worker { max_bytes: Option.Some(4194304u64) } })?
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(web_handle(mut req, db_path.clone()))
+    }
+}
+
+layer Web.WorkerHandler(move db_path: str): http.WorkerHandler needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        http.Outcome.Reply(web_handle(mut req, db_path.clone()))
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, bsqlite.Error, std.os.Errno, http.WorkerLimitExceeded } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, http.SseHub.None } {
         let args = std.os.args()
         let cmd = if args.len() > 0u64 { args[0].clone() } else { "serve" }
         let db_path = if args.len() > 1u64 { args[1].clone() } else { "bloodpress.db" }
@@ -5025,9 +5084,46 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict, bsqlite.Error, std.os
         defer sdb.close()
         create_schema(mut sdb)?
         let port: u16 = if args.len() > 2u64 { parse_uint(args[2]).to_u16() } else { 8080u16 }
+        if port != 8080u16 {
+            let url = "http://127.0.0.1:${port}"
+            let s_opt = get_option(mut sdb, "siteurl", DEFAULT_SITEURL)?
+            if s_opt == DEFAULT_SITEURL || s_opt == "http://127.0.0.1:8080" {
+                set_option(mut sdb, "siteurl", url.clone())?
+            }
+            let h_opt = get_option(mut sdb, "home", DEFAULT_SITEURL)?
+            if h_opt == DEFAULT_SITEURL || h_opt == "http://127.0.0.1:8080" {
+                set_option(mut sdb, "home", url)?
+            }
+        }
         std.sys.Stdio.eprintln("Bloodpress running at http://127.0.0.1:${port}/ (db: $db_path)")
-        provide { Web.Live(db_path.clone()) } {
-            http.serve(port)?
+        let pool: http.WorkerPool = http.WorkerPool.new(http.WorkerConfig {
+            offload: http.OffloadOptions { max_in_flight: 64u64, retry_after_secs: Option.Some(1u64) },
+            workers: 8u64,
+            max_response_bytes: 0u64,
+        })?
+        defer pool.release()
+        provide {
+            Web.Exchange(db_path.clone()),
+            Web.WorkerHandler(db_path.clone()),
+            http.Ticker.None,
+            http.PipeLane.None,
+        } {
+            let served: bool = scope {
+                let t_pool = fork { pool.run() }
+                let ok: bool = provide { http.WorkerLane.FromPool(pool) } {
+                    let r: Option<()> = try http.serve_exchange(port)
+                    match r {
+                        .Some(_) => true,
+                        .None => false,
+                    }
+                }
+                pool.close()
+                let _ = std.tasks.Task.join_ok<()>(move t_pool)
+                ok
+            }
+            if !served {
+                std.sys.Stdio.eprintln("Bloodpress server stopped")
+            }
         }
     }
 }

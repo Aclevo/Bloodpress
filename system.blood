@@ -329,8 +329,95 @@ pub fn debug_is_on(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails 
     low == "1" || low == "true" || low == "on" || low == "yes"
 }
 
-pub fn self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
-    self_request_path("/", db_path)?
+pub struct HttpProbe {
+    pub ok: bool,
+    pub status: u16,
+    pub headers: str,
+    pub error: str,
+}
+
+pub struct DotorgProbe {
+    pub configured: bool,
+    pub skipped: bool,
+    pub ok: bool,
+    pub status: u16,
+    pub error: str,
+}
+
+fn probe_error_text(err: http.ClientError) -> str {
+    match err {
+        .Request { kind, .. } => match kind {
+            .Connect { detail } => "Could not connect: ${detail}",
+            .Dns { host, detail } => "Could not resolve host: ${host}: ${detail}",
+            .Tls { detail, .. } => "TLS error: ${detail}",
+            .Timeout { .. } => "Request timed out",
+            .Insecure => "HTTP is not permitted for this URL",
+            .PrivateAddress { host, .. } => "Address for ${host} is not allowed",
+            .InvalidUrl { detail } => "Invalid URL: ${detail}",
+            .Transport { detail } => "Transport error: ${detail}",
+            _ => "Request failed",
+        },
+        .Response { status, .. } => "HTTP response error: ${status}",
+    }
+}
+
+pub fn http_probe(url: str) -> HttpProbe needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    let timeout = http.ClientTimeout { connect_ms: 750u64, headers_ms: 1250u64, total_ms: 1500u64, idle_ms: 750u64 }
+    let opts = http.RequestOptions {
+        bearer: Option.None,
+        headers: Vec.new(),
+        timeout: Option.Some(timeout),
+        max_response_bytes: Option.Some(2_097_152u64),
+    }
+    provide {
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+        http.DnsLookup,
+        tls.Unaudited,
+    } {
+        let out: Result<http.ClientResponse, http.ClientError> = try {
+            let r = http.Client.get(url.clone(), opts)?
+            Result.Ok(move r)
+        } catch {
+            err => Result.Err(err),
+        }
+        match out {
+            .Ok(res) => {
+                let hs: str = ""
+                let entries = res.headers.entries()
+                for i in 0..entries.len() {
+                    hs = "${hs}${entries[i].name}: ${std.text.from_utf8_slice(entries[i].value.view_of()) ?? ""}\r\n"
+                }
+                HttpProbe { ok: res.status >= 200u16 && res.status < 400u16, status: res.status, headers: hs, error: "" }
+            }
+            .Err(err) => HttpProbe { ok: false, status: 0u16, headers: "", error: probe_error_text(err) },
+        }
+    }
+}
+
+fn trim_home_url(raw: str) -> str {
+    let t = raw.trim().clone()
+    if t.ends_with("/") { t[0..t.len() - 1u64].clone() } else { t }
+}
+
+pub fn self_request_probe(mut db: bsqlite.Database, db_path: str) -> HttpProbe needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error } {
+    let _ = db_path
+    let base = trim_home_url(get_option(mut db, "home", DEFAULT_SITEURL)?)
+    http_probe("${base}/")
+}
+
+pub fn rest_self_request_probe(mut db: bsqlite.Database, db_path: str) -> HttpProbe needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error } {
+    let _ = db_path
+    let base = trim_home_url(get_option(mut db, "home", DEFAULT_SITEURL)?)
+    http_probe("${base}/index.php?rest_route=/")
+}
+
+pub fn self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    let .Some(db) = open_db(db_path.clone()) else { return 0u16 }
+    defer db.close()
+    match try self_request_probe(mut db, db_path) {
+        .Ok(p) => p.status,
+        .Err(_) => 0u16,
+    }
 }
 
 pub fn background_updates_ok(mut db: bsqlite.Database, db_path: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -347,7 +434,36 @@ pub fn update_service_ok(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } 
     t.starts_with("https://")
 }
 
-fn has_cache_header(headers: str) -> bool {
+fn is_no_network_error(msg: str) -> bool {
+    std.text.ascii_lower_str(msg).contains("could not resolve host")
+        || msg.contains("Network is unreachable")
+        || msg.contains("network is unreachable")
+        || msg.contains("No route to host")
+        || msg.contains("no route to host")
+        || msg.contains("Temporary failure in name resolution")
+}
+
+pub fn dotorg_probe(mut db: bsqlite.Database) -> DotorgProbe needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error } {
+    let raw = get_option(mut db, "bloodpress_update_url", "")?
+    let url = raw.trim().clone()
+    if url.len() == 0u64 {
+        return DotorgProbe { configured: false, skipped: true, ok: true, status: 0u16, error: "" }
+    }
+    if !url.starts_with("https://") {
+        return DotorgProbe { configured: true, skipped: false, ok: false, status: 0u16, error: "The configured update service URL is not reachable over HTTPS." }
+    }
+    let p = http_probe(url)
+    if p.ok {
+        return DotorgProbe { configured: true, skipped: false, ok: true, status: p.status, error: "" }
+    }
+    if p.status == 0u16 && is_no_network_error(p.error.clone()) {
+        return DotorgProbe { configured: true, skipped: true, ok: true, status: 0u16, error: p.error }
+    }
+    let msg = if p.error.len() > 0u64 { p.error } else { "The update service returned HTTP ${p.status}." }
+    DotorgProbe { configured: true, skipped: false, ok: false, status: p.status, error: msg }
+}
+
+pub fn has_cache_header(headers: str) -> bool {
     let names = ["age", "last-modified", "etag", "via", "x-cache-enabled", "x-cache-disabled", "cf-cache-status", "x-cache", "x-cache-status", "x-proxy-cache", "x-varnish", "x-litespeed-cache", "x-srcache-store-status", "x-srcache-fetch-status"].to_vec()
     for line in headers.lines() {
         let l = line.trim()
@@ -366,50 +482,25 @@ fn has_cache_header(headers: str) -> bool {
     false
 }
 
-fn self_request_headers(path: str, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
-    let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
-    raw.push_str("GET ")
-    raw.push_str(path)
-    raw.push_str(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-    let scan = 0u64
-    let parsed = http.next_request(raw.view_of(), mut scan, 0u64)
-    match parsed {
-        .Whole { req: wire } => {
-            let req = http.Request.from_wire(wire, move raw)
-            let res = dispatch(req, db_path)?
-            res.headers
-        }
-        _ => ""
+pub fn home_cache_probe(mut db: bsqlite.Database, db_path: str) -> HttpProbe needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error } {
+    self_request_probe(mut db, db_path)?
+}
+
+pub fn home_cache_header_present(db_path: str) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    let .Some(db) = open_db(db_path.clone()) else { return false }
+    defer db.close()
+    match try home_cache_probe(mut db, db_path) {
+        .Ok(p) => p.ok && has_cache_header(p.headers),
+        .Err(_) => false,
     }
 }
 
-pub fn home_cache_header_present(db_path: str) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    let headers: Option<str> = try self_request_headers("/", db_path)
-    match headers {
-        .Some(h) => has_cache_header(h),
-        .None => false,
-    }
-}
-
-pub fn rest_self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
-    self_request_path("/index.php?rest_route=/", db_path)?
-}
-
-fn self_request_path(path: str, db_path: str) -> u16 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
-    let raw: std.bytes.Bytes = std.bytes.Bytes.with_capacity(128u64)
-    raw.push_str("GET ")
-    raw.push_str(path)
-    raw.push_str(" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-    let scan = 0u64
-    let parsed = http.next_request(raw.view_of(), mut scan, 0u64)
-    match parsed {
-        .Whole { req: wire } => {
-            let req = http.Request.from_wire(wire, move raw)
-            let res = dispatch(req, db_path)?
-            res.status
-        }
-        .Refused { status, .. } => status
-        _ => 0u16
+pub fn rest_self_request_status(db_path: str) -> u16 needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } {
+    let .Some(db) = open_db(db_path.clone()) else { return 0u16 }
+    defer db.close()
+    match try rest_self_request_probe(mut db, db_path) {
+        .Ok(p) => p.status,
+        .Err(_) => 0u16,
     }
 }
 
@@ -436,7 +527,7 @@ fn json_array_join(items: Vec<str>) -> str {
     out
 }
 
-pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<str>, Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error } {
     let crit: Vec<str> = Vec.new()
     let rec: Vec<str> = Vec.new()
     let pas: Vec<str> = Vec.new()
@@ -469,27 +560,29 @@ pub fn site_health_check_lists(mut db: bsqlite.Database, db_path: str) -> (Vec<s
         pas.push(health_check_item("Debug mode is off", "good", "Security", "The debug mode option is not enabled."))
     }
     let loop_desc = "Loopback requests are used to run scheduled events, and are also used by the built-in editors for themes and plugins to verify code stability."
-    let loop_status = self_request_status(db_path)?
-    if loop_status == 200u16 {
+    let lp = self_request_probe(mut db, db_path)?
+    if lp.ok && lp.status == 200u16 {
         pas.push(health_check_item("Your site can perform loopback requests", "good", "Performance", loop_desc))
     } else {
-        crit.push(health_check_item("Your site could not complete a loopback request", "critical", "Performance", "${loop_desc} A self-request to the site front page returned HTTP ${loop_status}."))
+        let err = if lp.status != 0u16 { "A self-request to the site front page returned HTTP ${lp.status}." } else { "A loopback request to the site front page failed. Error: ${lp.error}" }
+        crit.push(health_check_item("Your site could not complete a loopback request", "critical", "Performance", "${loop_desc}<p>${err} (http_request_failed)</p>"))
     }
-    let rest_status = rest_self_request_status(db_path)?
-    if rest_status == 200u16 {
+    let rp = rest_self_request_probe(mut db, db_path)?
+    if rp.ok && rp.status == 200u16 {
         pas.push(health_check_item("The REST API is reachable", "good", "Security", "A self-request to the REST API root returned HTTP 200."))
     } else {
-        crit.push(health_check_item("The REST API encountered an error", "critical", "Security", "A self-request to the REST API root returned HTTP ${rest_status}."))
+        let err = if rp.status != 0u16 { "A self-request to the REST API root returned HTTP ${rp.status}." } else { "A loopback request to the REST API root failed. Error: ${rp.error}" }
+        crit.push(health_check_item("The REST API encountered an error", "critical", "Security", "${err} (http_request_failed)"))
     }
     (crit, rec, pas)
 }
 
-pub fn site_health_counts(mut db: bsqlite.Database, db_path: str) -> (i64, i64, i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn site_health_counts(mut db: bsqlite.Database, db_path: str) -> (i64, i64, i64) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error } {
     let (crit, rec, pas) = site_health_check_lists(mut db, db_path)?
     (crit.len().to_i64(), rec.len().to_i64(), pas.len().to_i64())
 }
 
-pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+pub fn site_health_checks_json(mut db: bsqlite.Database, db_path: str) -> str needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error } {
     let (crit, rec, pas) = site_health_check_lists(mut db, db_path)?
     "{\"critical\":${json_array_join(crit)},\"recommended\":${json_array_join(rec)},\"passed\":${json_array_join(pas)}}"
 }

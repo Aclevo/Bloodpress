@@ -2126,7 +2126,7 @@ pub fn handle_rest(
     pairs: Vec<(str, str)>,
     mut db: bsqlite.Database,
     db_path: str,
-) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let raw_route = form_get(pairs, "rest_route")
     let route0 = if raw_route.len() == 0u64 { "/" } else { raw_route.clone() }
     let qpos = match try route0.find("?") {
@@ -2164,7 +2164,7 @@ fn rest_dispatch(
     pairs: Vec<(str, str)>,
     mut db: bsqlite.Database,
     db_path: str,
-) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let raw_route = form_get(pairs, "rest_route")
     let route = if raw_route.len() == 0u64 { "/" } else { raw_route.clone() }
     let inner_q = ""
@@ -2305,12 +2305,13 @@ fn rest_dispatch(
                     return rest_json(200u16, health_test_body("background_updates", "Background updates are not working as expected", "recommended", "Security", "${bg_desc}<p>Background updates may not be working because the database or uploads folder is not writable, or automatic updates are disabled.</p>", ""))
                 }
                 if test_name == "loopback-requests" {
-                    let st = self_request_status(db_path.clone())?
+                    let lp = self_request_probe(mut db, db_path.clone())?
                     let lb_desc = "<p>Loopback requests are used to run scheduled events, and are also used by the built-in editors for themes and plugins to verify code stability.</p>"
-                    if st == 200u16 {
+                    if lp.ok && lp.status == 200u16 {
                         return rest_json(200u16, health_test_body("loopback_requests", "Your site can perform loopback requests", "good", "Performance", lb_desc, ""))
                     }
-                    return rest_json(200u16, health_test_body("loopback_requests", "Your site could not complete a loopback request", "critical", "Performance", "${lb_desc}<p>The loopback request to your site failed, this means features relying on them are not currently working as expected.<br>Error: A self-request to the site front page returned HTTP ${st}. (http_request_failed)</p>", ""))
+                    let err = if lp.status != 0u16 { "A self-request to the site front page returned HTTP ${lp.status}." } else { lp.error.clone() }
+                    return rest_json(200u16, health_test_body("loopback_requests", "Your site could not complete a loopback request", "critical", "Performance", "${lb_desc}<p>The loopback request to your site failed, this means features relying on them are not currently working as expected.<br>Error: ${err} (http_request_failed)</p>", ""))
                 }
                 if test_name == "https-status" {
                     let home = trim_trailing_slash(get_option(mut db, "home", DEFAULT_SITEURL)?)
@@ -2324,10 +2325,14 @@ fn rest_dispatch(
                 }
                 if test_name == "dotorg-communication" {
                     let dc_desc = "<p>Communicating with the Bloodpress servers is used to check for new versions, and to both install and update Bloodpress core, themes or plugins.</p>"
-                    if update_service_ok(mut db)? {
+                    let dp = dotorg_probe(mut db)?
+                    if dp.ok && dp.skipped {
+                        return rest_json(200u16, health_test_body("dotorg_communication", "Can communicate with the Bloodpress servers", "good", "Security", "${dc_desc}<p>The update service check was skipped because the site has no network connection or no update service is configured.</p>", ""))
+                    }
+                    if dp.ok {
                         return rest_json(200u16, health_test_body("dotorg_communication", "Can communicate with the Bloodpress servers", "good", "Security", dc_desc, ""))
                     }
-                    return rest_json(200u16, health_test_body("dotorg_communication", "Can communicate with the Bloodpress servers", "recommended", "Security", "${dc_desc}<p>The configured update service URL is not reachable over HTTPS.</p>", ""))
+                    return rest_json(200u16, health_test_body("dotorg_communication", "Could not communicate with the Bloodpress servers", "recommended", "Security", "${dc_desc}<p>The configured update service URL could not be reached over HTTPS. Error: ${dp.error} (http_request_failed)</p>", ""))
                 }
                 if test_name == "authorization-header" {
                     let home = trim_trailing_slash(get_option(mut db, "home", DEFAULT_SITEURL)?)
@@ -2346,11 +2351,14 @@ fn rest_dispatch(
                 if test_name == "page-cache" {
                     let pc_base = "<p>Page cache enhances the speed and performance of your site by saving and serving static pages instead of calling for a page every time a user visits.</p><p>Page cache is detected by looking for an active page cache plugin as well as making three requests to the homepage and looking for one or more of the following HTTP client caching response headers:</p><code>cache-control</code>, <code>expires</code>, <code>age</code>, <code>last-modified</code>, <code>etag</code>, <code>via</code>, <code>x-cache-enabled</code>, <code>x-cache-disabled</code>, <code>cf-cache-status</code>, <code>x-cache</code>, <code>x-litespeed-cache</code>, <code>x-srcache-store-status</code>, <code>x-srcache-fetch-status</code>, <code>x-cache-status</code>, <code>x-proxy-cache</code>, <code>x-varnish.</code>"
                     let pc_act = "<p><a href=\"https://developer.wordpress.org/advanced-administration/performance/optimization/#caching\" target=\"_blank\" rel=\"noreferrer\">Learn more about page cache<span class=\"screen-reader-text\"> (opens in a new tab)</span><span aria-hidden=\"true\" class=\"dashicons dashicons-external\"></span></a></p>"
-                    if home_cache_header_present(db_path.clone()) {
+                    let pc_probe = home_cache_probe(mut db, db_path.clone())?
+                    if pc_probe.ok && has_cache_header(pc_probe.headers.clone()) {
                         return rest_json(200u16, health_test_body("page_cache", "Page cache is detected", "good", "Performance", pc_base, pc_act))
                     }
-                    let st = self_request_status(db_path.clone())?
-                    let prefix = if st == 200u16 { "" } else { "<p>Unable to detect page cache due to possible loopback request problem. Please verify that the loopback request test is passing. Error: A self-request to the site front page returned HTTP ${st}. (Code: http_request_failed)</p>" }
+                    let prefix = if pc_probe.ok { "" } else {
+                        let err = if pc_probe.status != 0u16 { "A self-request to the site front page returned HTTP ${pc_probe.status}." } else { pc_probe.error.clone() }
+                        "<p>Unable to detect page cache due to possible loopback request problem. Please verify that the loopback request test is passing. Error: ${err} (Code: http_request_failed)</p>"
+                    }
                     return rest_json(200u16, health_test_body("page_cache", "Unable to detect the presence of page cache", "recommended", "Performance", "${prefix}${pc_base}", pc_act))
                 }
             }
