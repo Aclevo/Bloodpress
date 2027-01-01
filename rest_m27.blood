@@ -470,7 +470,7 @@ pub fn m27_front_nav(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails
     let mrs = db.query_params("SELECT term_id FROM nav_menus WHERE locations LIKE '%primary%' ORDER BY term_id ASC LIMIT 1", [])?
     let menu_id = match mrs.get(0) { .Some(row) => m27_cell_i64(row, 0), .None => 0i64 }
     if menu_id <= 0i64 { return "" }
-    let rs = db.query_params("SELECT id, title, url, parent FROM nav_menu_items WHERE menu_id = ? ORDER BY position ASC, id ASC", [m27_pv_int(menu_id)])?
+    let rs = db.query_params("SELECT id, title, url, parent, object, object_id FROM nav_menu_items WHERE menu_id = ? ORDER BY position ASC, id ASC", [m27_pv_int(menu_id)])?
     if rs.is_empty() { return "" }
     let out: str = ""
     for i in 0..rs.len() {

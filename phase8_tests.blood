@@ -186,7 +186,7 @@ test "phase8 settings tools privacy export and import" {
             assert p8_contains(co, "<title>Connectors ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(co, "<h1>Connectors</h1>")
             for p in ["Akismet Anti-spam", "Anthropic", "Google", "OpenAI"].to_vec() { assert p8_contains(co, p) }
-            assert p8_contains(co, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
+            assert !p8_contains(co, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
             let to = p8_body(http.call(.Get, "/wp-admin/tools.php", cookie.clone()))
             assert p8_contains(to, "<title>Tools ‹ Bloodpress Lab — Bloodpress</title>")
             assert p8_contains(to, "<h1>Tools</h1>") && p8_contains(to, "Categories and Tags Converter")
@@ -407,7 +407,10 @@ test "phase8 privacy requests split by kind headings bulk actions and completion
             // Confirm the export request with the link shown when mail is unavailable.
             let confirmed = http.call(.Get, e2_link.clone(), "")
             assert confirmed.status == 200
-            assert p8_contains(p8_body(confirmed), "Thanks for confirming your export request.")
+            let confirmed_body = p8_body(confirmed)
+            assert p8_contains(confirmed_body.clone(), "Thanks for confirming your export request.")
+            assert p8_contains(confirmed_body.clone(), "class=\"notice notice-success\"")
+            assert p8_contains(confirmed_body, ".notice-success { border-left-color: #00a32a; }")
             let bulk_done = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${exid}")].to_vec())
             assert bulk_done.status == 200
             let bdb = p8_body(bulk_done)
@@ -607,6 +610,9 @@ test "phase8 admin shell dashboard posts list and front admin bar" {
             for b in ["Bulk actions", "Move to Trash", "Edit", "Apply"].to_vec() { assert p8_contains(pb, b) }
             for q in ["post_title", "post_name", "name=\"mm\"", "name=\"jj\"", "name=\"aa\"", "name=\"hh\"", "name=\"mn\"", "post_author", "post_password"].to_vec() { assert p8_contains(pb, q) }
             assert p8_contains(pb, " Title</label>") && p8_contains(pb, " Author</label>") && p8_contains(pb, " Comments</label>")
+            assert p8_contains(pb, "class=\"quick-edit-form\"") && p8_contains(pb, "class=\"quick-edit-fields\"") && p8_contains(pb, "class=\"quick-edit-col\"")
+            assert p8_contains(pb, "class=\"quick-edit-actions\"") && p8_contains(pb, ">Save</button>") && p8_contains(pb, "quick-edit-cancel\">Cancel</button>")
+            assert p8_contains(pb, ".quick-edit-actions { display: flex; justify-content: flex-end;")
             let search = p8_body(http.call(.Get, "/wp-admin/edit.php?s=Spec+Probe", cookie.clone()))
             assert p8_contains(search, "Spec Probe Post") && !p8_contains(search, "Other Month Post") && !p8_contains(search, "Hello world!")
             let catf = p8_body(http.call(.Get, "/wp-admin/edit.php?cat=2", cookie.clone()))

@@ -608,8 +608,10 @@ const LOGIN_CSS: str = """
     input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #8c8f94; border-radius: 4px; font-size: 15px; margin-bottom: 16px; }
     .remember { display: flex; align-items: center; gap: 6px; margin-bottom: 18px; font-size: 13px; }
     .button { width: 100%; padding: 10px; border: 0; border-radius: 4px; background: #2271b1; color: #fff; font-size: 15px; cursor: pointer; }
-    .notice { padding: 10px 12px; margin-bottom: 16px; background: #fff; border-left: 4px solid #d63638; font-size: 14px; }
+    .notice { padding: 10px 12px; margin-bottom: 16px; background: #fff; border-left: 4px solid #2271b1; font-size: 14px; }
     .notice-info { border-left-color: #72aee6; }
+    .notice-success { border-left-color: #00a32a; }
+    .notice-error { border-left-color: #d63638; }
     .below { text-align: center; font-size: 13px; margin-top: 16px; }
     .below a { color: #50575e; }
 """
@@ -724,6 +726,20 @@ const ADMIN_CSS: str = """
     .comment-form label { display: block; font-size: 14px; margin-bottom: 4px; }
     .comment-form input[type=text], .comment-form input[type=email], .comment-form input[type=url], .comment-form textarea { width: 100%; max-width: 640px; padding: 8px 10px; border: 1px solid #8c8f94; border-radius: 3px; font-size: 14px; font-family: inherit; }
     .comment-form textarea { min-height: 120px; }
+    .quick-edit-row > td { background: #f6f7f7; }
+    .quick-edit-row details > summary { cursor: pointer; padding: 8px 0; color: #2271b1; font-weight: 600; }
+    .quick-edit-form { padding: 4px 0 10px; }
+    .quick-edit-fields { display: flex; flex-wrap: wrap; gap: 0 28px; align-items: flex-start; }
+    .quick-edit-col { flex: 1 1 300px; min-width: 260px; }
+    .quick-edit-col label { display: block; font-size: 12px; color: #50575e; margin-bottom: 10px; }
+    .quick-edit-col input[type=text], .quick-edit-col select { display: block; width: 100%; max-width: 100%; margin-top: 4px; padding: 5px 8px; font-size: 13px; }
+    .quick-edit-col .inline-date { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+    .quick-edit-col .inline-date input[type=text] { display: inline-block; width: 40px; max-width: 40px; margin-top: 0; padding: 4px 5px; text-align: center; }
+    .quick-edit-col .inline-date input[name=aa] { width: 60px; max-width: 60px; }
+    .quick-edit-col .quick-edit-check { display: flex; align-items: center; gap: 6px; color: #1d2327; font-size: 13px; }
+    .quick-edit-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
+    .quick-edit-actions select { width: auto; max-width: 180px; }
+    .health-badge { display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 600; color: #2271b1; background: #f0f6fc; border: 1px solid #c5d9ed; border-radius: 10px; padding: 1px 8px; vertical-align: middle; }
 """
 
 fn so_is_checked(saved: str, key: str) -> bool {
@@ -915,6 +931,13 @@ fn admin_shell_opts(
     <footer class="admin-footer"><p>Thank you for creating with Bloodpress.</p><p>Version 7.2</p></footer>
     <script>
     (function () {
+      var quickCancels = document.querySelectorAll('.quick-edit-cancel');
+      for (var q = 0; q < quickCancels.length; q++) {
+        quickCancels[q].addEventListener('click', function (ev) {
+          var details = ev.currentTarget.closest('details');
+          if (details) { details.open = false; }
+        });
+      }
       var form = document.querySelector('.screen-options-form');
       if (!form) { return; }
       var boxes = form.querySelectorAll('input[type="checkbox"]');
@@ -1324,24 +1347,33 @@ pub fn render_posts_list(
                     content.push("""
                     <tr class="quick-edit-row"><td colspan="8">
                       <details><summary>Quick Edit</summary>
-                      <form method="post" action="/wp-admin/post.php">
+                      <form method="post" action="/wp-admin/post.php" class="quick-edit-form">
                         <input type="hidden" name="_wpnonce" value="${post_nonce}">
                         <input type="hidden" name="action" value="editpost">
                         <input type="hidden" name="post_id" value="${p.id}">
                         <input type="hidden" name="post_type" value="${post_type}">
                         <input type="hidden" name="post_content" value="${esc(p.content)}">
                         ${date_field}
-                        <label>Title <input type="text" name="post_title" value="${title_esc}"></label>
-                        <label>Slug <input type="text" name="post_name" value="${esc(p.slug)}"></label>
-                        <label>Date <input type="text" name="mm" value="${mm}" size="2"> / <input type="text" name="jj" value="${jj}" size="2"> / <input type="text" name="aa" value="${aa}" size="4"> at <input type="text" name="hh" value="${hh}" size="2"> : <input type="text" name="mn" value="${mn}" size="2"></label>
-                        <label>Author <select name="post_author">${q_author_opts}</select></label>
-                        <label>Password <input type="text" name="post_password" value="${esc(p.password)}"></label>
-                        ${parent_field}
-                        ${cat_field}
-                        ${tags_field}
-                        <label><input type="checkbox" name="keep_private" value="1"${if p.status == "private" { " checked" } else { "" }}> Keep private</label>
-                        <select name="post_status"><option value="publish"${if p.status == "publish" { " selected" } else { "" }}>Published</option><option value="draft"${if p.status == "draft" { " selected" } else { "" }}>Draft</option><option value="private"${if p.status == "private" { " selected" } else { "" }}>Private</option><option value="pending"${if p.status == "pending" { " selected" } else { "" }}>Pending</option><option value="future"${if p.status == "future" { " selected" } else { "" }}>Scheduled</option></select>
-                        <button type="submit" class="button">Update</button>
+                        <div class="quick-edit-fields">
+                          <div class="quick-edit-col">
+                            <label>Title <input type="text" name="post_title" value="${title_esc}"></label>
+                            <label>Slug <input type="text" name="post_name" value="${esc(p.slug)}"></label>
+                            <label>Date <span class="inline-date"><input type="text" name="mm" value="${mm}" size="2"> / <input type="text" name="jj" value="${jj}" size="2"> / <input type="text" name="aa" value="${aa}" size="4"> at <input type="text" name="hh" value="${hh}" size="2"> : <input type="text" name="mn" value="${mn}" size="2"></span></label>
+                            <label>Author <select name="post_author">${q_author_opts}</select></label>
+                          </div>
+                          <div class="quick-edit-col">
+                            <label>Password <input type="text" name="post_password" value="${esc(p.password)}"></label>
+                            ${parent_field}
+                            ${cat_field}
+                            ${tags_field}
+                            <label class="quick-edit-check"><input type="checkbox" name="keep_private" value="1"${if p.status == "private" { " checked" } else { "" }}> Keep private</label>
+                          </div>
+                        </div>
+                        <div class="quick-edit-actions">
+                          <select name="post_status" aria-label="Status"><option value="publish"${if p.status == "publish" { " selected" } else { "" }}>Published</option><option value="draft"${if p.status == "draft" { " selected" } else { "" }}>Draft</option><option value="private"${if p.status == "private" { " selected" } else { "" }}>Private</option><option value="pending"${if p.status == "pending" { " selected" } else { "" }}>Pending</option><option value="future"${if p.status == "future" { " selected" } else { "" }}>Scheduled</option></select>
+                          <button type="submit" class="button">Save</button>
+                          <button type="button" class="button secondary quick-edit-cancel">Cancel</button>
+                        </div>
                       </form>
                       </details>
                     </td></tr>
@@ -3360,7 +3392,7 @@ pub fn render_comments_screen(
     </table>
     <div style="margin-top:10px;"><select name="action2" form=""><option value="-1">Bulk actions</option></select></div>
     """
-    let content = "<h1>Comments</h1>\n${notice_html}${toolbar}${edit_card}${table}"
+    let content = "${notice_html}${toolbar}${edit_card}${table}"
     let title = if comments.len() > 0u64 { "Comments (${comments.len()})" } else { "Comments" }
     admin_shell(site, title, user, "comments", content, count_pending)
 }
@@ -4727,7 +4759,6 @@ pub fn render_fonts(site: str, user: User, families: Vec<FontFamily>, active: Ve
     <p class="context-label">Theme</p>
     ${msg}
     <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;">
-      <p>This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.</p>
       <h2>Font families</h2>
       <table class="wp-list-table"><thead><tr><th>Name</th><th>Font family</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
     </div>
@@ -5002,7 +5033,6 @@ pub fn render_connectors(site: str, user: User, providers: Vec<(str, str, bool)>
     <h1>Connectors</h1>
     ${msg}
     <p>Connect your site to external services.</p>
-    <p class="connectors-js-note">This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.</p>
     ${cards}
     """
     admin_shell(site, "Connectors", user, "connectors", content, 0i64)
@@ -5375,7 +5405,10 @@ pub fn render_site_health(site: str, user: User, tab: str, info_sections: Vec<(s
             var rec = data.recommended || [];
             var pas = data.passed || [];
             if (note) { note.style.display = 'none'; }
-            var sizeHtml = '<p>Application size: ' + sizes.wordpress_size.size + '; Themes size: ' + sizes.themes_size.size + '; Plugins size: ' + sizes.plugins_size.size + '; Uploads size: ' + sizes.uploads_size.size + '; Fonts size: ' + sizes.fonts_size.size + '; Database size: ' + sizes.database_size.size + '; Total size: ' + sizes.total_size.size + '</p>';
+            var sizeParts = ['Application size: ' + sizes.wordpress_size.size, 'Themes size: ' + sizes.themes_size.size, 'Plugins size: ' + sizes.plugins_size.size, 'Uploads size: ' + sizes.uploads_size.size];
+            if (sizes.fonts_size && sizes.fonts_size.size && sizes.fonts_size.size !== 'The directory does not exist.') { sizeParts.push('Fonts size: ' + sizes.fonts_size.size); }
+            sizeParts.push('Database size: ' + sizes.database_size.size, 'Total size: ' + sizes.total_size.size);
+            var sizeHtml = '<p>' + sizeParts.join('; ') + '</p>';
             var rating = (crit.length > 0 || rec.length > 0) ? 'Should be improved' : 'Good';
             var recWord = rec.length === 1 ? ' recommended improvement' : ' recommended improvements';
             root.innerHTML = '<div class="health-rating"><h2>' + rating + '</h2></div>' +

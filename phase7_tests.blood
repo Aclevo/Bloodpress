@@ -273,7 +273,8 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(fb, "<title>Fonts ‹ Bloodpress Lab — Bloodpress</title>")
             assert p7_contains(fb, "<h1>Fonts</h1>")
             assert p7_contains(fb, "Theme")
-            assert p7_contains(fb, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
+            assert p7_contains(fb, "Font families")
+            assert !p7_contains(fb, "This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.")
 
             // Legacy block-theme routes show exact error title and text.
             let wg = http.call(.Get, "/wp-admin/widgets.php", cookie.clone())

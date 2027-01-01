@@ -514,7 +514,7 @@ fn health_size_entry(bytes: i64) -> str {
 }
 
 fn health_missing_dir_entry() -> str {
-    "{\"size\":\"The directory does not exist.\",\"debug\":\"directory not found\"}"
+    "{\"size\":\"\",\"debug\":\"directory not found\"}"
 }
 
 fn json_array_join(items: Vec<str>) -> str {
@@ -592,8 +592,8 @@ pub fn site_health_directory_sizes_json(db_path: str) -> str needs { std.sys.Fs 
     let theme_bytes = measure_dir_bytes("wp-content/themes")
     let plugin_bytes = measure_dir_bytes("wp-content/plugins")
     let uploads_bytes = measure_dir_bytes(uploads_base(db_path))
-    let fonts_dir = "wp-content/fonts"
-    let fonts_exists = match try std.sys.Fs.exists(fonts_dir) {
+    let fonts_dir = std.path.join(content_base_dir(db_path.clone()), "fonts")
+    let fonts_exists = match try std.sys.Fs.exists(fonts_dir.clone()) {
         .Ok(v) => v
         .Err(_) => false
     }

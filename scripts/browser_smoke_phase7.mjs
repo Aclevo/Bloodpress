@@ -282,7 +282,8 @@ async function main() {
     await navigate(`${base}/wp-admin/font-library.php?p=%2Ffont-list`);
     assert((await evaluate('document.title')) === 'Fonts ‹ Bloodpress Lab — Bloodpress', 'fonts title');
     body = await evaluate('document.body.textContent');
-    assert(body.includes('Fonts') && body.includes('Theme') && body.includes('This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.'), 'fonts fallback');
+    assert(body.includes('Fonts') && body.includes('Theme') && body.includes('Font families') && body.includes('Ipsum Sans'), 'fonts screen content');
+    assert(!body.includes('This screen requires JavaScript'), 'fonts screen must not show JavaScript fallback');
 
     // 6. Legacy block-theme routes show exact error title and text.
     await navigate(`${base}/wp-admin/widgets.php`);

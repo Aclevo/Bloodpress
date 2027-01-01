@@ -20,6 +20,21 @@ fn p27_has(hay: str, needle: str) -> bool {
     p27_index(hay, needle) >= 0i64
 }
 
+fn p27_count(hay: str, needle: str) -> i64 {
+    let n = 0i64
+    let rest = hay.clone()
+    while true {
+        match try rest.find(needle) {
+            .Ok(i) => {
+                n = n + 1i64
+                rest = rest[i + needle.len()..].clone()
+            }
+            .Err(_) => break
+        }
+    }
+    n
+}
+
 fn p27_enc(s: str) -> str {
     let out: str = ""
     for i in 0..s.len() {
@@ -157,7 +172,9 @@ test "m27 real routes store and serve data" {
             // Front nav reads the Primary menu item (Sample Page).
             let home = http.call(.Get, "/", "")
             assert home.status == 200
-            assert p27_has(p27_body(home), "<a href=\"/?page_id=2\">Sample Page</a>")
+            let home_body = p27_body(home)
+            assert p27_has(home_body.clone(), "<a href=\"/?page_id=2\">Sample Page</a>")
+            assert p27_count(home_body, ">Sample Page</a>") == 1i64
 
             // Sidebars, widgets and widget types.
             let sb0 = p27_body(p27_get(token.clone(), "/wp/v2/sidebars"))

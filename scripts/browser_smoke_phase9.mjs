@@ -117,12 +117,13 @@ async function main() {
     assert(await evaluate(`!!document.querySelector('a.nav-tab[href="/wp-admin/site-health.php?tab=info"]')`), 'info tab link');
     await waitFor(`document.querySelector('#health-results').textContent.includes('Should be improved')`, 'site health JS results');
     let health = await evaluate(`document.querySelector('#health-results').textContent`);
-    for (const t of ['Should be improved', '0 critical issues', '1 recommended improvement', '6 items with no issues detected', 'Your website does not use HTTPS', 'Your database is writable', 'Your uploads folder is writable', 'Your uploads folder is within its size limit', 'Debug mode is off', 'Your site can perform loopback requests', 'The REST API is reachable', 'Security', 'Performance', 'Application size: ', 'Fonts size: ', 'Database size: ', 'Total size: ']) {
+    for (const t of ['Should be improved', '0 critical issues', '1 recommended improvement', '6 items with no issues detected', 'Your website does not use HTTPS', 'Your database is writable', 'Your uploads folder is writable', 'Your uploads folder is within its size limit', 'Debug mode is off', 'Your site can perform loopback requests', 'The REST API is reachable', 'Security', 'Performance', 'Application size: ', 'Fonts size: 4.00 B', 'Database size: ', 'Total size: ']) {
       assert(health.includes(t), 'site health result ' + t);
     }
-    for (const t of ['PHP', 'SQL server', 'WordPress', 'page cache', 'inactive plugins', 'inactive themes', '48.2 MB']) {
+    for (const t of ['PHP', 'SQL server', 'WordPress', 'page cache', 'inactive plugins', 'inactive themes', '48.2 MB', 'The directory does not exist.']) {
       assert(!health.includes(t), 'site health false text ' + t);
     }
+    assert(await evaluate(`(() => { const b = document.querySelector('.health-badge'); return !!b && getComputedStyle(b).display === 'inline-block' && parseFloat(getComputedStyle(b).marginLeft) >= 4; })()`), 'site health badge has its own space');
     assert(await evaluate(`getComputedStyle(document.querySelector('#health-js-note')).display === 'none'`), 'no-JS note hidden after checks');
     await navigate(`${base}/wp-admin/site-health.php?tab=info`);
     const info = await evaluate('document.body.textContent');

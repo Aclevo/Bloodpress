@@ -225,7 +225,8 @@ async function main() {
     assert((await evaluate('document.title')) === 'Connectors ‹ Bloodpress Lab — Bloodpress', 'connectors title');
     body = await evaluate('document.body.textContent');
     for (const p of ['Akismet Anti-spam', 'Anthropic', 'Google', 'OpenAI']) assert(body.includes(p), 'connector ' + p);
-    assert(body.includes('This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.'), 'connectors JS fallback');
+    assert(body.includes('Connect your site to external services.'), 'connectors screen content');
+    assert(!body.includes('This screen requires JavaScript'), 'connectors must not show JavaScript fallback');
     await navigate(`${base}/wp-admin/tools.php`);
     assert((await evaluate('document.title')) === 'Tools ‹ Bloodpress Lab — Bloodpress', 'tools title');
     body = await evaluate('document.body.textContent');
@@ -297,6 +298,7 @@ async function main() {
     assert(confirmHref.includes('/wp-login.php?action=confirmaction&request_id='), 'privacy confirmation link shown');
     await navigate(confirmHref.startsWith('http') ? confirmHref : base + confirmHref);
     assert((await evaluate('document.body.textContent')).includes('Thanks for confirming your export request.'), 'privacy confirmation page');
+    assert(await evaluate(`(() => { const n = document.querySelector('.notice-success'); return !!n && getComputedStyle(n).borderLeftColor === 'rgb(0, 163, 42)'; })()`), 'privacy confirmation success notice style');
     await navigate(`${base}/wp-admin/erase-personal-data.php`);
     assert((await evaluate('document.title')) === 'Erase Personal Data ‹ Bloodpress Lab — Bloodpress', 'privacy erase title');
     body = await evaluate('document.body.textContent');
@@ -352,6 +354,11 @@ async function main() {
     assert(body.includes('Bulk actions') && body.includes('Move to Trash'), 'bulk actions visible');
     assert(await evaluate(`!!document.querySelector('select[name="cat"]') && !!document.querySelector('select[name="m"]') && !!document.querySelector('select[name="author"]') && !!document.querySelector('input[name="s"]') && !!document.querySelector('select[name="action"]') && !!document.querySelector('select[name="action2"]')`), 'posts filters and bulk selects');
     assert(await evaluate(`!!document.querySelector('.quick-edit-row input[name="post_title"]') && !!document.querySelector('.quick-edit-row input[name="post_name"]') && !!document.querySelector('.quick-edit-row input[name="mm"]') && !!document.querySelector('.quick-edit-row input[name="jj"]') && !!document.querySelector('.quick-edit-row input[name="aa"]') && !!document.querySelector('.quick-edit-row input[name="hh"]') && !!document.querySelector('.quick-edit-row input[name="mn"]') && !!document.querySelector('.quick-edit-row select[name="post_author"]') && !!document.querySelector('.quick-edit-row input[name="post_password"]')`), 'quick edit fields');
+    await evaluate(`document.querySelectorAll('.quick-edit-row details').forEach(d => { d.open = true; }); true;`);
+    assert(await evaluate(`(() => { const f = document.querySelector('.quick-edit-row .quick-edit-form'); const save = [...f.querySelectorAll('.quick-edit-actions button')].find(b => b.textContent.trim() === 'Save'); const cancel = [...f.querySelectorAll('.quick-edit-actions button')].find(b => b.textContent.trim() === 'Cancel'); if (!save || !cancel) return false; const fr = f.getBoundingClientRect(); const sr = save.getBoundingClientRect(); const cr = cancel.getBoundingClientRect(); return Math.abs(cr.right - fr.right) < 4 && Math.abs(cr.top - sr.top) < 2 && sr.left > fr.left + fr.width / 2; })()`), 'quick edit Save and Cancel aligned bottom right');
+    assert(await evaluate(`(() => { const i = document.querySelector('.quick-edit-col input[name="post_title"]'); const l = i.closest('label'); const lr = l.getBoundingClientRect(); const ir = i.getBoundingClientRect(); return ir.top >= lr.top && ir.left >= lr.left - 1 && ir.width > 100 && ir.width <= lr.width + 1; })()`), 'quick edit label above its field');
+    await evaluate(`document.querySelector('.quick-edit-cancel').click(); true;`);
+    assert(await evaluate(`!document.querySelector('.quick-edit-row details').open`), 'quick edit Cancel closes the row');
     await evaluate(`
       const f = document.querySelector('form.list-filters');
       f.querySelector('input[name="s"]').value = 'Phase Eight Smoke';
@@ -384,6 +391,7 @@ async function main() {
     // 9. Front admin bar and Edit Post on singular.
     await navigate(`${base}/`);
     body = await evaluate('document.body.textContent');
+    assert(await evaluate(`[...document.querySelectorAll('a')].filter(a => a.textContent.trim() === 'Sample Page').length === 1`), 'front navigation shows Sample Page once');
     assert(await evaluate(`!!document.querySelector('.admin-bar')`), 'front admin bar exists');
     assert(body.includes('Edit Site') && body.includes('+ New') && body.includes('Comments') && body.includes('Howdy, admin'), 'front admin bar items');
     await navigate(`${base}/?p=1`);

@@ -11,6 +11,8 @@ DB="${DB:-$SCRATCH/site.db}"
 rm -f "$DB"
 
 blood run -- reset "$DB" >&2
+mkdir -p "$SCRATCH/wp-content/fonts"
+printf 'abcd' > "$SCRATCH/wp-content/fonts/test.woff2"
 python3 - "$SCRATCH/core-7.2.zip" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w') as z:

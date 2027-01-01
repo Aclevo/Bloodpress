@@ -172,10 +172,19 @@ test "phase9 site health updates about and abilities" {
             assert p9_contains(sizes, "\"themes_size\":{\"size\":\"0.00 B\",\"debug\":\"0.00 B (0 bytes)\",\"raw\":0}")
             assert p9_contains(sizes, "\"plugins_size\":{\"size\":\"0.00 B\",\"debug\":\"0.00 B (0 bytes)\",\"raw\":0}")
             assert p9_contains(sizes, "\"uploads_size\":{\"size\":\"0.00 B\",\"debug\":\"0.00 B (0 bytes)\",\"raw\":0}")
-            assert p9_contains(sizes, "\"fonts_size\":{\"size\":\"The directory does not exist.\",\"debug\":\"directory not found\"}")
+            assert p9_contains(sizes, "\"fonts_size\":{\"size\":\"\",\"debug\":\"directory not found\"}")
+            assert !p9_contains(sizes, "The directory does not exist.")
             assert p9_contains(sizes, "\"total_size\":{\"size\":")
             assert p9_contains(sizes, "\"debug\":") && p9_contains(sizes, "bytes)\"")
             assert !p9_contains(sizes, "48.2 MB") && !p9_contains(sizes, "1.8 MB")
+            // A real fonts directory next to the database is measured and reported.
+            let fonts_dir = std.path.join(content_base_dir(db_path.clone()), "fonts")
+            std.sys.Fs.make_dir_all(fonts_dir.clone())?
+            let font_data: Vec<u8> = [97u8, 98u8, 99u8, 100u8].to_vec()
+            std.sys.Fs.write(std.path.join(fonts_dir, "test.woff2"), font_data)?
+            let sizes_fonts = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/directory-sizes", rh.clone()))
+            assert p9_contains(sizes_fonts, "\"fonts_size\":{\"size\":\"4.00 B\",\"debug\":\"4.00 B (4 bytes)\",\"raw\":4}")
+            assert !p9_contains(sizes_fonts, "The directory does not exist.")
             let bg = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/background-updates", rh.clone()))
             assert p9_contains(bg, "\"status\":\"good\"") && p9_contains(bg, "\"test\":\"background_updates\"") && p9_contains(bg, "\"label\":\"Background updates are working\"") && p9_contains(bg, "\"badge\":{\"label\":\"Security\",\"color\":\"blue\"}") && p9_contains(bg, "Bloodpress can auto-update")
             let lp = p9_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/loopback-requests", rh.clone()))

@@ -201,6 +201,7 @@ async function main() {
     // 5. Admin comments list shows pending row, counts and bubble; approve it
     await navigate(`${base}/wp-admin/edit-comments.php`);
     assert((await evaluate('document.title')).includes('Comments'), 'Comments screen title');
+    assert(await evaluate(`document.querySelectorAll('h1').length === 1 && document.querySelector('h1').textContent.trim() === 'Comments'`), 'Comments screen has one heading');
     body = await evaluate('document.body.textContent');
     assert(body.includes('All') && body.includes('Mine') && body.includes('Pending') && body.includes('Approved') && body.includes('Spam') && body.includes('Trash'), 'comment filters');
     assert(await evaluate(`!!document.querySelector('tr.pending')`), 'pending row has pending class');
