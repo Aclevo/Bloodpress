@@ -2829,6 +2829,127 @@ fn install_plugin_archive(mut db: bsqlite.Database, db_path: str, bytes: Vec<u8>
     (true, "Plugin installed successfully.")
 }
 
+fn builtin_theme_slug(slug: str) -> bool {
+    slug == "ipsum" || slug == "twentytwentyfive" || slug == "twentytwentyfour" || slug == "twentytwentythree"
+}
+
+fn builtin_plugin_slug(id: str) -> bool {
+    id == "akismet/akismet" || id == "hello"
+}
+
+fn local_catalog_theme_folder(db_path: str, slug: str) -> str {
+    std.path.join(std.path.join(content_base_dir(db_path.clone()), "catalog/themes"), slug)
+}
+
+fn local_catalog_plugin_folder(db_path: str, plugin: str) -> str {
+    let base = std.path.join(content_base_dir(db_path.clone()), "catalog/plugins")
+    let folder = plugin_folder_of(plugin.clone())
+    if folder.len() > 0u64 {
+        std.path.join(base, folder)
+    } else {
+        std.path.join(base, plugin)
+    }
+}
+
+fn copy_dir_into(src: str, dst_base: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.fs_ops.walk_dir(src.clone())?
+    for i in 0..entries.len() {
+        let e = entries[i]
+        let rel = if e.path.len() > src.len() && e.path.byte(src.len()) == 47u8 {
+            e.path[src.len() + 1u64..].clone()
+        } else {
+            e.path.clone()
+        }
+        let dest = std.path.join(dst_base.clone(), rel.clone())
+        if e.is_dir {
+            std.sys.Fs.make_dir_all(dest)?
+        } else {
+            let parent = m26_parent_dir(dest.clone())
+            if parent.len() > 0u64 { std.sys.Fs.make_dir_all(parent)? }
+            std.sys.Fs.copy_file(e.path.clone(), dest)?
+        }
+    }
+    ()
+}
+
+fn local_source_exists(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.exists(path) {
+        .Ok(v) => v,
+        .Err(_) => false,
+    }
+}
+
+fn install_local_theme(mut db: bsqlite.Database, db_path: str, slug: str) -> (bool, str) needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let cat = local_catalog_theme_folder(db_path.clone(), slug.clone())
+    if local_source_exists(cat.clone()) {
+        copy_dir_into(cat.clone(), std.path.join(themes_base_dir(db_path.clone()), slug.clone()))?
+        let css = read_text_file_or(std.path.join(cat, "style.css"), "")
+        let name = plugin_header_value(css, "Theme Name")
+        if name.len() == 0u64 {
+            return (false, "The package could not be installed. The theme is missing the Theme Name header.")
+        }
+        register_installed_theme(mut db, slug.clone(), name)?
+    } else if builtin_theme_slug(slug.clone()) {
+        register_installed_theme(mut db, slug.clone(), theme_name(mut db, slug.clone()))?
+    } else {
+        return (false, "No local source is available for this theme.")
+    }
+    let _ = set_active_theme(mut db, slug)?
+    (true, "Theme installed and activated.")
+}
+
+fn install_local_plugin(mut db: bsqlite.Database, db_path: str, plugin_arg: str) -> (bool, str) needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let canonical = plugin_canonical(mut db, plugin_arg.clone())
+    let plugin = if canonical.len() > 0u64 { canonical } else { plugin_arg.trim().clone() }
+    let valid = builtin_plugin_slug(plugin.clone())
+    if !valid {
+        let segs = plugin.split("/")
+        if segs.len() == 2u64 && safe_install_slug(segs[0].clone()) && safe_install_slug(segs[1].clone()) {
+            valid = true
+        }
+    }
+    if plugin.len() == 0u64 || !valid {
+        return (false, "No local source is available for this plugin.")
+    }
+    let cat = local_catalog_plugin_folder(db_path.clone(), plugin.clone())
+    if local_source_exists(cat.clone()) {
+        let folder = plugin_folder_of(plugin.clone())
+        let target_leaf = if folder.len() > 0u64 { folder.clone() } else { plugin.clone() }
+        copy_dir_into(cat.clone(), std.path.join(plugins_base_dir(db_path.clone()), target_leaf.clone()))?
+        let entries = std.fs_ops.walk_dir(cat.clone())?
+        let rels: Vec<str> = Vec.new()
+        let main_text = ""
+        for i in 0..entries.len() {
+            let e = entries[i]
+            if e.is_dir { continue }
+            if e.path.len() > cat.len() && e.path.byte(cat.len()) == 47u8 {
+                let rel = e.path[cat.len() + 1u64..].clone()
+                rels.push(rel.clone())
+                if main_text.len() == 0u64 && !rel.contains("/") && rel.ends_with(".php") {
+                    let txt = read_text_file_or(e.path.clone(), "")
+                    if plugin_header_value(txt.clone(), "Plugin Name").len() > 0u64 { main_text = txt }
+                }
+            }
+        }
+        let name = plugin_header_value(main_text.clone(), "Plugin Name")
+        if name.len() == 0u64 {
+            return (false, "The package could not be installed. The plugin is missing a valid main plugin file.")
+        }
+        let raw_ver = plugin_header_value(main_text.clone(), "Version")
+        let ver = if raw_ver.len() > 0u64 { raw_ver } else { "1.0.0" }
+        let author = plugin_header_value(main_text.clone(), "Author")
+        let desc = plugin_header_value(main_text, "Description")
+        let files_csv = std.text.join(rels, "|")
+        register_installed_plugin(mut db, plugin.clone(), name, ver, author, desc, files_csv)?
+    } else if builtin_plugin_slug(plugin.clone()) {
+        register_installed_plugin(mut db, plugin.clone(), plugin_name(mut db, plugin.clone()), plugin_version(mut db, plugin.clone()), plugin_author(mut db, plugin.clone()), plugin_description(mut db, plugin.clone()), std.text.join(plugin_files(mut db, plugin.clone()), "|"))?
+    } else {
+        return (false, "No local source is available for this plugin.")
+    }
+    let _ = set_plugin_active(mut db, plugin, true)?
+    (true, "Plugin installed and activated.")
+}
+
 fn handle_themes_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
@@ -2853,14 +2974,29 @@ fn handle_themes_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
     html_response(200, render_themes(site, user, mut db, active, notice, query))
 }
 
-fn handle_theme_install(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_theme_install(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_options") {
         return forbidden()
     }
     let site = site_title(mut db)?
-    html_response(200, render_theme_install(site, user, form_get(pairs, "s"), "", ""))
+    let action = form_get(pairs, "action")
+    let notice = ""
+    let error = ""
+    if action == "install" {
+        let slug = form_get(pairs, "theme")
+        if form_get(pairs, "_wpnonce") != nonce("install-theme_${slug}", user.id) {
+            return forbidden()
+        }
+        if slug.len() == 0u64 || !safe_install_slug(slug.clone()) {
+            error = "No local source is available for this theme."
+        } else {
+            let (ok, msg) = install_local_theme(mut db, db_path, slug.clone())?
+            if ok { notice = msg } else { error = msg }
+        }
+    }
+    html_response(200, render_theme_install(site, user, form_get(pairs, "s"), notice, error))
 }
 
 fn handle_theme_editor(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
@@ -2966,14 +3102,25 @@ fn handle_plugins_screen(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
     html_response(200, render_plugins(site, user, mut db, active_ids, filter, query, notice))
 }
 
-fn handle_plugin_install(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_plugin_install(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_plugins") {
         return forbidden()
     }
     let site = site_title(mut db)?
-    html_response(200, render_plugin_install(site, user, form_get(pairs, "s"), "", ""))
+    let action = form_get(pairs, "action")
+    let notice = ""
+    let error = ""
+    if action == "install" {
+        let plugin_arg = form_get(pairs, "plugin")
+        if form_get(pairs, "_wpnonce") != nonce("install-plugin_${plugin_arg}", user.id) {
+            return forbidden()
+        }
+        let (ok, msg) = install_local_plugin(mut db, db_path, plugin_arg.clone())?
+        if ok { notice = msg } else { error = msg }
+    }
+    html_response(200, render_plugin_install(site, user, form_get(pairs, "s"), notice, error))
 }
 
 fn handle_plugin_editor(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, std.sys.IoError } {
@@ -4304,48 +4451,120 @@ fn handle_updates(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Dat
     let result = ""
     let tried = false
     if method is .Post {
-        let body_pairs = http.Form.parse(std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? "")
-        let body_action = form_get(body_pairs, "action")
-        if action == "do-core-reinstall" || body_action == "do-core-reinstall" {
+        if action == "upload-core-reinstall" {
             tried = true
-            if form_get(body_pairs, "_wpnonce") != nonce("do-core-reinstall", user.id) {
+            let ct = req.header("Content-Type") ?? ""
+            let raw_body = http.Request.body_bytes(req)
+            let body_vec: Vec<u8> = Vec.new()
+            for i in 0..raw_body.len() { body_vec.push(raw_body[i]) }
+            let parts = parse_multipart(body_vec.view_of(), ct)
+            let found = false
+            let filename = ""
+            let nonce_in = ""
+            let upload_data: Vec<u8> = Vec.new()
+            for i in 0..parts.len() {
+                match parts.get_view(i) {
+                    .Some(part) => {
+                        if part.name == "corezip" && part.filename.len() > 0u64 {
+                            found = true
+                            filename = part.filename.clone()
+                            for b in 0..part.data.len() { upload_data.push(part.data[b]) }
+                        }
+                        if part.name == "_wpnonce" {
+                            nonce_in = std.text.from_utf8_slice(part.data.view_of()) ?? ""
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            if nonce_in.trim().clone() != nonce("do-core-reinstall", user.id) {
                 return html_response(403, render_wp_error("The link you followed has expired."))
             }
-            let version = form_get(body_pairs, "version")
-            let locale = form_get(body_pairs, "locale")
-            if version != PRODUCT_VERSION {
-                notice = "Re-install failed: version ${version} is not available."
-                result = "error|version ${version}"
-            } else if locale != "en_US" {
-                notice = "Re-install failed: locale ${locale} is not available."
-                result = "error|locale ${locale}"
+            if !found {
+                notice = "Re-install failed: no file was uploaded. Please select a .zip package."
+                result = "error|no upload"
             } else {
-                let src = get_option(mut db, "bloodpress_update_url", "")?.trim().clone()
-                if src.len() == 0u64 {
-                    notice = "Re-install failed: no update source is configured."
-                    result = "error|no update source"
+                let lower = std.text.ascii_lower_str(filename.clone())
+                if filename.contains("..") || filename.contains("/") || filename.contains("\\") || !lower.ends_with(".zip") {
+                    notice = "Re-install failed: please upload a safe .zip file with a valid name."
+                    result = "error|unsafe upload name"
                 } else {
-                    let spath = if src.starts_with("file://") { src[7u64..].clone() } else { src.clone() }
-                    if spath.starts_with("http://") || spath.starts_with("https://") {
-                        notice = "Re-install failed: remote update sources are not supported."
-                        result = "error|remote update source"
+                    let parsed = read_upload_archive(upload_data)
+                    if parsed.err.len() > 0u64 {
+                        notice = "Re-install failed: ${parsed.err}"
+                        result = "error|${parsed.err}"
                     } else {
-                        match try std.sys.Fs.read(spath) {
-                            .Ok(bytes) => {
-                                let parsed = read_upload_archive(bytes)
-                                if parsed.err.len() > 0u64 {
-                                    notice = "Re-install failed: ${parsed.err}"
-                                    result = "error|${parsed.err}"
-                                } else {
+                        let target = std.path.join(content_base_dir(db_path), "upgrade")
+                        extract_pkg_files(target, parsed.files)?
+                        notice = "Re-install completed successfully."
+                        result = "success|${PRODUCT_VERSION}|en_US|upload:${filename}"
+                    }
+                }
+            }
+        } else {
+            let body_pairs = http.Form.parse(std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? "")
+            let body_action = form_get(body_pairs, "action")
+            if action == "save-update-source" || body_action == "save-update-source" {
+                tried = true
+                if form_get(body_pairs, "_wpnonce") != nonce("save-update-source", user.id) {
+                    return html_response(403, render_wp_error("The link you followed has expired."))
+                }
+                let new_src = form_get(body_pairs, "bloodpress_update_url").trim().clone()
+                set_option(mut db, "bloodpress_update_url", new_src)?
+                notice = "Update source saved."
+                result = "source|${new_src}"
+            } else if action == "do-core-reinstall" || body_action == "do-core-reinstall" {
+                tried = true
+                if form_get(body_pairs, "_wpnonce") != nonce("do-core-reinstall", user.id) {
+                    return html_response(403, render_wp_error("The link you followed has expired."))
+                }
+                let version = form_get(body_pairs, "version")
+                let locale = form_get(body_pairs, "locale")
+                if version != PRODUCT_VERSION {
+                    notice = "Re-install failed: version ${version} is not available."
+                    result = "error|version ${version}"
+                } else if locale != "en_US" {
+                    notice = "Re-install failed: locale ${locale} is not available."
+                    result = "error|locale ${locale}"
+                } else {
+                    let src = get_option(mut db, "bloodpress_update_url", "")?.trim().clone()
+                    if src.len() == 0u64 {
+                        notice = "Re-install failed: no update source is configured. Set a local file or directory path, or upload a .zip package."
+                        result = "error|no update source"
+                    } else {
+                        let spath = if src.starts_with("file://") { src[7u64..].clone() } else { src.clone() }
+                        if spath.starts_with("http://") || spath.starts_with("https://") {
+                            notice = "Re-install failed: remote HTTP(S) update sources are not supported. Use a local file or directory path."
+                            result = "error|remote update source"
+                        } else {
+                            match try std.fs_ops.walk_dir(spath.clone()) {
+                                .Ok(dir_entries) => {
+                                    let _ = dir_entries
                                     let target = std.path.join(content_base_dir(db_path), "upgrade")
-                                    extract_pkg_files(target, parsed.files)?
+                                    copy_dir_into(spath.clone(), target)?
                                     notice = "Re-install completed successfully."
                                     result = "success|${version}|${locale}|${src}"
                                 }
-                            }
-                            .Err(_) => {
-                                notice = "Re-install failed: the update package could not be read."
-                                result = "error|package unreadable"
+                                .Err(_) => {
+                                    match try std.sys.Fs.read(spath) {
+                                        .Ok(bytes) => {
+                                            let parsed = read_upload_archive(bytes)
+                                            if parsed.err.len() > 0u64 {
+                                                notice = "Re-install failed: ${parsed.err}"
+                                                result = "error|${parsed.err}"
+                                            } else {
+                                                let target = std.path.join(content_base_dir(db_path), "upgrade")
+                                                extract_pkg_files(target, parsed.files)?
+                                                notice = "Re-install completed successfully."
+                                                result = "success|${version}|${locale}|${src}"
+                                            }
+                                        }
+                                        .Err(_) => {
+                                            notice = "Re-install failed: the update package could not be read."
+                                            result = "error|package unreadable"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -4356,7 +4575,8 @@ fn handle_updates(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Dat
     if tried {
         set_option(mut db, "bloodpress_last_core_reinstall", result)?
     }
-    html_response(200, render_updates(site, user, notice))
+    let current_src = get_option(mut db, "bloodpress_update_url", "")?.trim().clone()
+    html_response(200, render_updates(site, user, notice, current_src))
 }
 
 fn handle_about(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -6530,7 +6750,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_themes_screen(req, pairs, mut db)?
     }
     if path == "/wp-admin/theme-install.php" {
-        return handle_theme_install(req, pairs, mut db)?
+        return handle_theme_install(req, pairs, mut db, db_path.clone())?
     }
     if path == "/wp-admin/theme-editor.php" {
         return handle_theme_editor(req, pairs, mut db, db_path.clone())?
@@ -6548,7 +6768,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_plugins_screen(req, pairs, mut db)?
     }
     if path == "/wp-admin/plugin-install.php" {
-        return handle_plugin_install(req, pairs, mut db)?
+        return handle_plugin_install(req, pairs, mut db, db_path.clone())?
     }
     if path == "/wp-admin/plugin-editor.php" {
         return handle_plugin_editor(req, pairs, mut db, db_path.clone())?

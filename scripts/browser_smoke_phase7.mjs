@@ -214,6 +214,11 @@ async function main() {
     for (const name of ['Ipsum', 'Twenty Twenty-Five', 'Hello Elementor', 'Astra', 'Twenty Twenty-Four', 'Kadence', 'Twenty Twenty-Three']) {
       assert(body.includes(name), 'theme card ' + name);
     }
+    assert(body.includes('No local source is available for this theme.'), 'theme no-local-source message');
+    assert(await evaluate(`!!document.querySelector('.theme-card form[action="/wp-admin/theme-install.php"] button.button')`), 'theme local install action');
+    await evaluate(`document.querySelector('.theme-card form[action="/wp-admin/theme-install.php"] button.button').click(); true;`);
+    await waitFor(`document.body.textContent.includes('Theme installed and activated.')`, 'local theme card install');
+    await navigate(`${base}/wp-admin/theme-install.php?browse=popular`);
     assert(await evaluate(`!!document.querySelector('form[action="/wp-admin/update.php?action=upload-theme"] input[name="themezip"]') && !!document.querySelector('#install-theme-submit')`), 'theme upload form');
     await setFile('#themezip', [badPhp]);
     await evaluate(`document.querySelector('#install-theme-submit').click(); true;`);
@@ -236,6 +241,7 @@ async function main() {
     assert(body.includes('Akismet Anti-spam: Spam Protection') && body.includes('Hello Dolly'), 'plugin rows');
     assert(body.includes('All (2)') && body.includes('Inactive (2)') && body.includes('Recently Active (1)') && body.includes('Auto-updates Disabled (2)'), 'plugin filters');
     assert(body.includes('Automatic Updates') && body.includes('Show more details'), 'plugin columns and details');
+    assert(body.includes('Plugin code does not execute in Bloodpress.'), 'plugin execution note');
     await evaluate(`
       const row = document.querySelector('.plugin-row[data-plugin="hello"]');
       [...row.querySelectorAll('a')].find(a => a.textContent.trim() === 'Activate').click();
@@ -267,6 +273,11 @@ async function main() {
     for (const name of ['Copyroom', 'Goodword', 'PMScripts', 'Animando', 'Kapiyo', 'Taselo', 'Aptnex']) {
       assert(body.includes(name), 'plugin card ' + name);
     }
+    assert(body.includes('No local source is available for this plugin.'), 'plugin no-local-source message');
+    assert(await evaluate(`!!document.querySelector('form[action="/wp-admin/plugin-install.php"] input[value="hello"]')`), 'plugin local install action');
+    await evaluate(`document.querySelector('form[action="/wp-admin/plugin-install.php"] input[value="hello"]').closest('form').querySelector('button').click(); true;`);
+    await waitFor(`document.body.textContent.includes('Plugin installed and activated.')`, 'local plugin card install');
+    await navigate(`${base}/wp-admin/plugin-install.php`);
     assert(await evaluate(`!!document.querySelector('form[action="/wp-admin/update.php?action=upload-plugin"] input[name="pluginzip"]') && !!document.querySelector('#install-plugin-submit') && !!document.querySelector('select[name="type"]') && !!document.querySelector('input[name="tab"]')`), 'plugin upload form and selectors');
     await setFile('#pluginzip', [badPhp]);
     await evaluate(`document.querySelector('#install-plugin-submit').click(); true;`);
