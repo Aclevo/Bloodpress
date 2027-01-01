@@ -4683,12 +4683,13 @@ fn privacy_details_html(details: Option<PrivacyRequestRow>) -> str {
     }
 }
 
-pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str, details: Option<PrivacyRequestRow>) -> str {
+pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str, details: Option<PrivacyRequestRow>, action_link: str) -> str {
     let _ = filter.clone()
     let list = privacy_request_list(rows, "export_personal_data", nonce_v.clone())
     let content = """
     <h1>Export Personal Data</h1>
     ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p><strong>${esc(notice)}</strong></p></div>" } else { "" }}
+    ${if action_link.len() > 0u64 { "<div class=\"notice notice-info\"><p>Mail delivery is not available. <a class=\"privacy-confirmation-link\" href=\"${esc(action_link)}\">Confirm this request</a></p></div>" } else { "" }}
     ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
     <p>This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.</p>
     <form method="post" action="/wp-admin/export-personal-data.php" class="wp-privacy-request-form card">
@@ -4709,12 +4710,13 @@ pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>
     admin_shell(site, "Export Personal Data", user, "privacy-export", content, 0i64)
 }
 
-pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str, details: Option<PrivacyRequestRow>) -> str {
+pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>, filter: str, notice: str, error: str, nonce_v: str, details: Option<PrivacyRequestRow>, action_link: str) -> str {
     let _ = filter.clone()
     let list = privacy_request_list(rows, "remove_personal_data", nonce_v.clone())
     let content = """
     <h1>Erase Personal Data</h1>
     ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p><strong>${esc(notice)}</strong></p></div>" } else { "" }}
+    ${if action_link.len() > 0u64 { "<div class=\"notice notice-info\"><p>Mail delivery is not available. <a class=\"privacy-confirmation-link\" href=\"${esc(action_link)}\">Confirm this request</a></p></div>" } else { "" }}
     ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
     <p>This tool helps site owners comply with local laws and regulations by deleting or anonymizing known data for a given user.</p>
     <form method="post" action="/wp-admin/erase-personal-data.php" class="wp-privacy-request-form card">
@@ -4733,6 +4735,30 @@ pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>,
     ${list}
     """
     admin_shell(site, "Erase Personal Data", user, "privacy-erase", content, 0i64)
+}
+
+pub fn render_privacy_confirmation(site: str, ok: bool, message: str) -> str {
+    let css = LOGIN_CSS
+    let status_class = if ok { "notice notice-success" } else { "notice notice-error" }
+    let doc_title = "Privacy Request Confirmation ‹ ${esc(site)} — Bloodpress"
+    """
+    <!DOCTYPE html>
+    <html lang="en-US">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${doc_title}</title>
+    <style>${css}</style>
+    </head>
+    <body class="login wp-core-ui">
+    <div class="login">
+      <h1>${esc(site)}</h1>
+      <div class="${status_class}"><p>${esc(message)}</p></div>
+      <p><a href="/wp-login.php">Log in</a></p>
+    </div>
+    </body>
+    </html>
+    """
 }
 
 
