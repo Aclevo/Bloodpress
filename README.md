@@ -22,8 +22,8 @@ Bloodpress is a clean-room blog engine written in Blood. It matches the behaviou
 
 Get the latest release from the [GitHub releases page](https://github.com/Aclevo/Bloodpress/releases).
 
-Current release: **v0.1.2** — Linux x86_64:
-[bloodpress-v0.1.2-linux-x86_64.tar.gz](https://github.com/Aclevo/Bloodpress/releases/download/v0.1.2/bloodpress-v0.1.2-linux-x86_64.tar.gz)
+Current release: **v0.1.3** — Linux x86_64:
+[bloodpress-v0.1.3-linux-x86_64.tar.gz](https://github.com/Aclevo/Bloodpress/releases/download/v0.1.3/bloodpress-v0.1.3-linux-x86_64.tar.gz)
 
 ## How to run it
 
