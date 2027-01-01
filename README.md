@@ -100,7 +100,11 @@ The database uses a 5-second busy timeout. When you serve on a port other than 8
 
 ### Mail
 
-Mail is off by default. Select a transport with the database option or environment variable below. An environment variable overrides the option when it is not empty.
+Mail is off by default. Turn it on in the installer or in Settings > General, Mail section. Send test mail from the same screen.
+
+The Mail section stores the SMTP host, port, encryption (none, STARTTLS or TLS), username, password and From address. The password is saved in the database and is never shown back in the form; leave the field blank to keep the saved password. The SMTP transport supports AUTH PLAIN and AUTH LOGIN, implicit TLS (SMTPS, usually port 465) and STARTTLS (usually port 587).
+
+You can also select a transport with the database option or environment variable below. An environment variable overrides the option when it is not empty.
 
 | Environment variable | Database option | Meaning |
 | --- | --- | --- |
@@ -109,9 +113,12 @@ Mail is off by default. Select a transport with the database option or environme
 | `BLOODPRESS_MAIL_SINK` | `mail_sink_path` | File path for the `sink` transport |
 | `BLOODPRESS_SENDMAIL_PATH` | `mail_sendmail_path` | Sendmail binary; default `/usr/sbin/sendmail` |
 | `BLOODPRESS_SMTP_HOST` | `mail_smtp_host` | SMTP host for the `smtp` transport |
-| `BLOODPRESS_SMTP_PORT` | `mail_smtp_port` | SMTP port; default `25` |
+| `BLOODPRESS_SMTP_PORT` | `mail_smtp_port` | SMTP port; default `25` (none), `587` (STARTTLS) or `465` (TLS) |
+| `BLOODPRESS_SMTP_ENCRYPTION` | `mail_smtp_encryption` | `none` (default), `starttls` or `tls` |
+| `BLOODPRESS_SMTP_USERNAME` | `mail_smtp_username` | SMTP login name; leave blank for no login |
+| `BLOODPRESS_SMTP_PASSWORD` | `mail_smtp_password` | SMTP password |
 
-The `smtp` transport is plain SMTP over TCP. It does not use TLS or authentication. The `sink` transport appends messages to a file and is useful for tests.
+TLS uses the repository's unaudited pure-Blood TLS layer and the system trust roots. Certificate checking is basic. See [`docs/mail-setup.md`](docs/mail-setup.md) for details and where to harden it. The `sink` transport appends messages to a file and is useful for tests.
 
 ### Other settings
 

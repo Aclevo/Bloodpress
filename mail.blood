@@ -19,12 +19,24 @@ pub layer AppEnv.Fixed(env: std.sys.EnvMap): AppEnv {
 //               (option `mail_sink_path` or env BLOODPRESS_MAIL_SINK).
 //   sendmail  - pipes the message to a sendmail-compatible binary
 //               (option `mail_sendmail_path` or env BLOODPRESS_SENDMAIL_PATH).
-//   smtp      - plain SMTP over TCP to host/port
-//               (options `mail_smtp_host`/`mail_smtp_port` or env
-//               BLOODPRESS_SMTP_HOST/BLOODPRESS_SMTP_PORT).
+//   smtp      - SMTP over TCP. Options or env:
+//               host        mail_smtp_host / BLOODPRESS_SMTP_HOST
+//               port        mail_smtp_port / BLOODPRESS_SMTP_PORT (default by
+//                           encryption: 25 none, 587 STARTTLS, 465 TLS)
+//               encryption  mail_smtp_encryption / BLOODPRESS_SMTP_ENCRYPTION
+//                           ("none", "starttls" or "tls")
+//               username    mail_smtp_username / BLOODPRESS_SMTP_USERNAME
+//               password    mail_smtp_password / BLOODPRESS_SMTP_PASSWORD
+//               AUTH PLAIN and AUTH LOGIN are supported.
 //
 // A From address can be set with option `mail_from` or env
 // BLOODPRESS_MAIL_FROM.
+//
+// TLS uses the repository's tls package with the `tls.Unaudited` layer and the
+// system trust roots (std.sys.TlsRoots). Certificate checking is basic: the
+// chain is checked against the system roots, but the unaudited TLS 1.3 stack is
+// not production-grade. Harden this by moving to the audited `tls.awslc` layer
+// when the platform can load it (see docs/mail-setup.md).
 
 fn mail_env(name: str) -> str needs { AppEnv } {
     match AppEnv.var(name) {
@@ -82,128 +94,529 @@ fn transport_default_from(mut db: bsqlite.Database) -> str needs { std.sys.Fs, A
     "wordpress@${host_only}"
 }
 
-fn sink_send(path: str, message: str) -> bool needs { std.sys.Fs } {
-    if path.len() == 0u64 {
+pub fn mail_from_address(mut db: bsqlite.Database) -> str needs { std.sys.Fs, AppEnv } fails { bsqlite.Error } {
+    transport_default_from(mut db)?
+}
+
+// True when a transport is enabled and has the minimum settings it needs.
+pub fn mail_is_configured(mut db: bsqlite.Database) -> bool needs { std.sys.Fs, AppEnv } fails { bsqlite.Error } {
+    let transport = mail_setting(mut db, "mail_transport", "BLOODPRESS_MAIL_TRANSPORT", "none")?
+    if transport.len() == 0u64 || transport == "none" {
         return false
+    }
+    if transport == "smtp" {
+        let host = mail_setting(mut db, "mail_smtp_host", "BLOODPRESS_SMTP_HOST", "")?
+        return host.len() > 0u64
+    }
+    if transport == "sink" {
+        let path = mail_setting(mut db, "mail_sink_path", "BLOODPRESS_MAIL_SINK", "")?
+        return path.len() > 0u64
+    }
+    if transport == "sendmail" {
+        let path = mail_setting(mut db, "mail_sendmail_path", "BLOODPRESS_SENDMAIL_PATH", "/usr/sbin/sendmail")?
+        return path.len() > 0u64
+    }
+    false
+}
+
+pub struct MailResult {
+    pub ok: bool,
+    pub error: str,
+}
+
+fn mail_ok() -> MailResult {
+    MailResult { ok: true, error: "" }
+}
+
+fn mail_err(msg: str) -> MailResult {
+    MailResult { ok: false, error: msg.clone() }
+}
+
+const MAIL_SETUP_HINT: str = "Go to Settings > General, Mail section, and set up mail delivery."
+
+fn sink_send(path: str, message: str) -> MailResult needs { std.sys.Fs } {
+    if path.len() == 0u64 {
+        return mail_err("The sink file path is not set. ${MAIL_SETUP_HINT}")
     }
     let exists = std.sys.Fs.exists(path) ?? false
     let old = if exists { std.sys.Fs.read_text(path) ?? "" } else { "" }
     let out = "${old}${message}\n---BLOODPRESS-MAIL-END---\n"
     match try std.sys.write_text(path, out) {
-        .Ok(_) => true,
-        .Err(_) => false,
+        .Ok(_) => mail_ok(),
+        .Err(_) => mail_err("Could not write the mail sink file: ${path}"),
     }
 }
 
-fn sendmail_send(path: str, message: str) -> bool needs { std.sys.Process } {
+fn sendmail_send(path: str, message: str) -> MailResult needs { std.sys.Process } {
     if path.len() == 0u64 {
-        return false
+        return mail_err("The sendmail path is not set. ${MAIL_SETUP_HINT}")
     }
     let cmd = std.sys.command(path)
     cmd.args.push("-t")
     cmd.args.push("-i")
     let child = match try std.sys.spawn_stdin(cmd) {
         .Ok(c) => c,
-        .Err(_) => return false,
+        .Err(_) => return mail_err("Could not start sendmail at ${path}"),
     }
     match try child.write_all(std.bytes.of_str(message)) {
         .Ok(_) => {},
         .Err(_) => {
             child.abort()
-            return false
+            return mail_err("Could not write the message to sendmail")
         }
     }
     let exit = match try child.close_exit() {
         .Ok(e) => e,
-        .Err(_) => return false,
+        .Err(_) => return mail_err("Could not read the sendmail exit status"),
     }
     match exit {
-        .Code { code } => code == 0u8,
-        _ => false,
+        .Code { code } => if code == 0u8 { mail_ok() } else { mail_err("Sendmail exited with status ${code}") },
+        _ => mail_err("Sendmail did not exit normally"),
     }
 }
 
-fn smtp_read(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+// ---------- SMTP helpers ----------
+
+fn smtp_line_code(line: str) -> str {
+    let t = line.trim()
+    if t.len() >= 3u64 { t[0..3].clone() } else { "" }
+}
+
+// A response is complete when a line starts with "NNN " (not "NNN-").
+fn smtp_response_complete(text: str) -> bool {
+    let len = text.len()
+    if len == 0u64 { return false }
+    let mut_end = len
+    if text.byte(mut_end - 1u64) == 10u8 {
+        mut_end = mut_end - 1u64
+        if mut_end > 0u64 && text.byte(mut_end - 1u64) == 13u8 {
+            mut_end = mut_end - 1u64
+        }
+    } else {
+        return false
+    }
+    let mut_start = 0u64
+    let mut_i = mut_end
+    while mut_i > 0u64 {
+        if text.byte(mut_i - 1u64) == 10u8 {
+            mut_start = mut_i
+            break
+        }
+        mut_i = mut_i - 1u64
+    }
+    let line = text[mut_start..mut_end].trim()
+    if line.len() < 4u64 { return false }
+    let b0 = line.byte(0u64)
+    let b1 = line.byte(1u64)
+    let b2 = line.byte(2u64)
+    let b3 = line.byte(3u64)
+    b0 >= 48u8 && b0 <= 57u8 && b1 >= 48u8 && b1 <= 57u8 && b2 >= 48u8 && b2 <= 57u8 && b3 == 32u8
+}
+
+fn smtp_code_matches(reply: str, expect: str) -> bool {
+    smtp_line_code(reply) == expect
+}
+
+fn smtp_capabilities(reply: str) -> (bool, bool, bool) {
+    // Returns (starttls, auth_plain, auth_login).
+    let has_starttls = false
+    let has_plain = false
+    let has_login = false
+    let upper = std.text.ascii_upper_str(reply)
+    for line in upper.lines() {
+        let l = line.trim()
+        if l.len() < 4u64 { continue }
+        let body = l[4..].trim()
+        if body == "STARTTLS" { has_starttls = true }
+        if body.starts_with("AUTH ") || body.starts_with("AUTH=") {
+            let sep = if body.starts_with("AUTH=") { "=" } else { " " }
+            let rest = body[5..].clone()
+            for token in rest.split(sep) {
+                let t = token.trim()
+                if t == "PLAIN" { has_plain = true }
+                if t == "LOGIN" { has_login = true }
+            }
+        }
+    }
+    (has_starttls, has_plain, has_login)
+}
+
+// Blocking socket helpers for the plain and STARTTLS command phase.
+fn smtp_blocking_read(fd: std.os.Fd) -> str needs { std.sys.Net } {
     let buf = std.bytes.Bytes.new()
-    let _ = std.sys.Net.recv_upto(fd, mut buf, 4096u64)?
+    for _ in 0..200 {
+        let r: u64 = match try std.sys.Net.recv_upto(fd, mut buf, 4096u64) { .Ok(n) => n, .Err(_) => 0u64 }
+        if r == 0u64 {
+            break
+        }
+        let txt = std.text.from_utf8_slice(buf.view_of()) ?? ""
+        if smtp_response_complete(txt) {
+            return txt
+        }
+    }
     std.text.from_utf8_slice(buf.view_of()) ?? ""
 }
 
-fn smtp_send(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net } {
+fn smtp_blocking_send(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net } {
     match try std.sys.Net.send(fd, std.bytes.of_str(text).view_of()) {
         .Ok(_) => true,
         .Err(_) => false,
     }
 }
 
-fn smtp_command(fd: std.os.Fd, text: str, expect: str) -> bool needs { std.sys.Net } {
-    if !smtp_send(fd, text) {
-        return false
+fn smtp_blocking_cmd(fd: std.os.Fd, text: str, expect: str) -> (bool, str) needs { std.sys.Net } {
+    if !smtp_blocking_send(fd, text) {
+        return (false, "")
     }
-    match try smtp_read(fd) {
-        .Ok(r) => r.starts_with(expect),
-        .Err(_) => false,
-    }
+    let reply = smtp_blocking_read(fd)
+    (smtp_code_matches(reply, expect), reply)
 }
 
-fn smtp_exchange(fd: std.os.Fd, from: str, to: str, message: str) -> bool needs { std.sys.Net } {
-    match try smtp_read(fd) {
-        .Ok(r) => if !r.starts_with("220") { return false },
-        .Err(_) => return false,
+fn smtp_auth_plain_token(user: str, pass: str) -> str {
+    let raw = std.bytes.Bytes.new()
+    raw.push_byte(0u8)
+    raw.push_str(user)
+    raw.push_byte(0u8)
+    raw.push_str(pass)
+    std.enc.base64_str(raw.view_of(), std.enc.Base64.Standard)
+}
+
+fn smtp_auth_login_user(user: str) -> str {
+    std.enc.base64_str(std.bytes.of_str(user).view_of(), std.enc.Base64.Standard)
+}
+
+fn smtp_auth_login_pass(pass: str) -> str {
+    std.enc.base64_str(std.bytes.of_str(pass).view_of(), std.enc.Base64.Standard)
+}
+
+// Runs greeting/EHLO/AUTH/MAIL/RCPT/DATA/QUIT over a blocking plain socket.
+fn smtp_dialog_blocking(fd: std.os.Fd, from: str, to: str, message: str, user: str, pass: str) -> MailResult needs { std.sys.Net } {
+    let greeting = smtp_blocking_read(fd)
+    if !smtp_code_matches(greeting, "220") {
+        return mail_err("SMTP server did not accept the connection: ${smtp_line_code(greeting)}")
     }
-    if !smtp_command(fd, "EHLO localhost\r\n", "250") {
-        return false
+    let (ehlo_ok, ehlo_reply) = smtp_blocking_cmd(fd, "EHLO localhost\r\n", "250")
+    if !ehlo_ok {
+        return mail_err("SMTP EHLO failed: ${smtp_line_code(ehlo_reply)}")
     }
-    if !smtp_command(fd, "MAIL FROM:<${from}>\r\n", "250") {
-        return false
+    let (_, has_plain, has_login) = smtp_capabilities(ehlo_reply)
+    if user.len() > 0u64 {
+        let authed = if has_plain || !has_login {
+            let (ok, reply) = smtp_blocking_cmd(fd, "AUTH PLAIN ${smtp_auth_plain_token(user.clone(), pass.clone())}\r\n", "235")
+            if !ok { return mail_err("SMTP AUTH PLAIN failed: ${smtp_line_code(reply)}") }
+            true
+        } else {
+            let (ok1, r1) = smtp_blocking_cmd(fd, "AUTH LOGIN\r\n", "334")
+            if !ok1 { return mail_err("SMTP AUTH LOGIN failed: ${smtp_line_code(r1)}") }
+            let (ok2, r2) = smtp_blocking_cmd(fd, "${smtp_auth_login_user(user.clone())}\r\n", "334")
+            if !ok2 { return mail_err("SMTP AUTH LOGIN username failed: ${smtp_line_code(r2)}") }
+            let (ok3, r3) = smtp_blocking_cmd(fd, "${smtp_auth_login_pass(pass.clone())}\r\n", "235")
+            if !ok3 { return mail_err("SMTP AUTH LOGIN password failed: ${smtp_line_code(r3)}") }
+            true
+        }
+        let _ = authed
     }
-    if !smtp_command(fd, "RCPT TO:<${to}>\r\n", "250") {
-        return false
+    let (mail_from_ok, mail_reply) = smtp_blocking_cmd(fd, "MAIL FROM:<${from}>\r\n", "250")
+    if !mail_from_ok {
+        return mail_err("SMTP MAIL FROM failed: ${smtp_line_code(mail_reply)}")
     }
-    if !smtp_command(fd, "DATA\r\n", "354") {
-        return false
+    let (rcpt_ok, rcpt_reply) = smtp_blocking_cmd(fd, "RCPT TO:<${to}>\r\n", "250")
+    if !rcpt_ok {
+        let alt = smtp_code_matches(rcpt_reply, "251")
+        if !alt {
+            return mail_err("SMTP RCPT TO failed: ${smtp_line_code(rcpt_reply)}")
+        }
+    }
+    let (data_ok, data_reply) = smtp_blocking_cmd(fd, "DATA\r\n", "354")
+    if !data_ok {
+        return mail_err("SMTP DATA failed: ${smtp_line_code(data_reply)}")
     }
     let stuffed = message.replace("\r\n.", "\r\n..")
-    if !smtp_send(fd, "${stuffed}\r\n.\r\n") {
-        return false
+    if !smtp_blocking_send(fd, "${stuffed}\r\n.\r\n") {
+        return mail_err("Could not send the message body to the SMTP server")
     }
-    match try smtp_read(fd) {
-        .Ok(r) => if !r.starts_with("250") { return false },
-        .Err(_) => return false,
+    let done = smtp_blocking_read(fd)
+    if !smtp_code_matches(done, "250") {
+        return mail_err("SMTP message was rejected: ${smtp_line_code(done)}")
     }
-    let _ = smtp_command(fd, "QUIT\r\n", "221")
-    true
+    let _ = smtp_blocking_cmd(fd, "QUIT\r\n", "221")
+    mail_ok()
 }
 
-fn smtp_send_message(host: str, port_raw: str, from: str, to: str, message: str) -> bool needs { std.sys.Net } {
-    let port = parse_uint(port_raw).to_u16()
-    let addr = if host == "localhost" {
-        std.sys.SocketAddr.localhost(port)
-    } else if host == "127.0.0.1" {
-        std.sys.SocketAddr.localhost(port)
-    } else {
-        match try std.sys.SocketAddr.parse_ip(host, port) {
-            .Ok(a) => a,
-            .Err(_) => return false,
+// ---------- TLS stream helpers (tls.io) ----------
+
+fn tls_read_response(move stream: tls.io.Stream) -> (tls.io.Stream, str) needs { std.sys.Net, std.sys.Clock, tls.Tls } {
+    let buf = std.bytes.Bytes.new()
+    loop (s: tls.io.Stream = stream, left: u64 = 4000u64) {
+        let (next, flow) = s.read(mut buf)
+        match flow {
+            tls.io.Flow.Moved { n: _ } => {
+                let txt = std.text.from_utf8_slice(buf.view_of()) ?? ""
+                if smtp_response_complete(txt) || left == 0u64 {
+                    break (next, txt)
+                }
+                continue(next, left - 1u64)
+            }
+            tls.io.Flow.Blocked => {
+                if left == 0u64 {
+                    break (next, std.text.from_utf8_slice(buf.view_of()) ?? "")
+                }
+                std.sys.Clock.sleep(std.time.millis(5))
+                continue(next, left - 1u64)
+            }
+            tls.io.Flow.Ended => break (next, std.text.from_utf8_slice(buf.view_of()) ?? ""),
+            tls.io.Flow.Failed { error: _ } => break (next, ""),
         }
+    }
+}
+
+fn tls_write_all(move stream: tls.io.Stream, text: str) -> (tls.io.Stream, bool) needs { std.sys.Net, std.sys.Clock, tls.Tls } {
+    let bytes = std.bytes.of_str(text)
+    let total = bytes.len()
+    loop (s: tls.io.Stream = stream, at: u64 = 0u64, left: u64 = 4000u64) {
+        if at >= total {
+            break (s, true)
+        }
+        let chunk = bytes.view_of()[at..total]
+        let (next, flow) = s.write(chunk)
+        match flow {
+            tls.io.Flow.Moved { n } => continue(next, at + n, left),
+            tls.io.Flow.Blocked => {
+                if left == 0u64 { break (next, false) }
+                std.sys.Clock.sleep(std.time.millis(5))
+                continue(next, at, left - 1u64)
+            }
+            tls.io.Flow.Ended => break (next, false),
+            tls.io.Flow.Failed { error: _ } => break (next, false),
+        }
+    }
+}
+
+fn tls_cmd(move stream: tls.io.Stream, text: str, expect: str) -> (tls.io.Stream, bool, str) needs { std.sys.Net, std.sys.Clock, tls.Tls } {
+    let (s1, sent) = tls_write_all(move stream, text)
+    if !sent {
+        return (s1, false, "")
+    }
+    let (s2, reply) = tls_read_response(move s1)
+    (s2, smtp_code_matches(reply, expect), reply)
+}
+
+fn tls_connect(move fd: std.os.Fd, host: str, timeout_ms: u64, start_ms: u64) -> Result<tls.io.Stream, str> needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    let name_r: Result<tls.ServerName, tls.BadServerName> = try tls.ServerName.parse(host)
+    let server_name = match name_r {
+        .Ok(n) => n,
+        .Err(_) => {
+            std.sys.Net.close_quiet(move fd)
+            return Result.Err("Invalid TLS server name: ${host}")
+        }
+    }
+    let roots_r: Result<tls.TrustStore, tls.Error> = try tls.TrustStore.system()
+    let roots = match roots_r {
+        .Ok(r) => r,
+        .Err(_) => {
+            std.sys.Net.close_quiet(move fd)
+            return Result.Err("Could not load the system certificate roots")
+        }
+    }
+    let cfg = tls.ClientConfig { server_name, roots, alpn: [] }
+    let rb = std.sys.Random.bytes(32u64) ?? Vec.new()
+    let seed: [u8; 32] = [0u8; 32]
+    for i in 0..std.num.min<u64>(32u64, rb.len()) {
+        seed[i] = rb[i]
+    }
+    let now = std.time.Timestamp { ns: std.time.wall_ns() }
+    let hs_r: Result<tls.io.Handshake, tls.Error> = try tls.io.Handshake.client(move cfg, move fd, seed, now, start_ms, timeout_ms)
+    let hs = match hs_r {
+        .Ok(h) => h,
+        .Err(_) => return Result.Err("TLS handshake failed"),
+    }
+    loop (state: tls.io.Handshake = hs) {
+        let cur_ms = std.sys.Clock.now() / 1_000_000u64
+        let dr: Result<tls.io.Drive, tls.io.HandshakeError> = try state.drive(cur_ms)
+        match dr {
+            .Ok(tls.io.Drive.Waiting { hs: next }) => {
+                std.sys.Clock.sleep(std.time.millis(5))
+                continue(next)
+            }
+            .Ok(tls.io.Drive.Open { stream }) => break Result.Ok(move stream),
+            .Err(_) => break Result.Err("TLS handshake failed"),
+        }
+    }
+}
+
+fn tls_dialog(move stream: tls.io.Stream, from: str, to: str, message: str, user: str, pass: str, expect_greeting: bool) -> MailResult needs { std.sys.Net, std.sys.Clock, tls.Tls } {
+    let s0 = if expect_greeting {
+        let (ns, greeting) = tls_read_response(move stream)
+        if !smtp_code_matches(greeting, "220") {
+            ns.close()
+            return mail_err("SMTP server did not accept the TLS connection: ${smtp_line_code(greeting)}")
+        }
+        ns
+    } else {
+        stream
+    }
+    let (s1, ehlo_ok, ehlo_reply) = tls_cmd(move s0, "EHLO localhost\r\n", "250")
+    if !ehlo_ok {
+        s1.close()
+        return mail_err("SMTP EHLO over TLS failed: ${smtp_line_code(ehlo_reply)}")
+    }
+    let (_, has_plain, has_login) = smtp_capabilities(ehlo_reply)
+    let mut_s = s1
+    if user.len() > 0u64 {
+        if has_plain || !has_login {
+            let (ns, ok, reply) = tls_cmd(move mut_s, "AUTH PLAIN ${smtp_auth_plain_token(user.clone(), pass.clone())}\r\n", "235")
+            mut_s = ns
+            if !ok {
+                mut_s.close()
+                return mail_err("SMTP AUTH PLAIN failed: ${smtp_line_code(reply)}")
+            }
+        } else {
+            let (ns1, ok1, r1) = tls_cmd(move mut_s, "AUTH LOGIN\r\n", "334")
+            if !ok1 {
+                ns1.close()
+                return mail_err("SMTP AUTH LOGIN failed: ${smtp_line_code(r1)}")
+            }
+            let (ns2, ok2, r2) = tls_cmd(move ns1, "${smtp_auth_login_user(user.clone())}\r\n", "334")
+            if !ok2 {
+                ns2.close()
+                return mail_err("SMTP AUTH LOGIN username failed: ${smtp_line_code(r2)}")
+            }
+            let (ns3, ok3, r3) = tls_cmd(move ns2, "${smtp_auth_login_pass(pass.clone())}\r\n", "235")
+            mut_s = ns3
+            if !ok3 {
+                mut_s.close()
+                return mail_err("SMTP AUTH LOGIN password failed: ${smtp_line_code(r3)}")
+            }
+        }
+    }
+    let (ns4, mail_from_ok, mail_reply) = tls_cmd(move mut_s, "MAIL FROM:<${from}>\r\n", "250")
+    mut_s = ns4
+    if !mail_from_ok {
+        mut_s.close()
+        return mail_err("SMTP MAIL FROM failed: ${smtp_line_code(mail_reply)}")
+    }
+    let (ns5, rcpt_ok, rcpt_reply) = tls_cmd(move mut_s, "RCPT TO:<${to}>\r\n", "250")
+    mut_s = ns5
+    if !rcpt_ok && !smtp_code_matches(rcpt_reply, "251") {
+        mut_s.close()
+        return mail_err("SMTP RCPT TO failed: ${smtp_line_code(rcpt_reply)}")
+    }
+    let (ns6, data_ok, data_reply) = tls_cmd(move mut_s, "DATA\r\n", "354")
+    mut_s = ns6
+    if !data_ok {
+        mut_s.close()
+        return mail_err("SMTP DATA failed: ${smtp_line_code(data_reply)}")
+    }
+    let stuffed = message.replace("\r\n.", "\r\n..")
+    let (ns7, sent) = tls_write_all(move mut_s, "${stuffed}\r\n.\r\n")
+    mut_s = ns7
+    if !sent {
+        mut_s.close()
+        return mail_err("Could not send the message body to the SMTP server")
+    }
+    let (ns8, done) = tls_read_response(move mut_s)
+    mut_s = ns8
+    if !smtp_code_matches(done, "250") {
+        mut_s.close()
+        return mail_err("SMTP message was rejected: ${smtp_line_code(done)}")
+    }
+    let (ns9, quit_ok, _quit_reply) = tls_cmd(move mut_s, "QUIT\r\n", "221")
+    let _ = quit_ok
+    ns9.close()
+    mail_ok()
+}
+
+fn smtp_resolve(host: str, port: u16) -> Result<std.sys.SocketAddr, str> {
+    if host == "localhost" || host == "127.0.0.1" {
+        return Result.Ok(std.sys.SocketAddr.localhost(port))
+    }
+    match try std.sys.SocketAddr.parse_ip(host, port) {
+        .Ok(a) => Result.Ok(a),
+        .Err(_) => Result.Err("Could not resolve SMTP host: ${host}"),
+    }
+}
+
+fn smtp_port_for(port_raw: str, encryption: str) -> u16 {
+    let raw = port_raw.trim()
+    if raw.len() > 0u64 {
+        let p = parse_uint(raw)
+        if p > 0i64 && p <= 65535i64 {
+            return p.to_u16()
+        }
+    }
+    if encryption == "tls" { 465u16 }
+    else if encryption == "starttls" { 587u16 }
+    else { 25u16 }
+}
+
+fn smtp_send_message(host: str, port_raw: str, encryption: str, user: str, pass: str, from: str, to: str, message: str) -> MailResult needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let enc = std.text.ascii_lower_str(encryption.clone())
+    if enc.len() > 0u64 && enc != "none" && enc != "starttls" && enc != "tls" {
+        return mail_err("Unknown SMTP encryption setting: ${encryption}")
+    }
+    let port = smtp_port_for(port_raw, enc.clone())
+    let addr = match smtp_resolve(host.clone(), port) {
+        .Ok(a) => a,
+        .Err(msg) => return mail_err(msg),
     }
     let fd = match try std.sys.Net.connect(addr, Option.Some { value: std.os.Timespec { sec: 5, nsec: 0 } }) {
         .Ok(f) => f,
-        .Err(_) => return false,
+        .Err(_) => return mail_err("Could not connect to SMTP server ${host}:${port}"),
     }
-    let ok = smtp_exchange(fd, from, to, message)
+    let timeout_ms = 10_000u64
+    if enc == "tls" {
+        let _ = try std.sys.Net.set_nonblocking(fd, true)
+        let start_ms = std.sys.Clock.now() / 1_000_000u64
+        return provide { tls.Unaudited } {
+            match tls_connect(move fd, host.clone(), timeout_ms, start_ms) {
+                .Ok(stream) => tls_dialog(move stream, from, to, message, user, pass, true),
+                .Err(msg) => mail_err(msg),
+            }
+        }
+    }
+    if enc == "starttls" {
+        let greeting = smtp_blocking_read(fd)
+        if !smtp_code_matches(greeting, "220") {
+            std.sys.Net.close_quiet(move fd)
+            return mail_err("SMTP server did not accept the connection: ${smtp_line_code(greeting)}")
+        }
+        let (ehlo_ok, ehlo_reply) = smtp_blocking_cmd(fd, "EHLO localhost\r\n", "250")
+        if !ehlo_ok {
+            std.sys.Net.close_quiet(move fd)
+            return mail_err("SMTP EHLO failed: ${smtp_line_code(ehlo_reply)}")
+        }
+        let (has_starttls, _, _) = smtp_capabilities(ehlo_reply)
+        if !has_starttls {
+            std.sys.Net.close_quiet(move fd)
+            return mail_err("SMTP server does not advertise STARTTLS")
+        }
+        let (st_ok, st_reply) = smtp_blocking_cmd(fd, "STARTTLS\r\n", "220")
+        if !st_ok {
+            std.sys.Net.close_quiet(move fd)
+            return mail_err("SMTP STARTTLS failed: ${smtp_line_code(st_reply)}")
+        }
+        let _ = try std.sys.Net.set_nonblocking(fd, true)
+        let start_ms = std.sys.Clock.now() / 1_000_000u64
+        return provide { tls.Unaudited } {
+            match tls_connect(move fd, host.clone(), timeout_ms, start_ms) {
+                .Ok(stream) => tls_dialog(move stream, from, to, message, user, pass, false),
+                .Err(msg) => mail_err(msg),
+            }
+        }
+    }
+    let res = smtp_dialog_blocking(fd, from, to, message, user, pass)
     std.sys.Net.close_quiet(move fd)
-    ok
+    res
 }
 
-pub fn send_mail(mut db: bsqlite.Database, to: str, subject: str, body: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net } fails { bsqlite.Error } {
+pub fn send_mail_result(mut db: bsqlite.Database, to: str, subject: str, body: str) -> MailResult needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { bsqlite.Error } {
     let recipient = to.trim().clone()
     if recipient.len() == 0u64 {
-        return false
+        return mail_err("No recipient address was given")
     }
     let transport = mail_setting(mut db, "mail_transport", "BLOODPRESS_MAIL_TRANSPORT", "none")?
     if transport == "none" || transport.len() == 0u64 {
-        return false
+        return mail_err("Mail is not configured. Go to Settings > General, Mail section, and turn on mail delivery.")
     }
     let from = transport_default_from(mut db)?
     let message = compose_mail(from.clone(), recipient.clone(), subject, body)
@@ -217,11 +630,34 @@ pub fn send_mail(mut db: bsqlite.Database, to: str, subject: str, body: str) -> 
     }
     if transport == "smtp" {
         let host = mail_setting(mut db, "mail_smtp_host", "BLOODPRESS_SMTP_HOST", "")?
-        let port = mail_setting(mut db, "mail_smtp_port", "BLOODPRESS_SMTP_PORT", "25")?
         if host.len() == 0u64 {
-            return false
+            return mail_err("SMTP host is not set. Go to Settings > General, Mail section, and enter the SMTP host.")
         }
-        return smtp_send_message(host, port, from, recipient, message)
+        let port = mail_setting(mut db, "mail_smtp_port", "BLOODPRESS_SMTP_PORT", "")?
+        let encryption = mail_setting(mut db, "mail_smtp_encryption", "BLOODPRESS_SMTP_ENCRYPTION", "none")?
+        let user = mail_setting(mut db, "mail_smtp_username", "BLOODPRESS_SMTP_USERNAME", "")?
+        let pass = mail_setting(mut db, "mail_smtp_password", "BLOODPRESS_SMTP_PASSWORD", "")?
+        return smtp_send_message(host, port, encryption, user, pass, from, recipient, message)
     }
-    false
+    mail_err("Unknown mail transport: ${transport}")
+}
+
+pub fn send_mail(mut db: bsqlite.Database, to: str, subject: str, body: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { bsqlite.Error } {
+    let r = send_mail_result(mut db, to, subject, body)?
+    r.ok
+}
+
+// Sends a test message and returns the real result text for the settings screen.
+pub fn send_test_mail(mut db: bsqlite.Database, to: str) -> MailResult needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { bsqlite.Error } {
+    let site = get_option(mut db, "blogname", "Bloodpress")?
+    let recipient = to.trim().clone()
+    let target = if recipient.len() > 0u64 { recipient } else { get_option(mut db, "new_admin_email", ADMIN_EMAIL)? }
+    let subject = "[${site}] Test email"
+    let body = "This is a test email from Bloodpress. Mail delivery is working.\n\nRegards,\nAll at ${site}"
+    let r = send_mail_result(mut db, target.clone(), subject, body)?
+    if r.ok {
+        MailResult { ok: true, error: "" }
+    } else {
+        r
+    }
 }
