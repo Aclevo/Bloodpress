@@ -156,4 +156,6 @@ More screenshots are in [`screenshots/`](screenshots/).
 
 ## License
 
-No license file is present in this repository yet.
+Bloodpress is free software under the GNU General Public License, version 2 or later (GPL-2.0-or-later). See [`LICENSE`](LICENSE) for the full license text and <https://www.gnu.org/licenses/gpl-2.0.html> for more information.
+
+This software comes with no warranty.
