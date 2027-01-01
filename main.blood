@@ -601,7 +601,49 @@ fn handle_dashboard(req: http.Request, mut db: bsqlite.Database, db_path: str) -
     let recent_posts = list_admin_posts(mut db, "post", "")?
     let recent_comments = list_comments_admin(mut db, "all", user.id)?
     let (health_critical, health_recommended, _health_passed) = site_health_counts(mut db, db_path)?
-    html_response(200, render_dashboard(site, user, total, published, drafts, pages_n, comments_n, pending_n, recent_posts, recent_comments, health_critical, health_recommended))
+    let location = get_option(mut db, "community_events_location_${user.id}", "")?
+    let screen_saved = get_option(mut db, "screen_options_${user.id}_dashboard", "")?
+    html_response(200, render_dashboard(site, user, total, published, drafts, pages_n, comments_n, pending_n, recent_posts, recent_comments, health_critical, health_recommended, location, screen_saved))
+}
+
+fn handle_screen_options_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = req
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if form_get(pairs, "_wpnonce") != nonce("screen_options", user.id) {
+        return forbidden()
+    }
+    let screen_in = form_get(pairs, "screen")
+    let screen = if screen_in.len() == 0u64 { "general" } else { sanitize_slug(screen_in.clone()) }
+    let checked: Vec<str> = Vec.new()
+    for i in 0..pairs.len() {
+        match pairs.get_view(i) {
+            .Some(kv) => {
+                if kv.0 != "_wpnonce" && kv.0 != "screen" && kv.0 != "screen_options_save" {
+                    checked.push(kv.0.clone())
+                }
+            }
+            .None => {}
+        }
+    }
+    set_option(mut db, "screen_options_${user.id}_${screen}", "set:${std.text.join(checked, ",")}")?
+    http.Response.empty(200)
+}
+
+fn handle_events_location_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "dashboard") {
+        return forbidden()
+    }
+    let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+    let bpairs = http.Form.parse(body)
+    if form_get(bpairs, "_wpnonce") != nonce("dashboard_location", user.id) {
+        return forbidden()
+    }
+    let loc = form_get(bpairs, "community-events-location").trim().clone()
+    set_option(mut db, "community_events_location_${user.id}", loc)?
+    redirect_response("/wp-admin/?message=location-saved")
 }
 
 fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -677,8 +719,24 @@ fn handle_posts_list(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.
     }
     let categories = list_categories(mut db)?
     let users = list_users(mut db, "")?
-    let comments_n = count_all_comments(mut db)?
-    html_response(200, render_posts_list(site, user, posts, filter, post_type, counts, categories, search, cat_f, month_f, author_f, users, comments_n))
+    let comments_n = count_pending_comments(mut db)?
+    let mut_post_tags: Vec<(i64, str)> = Vec.new()
+    let mut_post_comments: Vec<(i64, i64, i64)> = Vec.new()
+    for i in 0..posts.len() {
+        match posts.get_view(i) {
+            .Some(p) => {
+                let tg = if post_type == "page" { "" } else { tags_csv(mut db, p.id)? }
+                mut_post_tags.push((p.id, tg))
+                let ac = count_approved_comments(mut db, p.id)?
+                let pc = count_pending_comments_for_post(mut db, p.id)?
+                mut_post_comments.push((p.id, ac, pc))
+            }
+            .None => {}
+        }
+    }
+    let screen_key = if post_type == "page" { "pages" } else { "posts" }
+    let screen_saved = get_option(mut db, "screen_options_${user.id}_${screen_key}", "")?
+    html_response(200, render_posts_list(site, user, posts, filter, post_type, counts, categories, search, cat_f, month_f, author_f, users, comments_n, mut_post_tags, mut_post_comments, screen_saved))
 }
 
 fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -686,6 +744,23 @@ fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "edit_posts") {
         return forbidden()
+    }
+    if http.Request.method(req) is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs = http.Form.parse(body)
+        if form_get(bpairs, "_wpnonce") != nonce("post_action", user.id) {
+            return forbidden()
+        }
+        let title_in = form_get(bpairs, "post_title").trim().clone()
+        let content_in = form_get(bpairs, "content").clone()
+        if title_in.len() == 0u64 && content_in.trim().len() == 0u64 {
+            return redirect_response("/wp-admin/")
+        }
+        let title = if title_in.len() == 0u64 { "Auto Draft" } else { title_in }
+        let cat = parse_uint(get_option(mut db, "default_category", "1")?)
+        let cid = if category_exists(mut db, cat)? { cat } else { 0i64 }
+        let _ = create_post_full(mut db, title, content_in, "", "draft", now_utc(), "post", "", "standard", 0i64, 0i64, "default", cid, user.id)?
+        return redirect_response("/wp-admin/?draft=saved")
     }
     let site = site_title(mut db)?
     let pt_in = form_get(pairs, "post_type")
@@ -795,6 +870,21 @@ fn handle_post_action(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
     redirect_response("/wp-admin/post.php?post=${id}&action=edit")
 }
 
+fn date_box2(v: str, fallback: str) -> str {
+    let t = v.trim()
+    if t.len() == 0u64 { return fallback.clone() }
+    let n = parse_uint(t)
+    if n < 10i64 { "0${n}" } else { "${n}" }
+}
+
+fn date_box4(v: str, fallback: str) -> str {
+    let t = v.trim()
+    if t.len() == 0u64 { return fallback.clone() }
+    let n = parse_uint(t)
+    if n <= 0i64 { return fallback.clone() }
+    "${n}"
+}
+
 fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
@@ -824,7 +914,25 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     let slug_input = form_get(pairs, "post_name")
     let status_in = form_get(pairs, "post_status")
     let status = if status_in.len() == 0u64 { "draft" } else { status_in.clone() }
-    let date_input = form_get(pairs, "post_date")
+    let mut_date_input = form_get(pairs, "post_date")
+    if form_has(pairs, "mm") || form_has(pairs, "jj") || form_has(pairs, "aa") || form_has(pairs, "hh") || form_has(pairs, "mn") {
+        let old_date = match existing {
+            .Some(e) => e.date_utc.clone(),
+            .None => now_utc(),
+        }
+        let def_mm = if old_date.len() >= 7u64 { old_date[5..7].clone() } else { "01" }
+        let def_jj = if old_date.len() >= 10u64 { old_date[8..10].clone() } else { "01" }
+        let def_aa = if old_date.len() >= 4u64 { old_date[0..4].clone() } else { "2026" }
+        let def_hh = if old_date.len() >= 13u64 { old_date[11..13].clone() } else { "00" }
+        let def_mn = if old_date.len() >= 16u64 { old_date[14..16].clone() } else { "00" }
+        let mm_v = date_box2(form_get(pairs, "mm"), def_mm)
+        let jj_v = date_box2(form_get(pairs, "jj"), def_jj)
+        let aa_v = date_box4(form_get(pairs, "aa"), def_aa)
+        let hh_v = date_box2(form_get(pairs, "hh"), def_hh)
+        let mn_v = date_box2(form_get(pairs, "mn"), def_mn)
+        mut_date_input = "${aa_v}-${mm_v}-${jj_v} ${hh_v}:${mn_v}:00"
+    }
+    let date_input = mut_date_input
     let date_utc = normalize_date(date_input)
     let password = form_get(pairs, "post_password").trim().clone()
     let format_in = form_get(pairs, "post_format")
@@ -887,22 +995,33 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     let tpl_in = form_get(pairs, "page_template")
     let template = if tpl_in == "full-width" { "full-width" } else { "default" }
 
-    let saved_id = if post_id > 0i64 {
-        let author_id = match existing {
-            .Some(e) => e.author_id,
-            .None => user.id,
+    let mut_author_id = match existing {
+        .Some(e) => e.author_id,
+        .None => user.id,
+    }
+    if form_has(pairs, "post_author") {
+        let aid = parse_uint(form_get(pairs, "post_author"))
+        match find_user(mut db, aid)? {
+            .Some(_) => { mut_author_id = aid }
+            .None => {}
         }
+    }
+    let author_id = mut_author_id
+    let saved_id = if post_id > 0i64 {
         if !update_post_full(mut db, post_id, title.trim(), content, slug_input.trim(), status, date_utc, password, format, parent_id, menu_order, template, category_id, author_id)? {
             return not_found(req, mut db)?
         }
         post_id
     } else {
-        let author_id = user.id
         create_post_full(mut db, title.trim(), content, slug_input.trim(), status, date_utc, post_type, password, format, parent_id, menu_order, template, category_id, author_id)?
     }
     if !is_page {
         let tags_val = form_get(pairs, "tags")
         let _ = set_post_tags(mut db, saved_id, tags_val)?
+    }
+    if action == "editpost" && post_id > 0i64 && form_has(pairs, "mm") {
+        let base = if is_page { "/wp-admin/edit.php?post_type=page" } else { "/wp-admin/edit.php" }
+        return redirect_response("${base}?message=updated")
     }
     let msg = if status == "publish" { "publish" } else if status == "pending" { "pending" } else if status == "future" { "future" } else if status == "private" { "private" } else { "draft" }
     redirect_response("/wp-admin/post.php?post=${saved_id}&action=edit&message=${msg}")
@@ -4756,7 +4875,20 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         }
         return handle_login_get(req, pairs, mut db)?
     }
+    if method is .Post && path.starts_with("/wp-admin/") {
+        let body_so = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bpairs_so = http.Form.parse(body_so)
+        if form_get(bpairs_so, "screen_options_save") == "1" {
+            return handle_screen_options_post(req, bpairs_so, mut db)?
+        }
+    }
     if path == "/wp-admin" || path == "/wp-admin/" {
+        return handle_dashboard(req, mut db, db_path.clone())?
+    }
+    if path == "/wp-admin/index.php" {
+        if method is .Post {
+            return handle_events_location_post(req, mut db)?
+        }
         return handle_dashboard(req, mut db, db_path.clone())?
     }
     if path == "/wp-admin/site-editor.php" {

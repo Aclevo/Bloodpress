@@ -2051,6 +2051,14 @@ pub fn count_approved_comments(mut db: bsqlite.Database, post_id: i64) -> i64 ne
     }
 }
 
+pub fn count_pending_comments_for_post(mut db: bsqlite.Database, post_id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE comment_post_ID = ? AND comment_approved = '0'", [pv_int(post_id)])?
+    match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+}
+
 pub fn list_comments_admin(mut db: bsqlite.Database, filter: str, user_id: i64) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
     if filter == "trash" {
         return query_comments(mut db, "SELECT ${COMMENT_COLUMNS} FROM comments c WHERE c.comment_approved = 'trash' ORDER BY c.comment_date DESC, c.id DESC", [])?

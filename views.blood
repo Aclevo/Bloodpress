@@ -645,6 +645,19 @@ const ADMIN_CSS: str = """
     .comment-form textarea { min-height: 120px; }
 """
 
+fn so_is_checked(saved: str, key: str) -> bool {
+    if saved.len() == 0u64 { return true }
+    let rest = if saved.starts_with("set:") { saved[4..].clone() } else { saved.clone() }
+    for part in rest.split(",") {
+        if part.trim() == key { return true }
+    }
+    false
+}
+
+fn so_col_style(saved: str, key: str) -> str {
+    if so_is_checked(saved, key) { "" } else { " style=\"display:none;\"" }
+}
+
 pub fn admin_shell(
     site: str,
     page_title: str,
@@ -652,6 +665,18 @@ pub fn admin_shell(
     active: str,
     content: str,
     pending_comments: i64,
+) -> str {
+    admin_shell_opts(site, page_title, user, active, content, pending_comments, "")
+}
+
+fn admin_shell_opts(
+    site: str,
+    page_title: str,
+    user: User,
+    active: str,
+    content: str,
+    pending_comments: i64,
+    screen_saved: str,
 ) -> str {
     let doc_title = "${esc(page_title)} ‹ ${esc(site)} — Bloodpress"
     let site_esc = esc(site)
@@ -707,10 +732,24 @@ pub fn admin_shell(
     } else { "" }
     let is_dashboard = active == "dashboard"
     let is_list = active == "posts" || active == "pages" || active == "comments" || active == "users" || active == "media"
+    let so_health = if so_is_checked(screen_saved, "dashboard_site_health") { " checked" } else { "" }
+    let so_right = if so_is_checked(screen_saved, "dashboard_right_now") { " checked" } else { "" }
+    let so_activity = if so_is_checked(screen_saved, "dashboard_activity") { " checked" } else { "" }
+    let so_quick = if so_is_checked(screen_saved, "dashboard_quick_press") { " checked" } else { "" }
+    let so_primary = if so_is_checked(screen_saved, "dashboard_primary") { " checked" } else { "" }
+    let so_title = if so_is_checked(screen_saved, "col_title") { " checked" } else { "" }
+    let so_author = if so_is_checked(screen_saved, "col_author") { " checked" } else { "" }
+    let so_cats = if so_is_checked(screen_saved, "col_categories") { " checked" } else { "" }
+    let so_tags = if so_is_checked(screen_saved, "col_tags") { " checked" } else { "" }
+    let so_comments = if so_is_checked(screen_saved, "col_comments") { " checked" } else { "" }
+    let so_date = if so_is_checked(screen_saved, "col_date") { " checked" } else { "" }
+    let so_status = if so_is_checked(screen_saved, "col_status") { " checked" } else { "" }
     let screen_widgets = if is_dashboard {
-        "<label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_site_health\" name=\"dashboard_site_health\" checked> Site Health Status</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_right_now\" name=\"dashboard_right_now\" checked> At a Glance</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_activity\" name=\"dashboard_activity\" checked> Activity</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_quick_press\" name=\"dashboard_quick_press\" checked> Quick Draft</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_primary\" name=\"dashboard_primary\" checked> Bloodpress Events and News</label>"
+        "<label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_site_health\" name=\"dashboard_site_health\" value=\"1\"${so_health}> Site Health Status</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_right_now\" name=\"dashboard_right_now\" value=\"1\"${so_right}> At a Glance</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_activity\" name=\"dashboard_activity\" value=\"1\"${so_activity}> Activity</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_quick_press\" name=\"dashboard_quick_press\" value=\"1\"${so_quick}> Quick Draft</label><label><input type=\"checkbox\" class=\"hide-dashboard-widget\" data-widget=\"dashboard_primary\" name=\"dashboard_primary\" value=\"1\"${so_primary}> Bloodpress Events and News</label>"
     } else if active == "privacy-export" || active == "privacy-erase" {
         "<label><input type=\"checkbox\" checked name=\"email\"> Email</label><label><input type=\"checkbox\" checked name=\"status\"> Status</label><label><input type=\"checkbox\" checked name=\"created_timestamp\"> Created</label><label><input type=\"checkbox\" checked name=\"next_steps\"> Next Steps</label>"
+    } else if active == "posts" || active == "pages" {
+        "<label><input type=\"checkbox\" name=\"col_title\" value=\"1\" data-column=\"title\"${so_title}> Title</label><label><input type=\"checkbox\" name=\"col_author\" value=\"1\" data-column=\"author\"${so_author}> Author</label><label><input type=\"checkbox\" name=\"col_categories\" value=\"1\" data-column=\"categories\"${so_cats}> Categories</label><label><input type=\"checkbox\" name=\"col_tags\" value=\"1\" data-column=\"tags\"${so_tags}> Tags</label><label><input type=\"checkbox\" name=\"col_comments\" value=\"1\" data-column=\"comments\"${so_comments}> Comments</label><label><input type=\"checkbox\" name=\"col_date\" value=\"1\" data-column=\"date\"${so_date}> Date</label><label><input type=\"checkbox\" name=\"col_status\" value=\"1\" data-column=\"status\"${so_status}> Status</label>"
     } else if is_list {
         "<label><input type=\"checkbox\" checked> Title</label><label><input type=\"checkbox\" checked> Author</label><label><input type=\"checkbox\" checked> Categories</label><label><input type=\"checkbox\" checked> Tags</label><label><input type=\"checkbox\" checked> Comments</label><label><input type=\"checkbox\" checked> Date</label><label><input type=\"checkbox\" checked> Status</label>"
     } else {
@@ -771,13 +810,51 @@ pub fn admin_shell(
       </nav>
       <main class="admin-main">
       <div class="screen-meta">
-        <details class="screen-options"><summary>Screen Options</summary><div class="screen-options-panel">${screen_widgets}</div></details>
+        <details class="screen-options"><summary>Screen Options</summary>
+          <form class="screen-options-form" method="post" action="">
+            <input type="hidden" name="screen_options_save" value="1">
+            <input type="hidden" name="screen" value="${active}">
+            <input type="hidden" name="_wpnonce" value="${nonce("screen_options", user.id)}">
+            <div class="screen-options-panel">${screen_widgets}</div>
+          </form>
+        </details>
         <details class="help-tab"><summary>Help</summary><div class="help-panel"><p>${help_text}</p></div></details>
       </div>
       ${content}
       </main>
     </div>
     <footer class="admin-footer"><p>Thank you for creating with Bloodpress.</p><p>Version 7.2</p></footer>
+    <script>
+    (function () {
+      var form = document.querySelector('.screen-options-form');
+      if (!form) { return; }
+      var boxes = form.querySelectorAll('input[type="checkbox"]');
+      function applyBox(box) {
+        if (box.hasAttribute('data-widget')) {
+          var el = document.getElementById(box.getAttribute('data-widget'));
+          if (el) { el.style.display = box.checked ? '' : 'none'; }
+        }
+        if (box.hasAttribute('data-column')) {
+          var col = box.getAttribute('data-column');
+          var cells = document.querySelectorAll('.col-' + col);
+          for (var j = 0; j < cells.length; j++) { cells[j].style.display = box.checked ? '' : 'none'; }
+        }
+      }
+      for (var i = 0; i < boxes.length; i++) {
+        boxes[i].addEventListener('change', function (ev) {
+          var box = ev.target;
+          applyBox(box);
+          var body = new URLSearchParams(new FormData(form)).toString();
+          fetch(location.pathname + location.search, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body
+          }).catch(function () {});
+        });
+      }
+    })();
+    </script>
     </body>
     </html>
     """
@@ -796,6 +873,8 @@ pub fn render_dashboard(
     recent_comments: Vec<Comment>,
     health_critical: i64,
     health_recommended: i64,
+    location: str,
+    screen_saved: str,
 ) -> str {
     let health_state = if health_critical > 0i64 {
         let word = if health_critical == 1i64 { "critical issue" } else { "critical issues" }
@@ -814,13 +893,21 @@ pub fn render_dashboard(
         }
     }
     let comments_html: str = ""
+    let reply_nonce = nonce("moderate-comment", user.id)
     let cn = if recent_comments.len() > 5u64 { 5u64 } else { recent_comments.len() }
     for i in 0..cn {
         match recent_comments.get_view(i) {
-            .Some(c) => comments_html.push("<li><strong>${esc(c.author)}</strong> on <a href=\"/wp-admin/post.php?post=${c.post_id}&amp;action=edit\">Post ${c.post_id}</a>: ${esc(c.content)}</li>"),
+            .Some(c) => comments_html.push("<li><strong>${esc(c.author)}</strong> on <a href=\"/wp-admin/post.php?post=${c.post_id}&amp;action=edit\">Post ${c.post_id}</a>: ${esc(c.content)}<form method=\"post\" action=\"/wp-admin/edit-comments.php\" class=\"dashboard-reply\"><input type=\"hidden\" name=\"action\" value=\"replyto\"><input type=\"hidden\" name=\"comment_ID\" value=\"${c.id}\"><input type=\"hidden\" name=\"comment_post_ID\" value=\"${c.post_id}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${reply_nonce}\"><textarea name=\"replycontent\" aria-label=\"Reply\"></textarea><button type=\"submit\" class=\"button\">Reply</button></form></li>"),
             .None => {}
         }
     }
+    let draft_nonce = nonce("post_action", user.id)
+    let loc_nonce = nonce("dashboard_location", user.id)
+    let st_health = so_col_style(screen_saved, "dashboard_site_health")
+    let st_right = so_col_style(screen_saved, "dashboard_right_now")
+    let st_activity = so_col_style(screen_saved, "dashboard_activity")
+    let st_quick = so_col_style(screen_saved, "dashboard_quick_press")
+    let st_primary = so_col_style(screen_saved, "dashboard_primary")
     let content = """
     <h1>Dashboard</h1>
     <div id="dashboard-widgets">
@@ -835,37 +922,39 @@ pub fn render_dashboard(
       </div>
       <p><button type="button" class="button" id="welcome-dismiss">Dismiss</button></p>
     </div>
-    <div class="card" id="dashboard_site_health">
+    <div class="card" id="dashboard_site_health"${st_health}>
       <h2>Site Health Status</h2>
       <p class="site-health-status">${health_summary}</p>
       <p><a href="/wp-admin/site-health.php">View Site Health</a></p>
     </div>
-    <div class="card" id="dashboard_right_now">
+    <div class="card" id="dashboard_right_now"${st_right}>
       <h2>At a Glance</h2>
       <p><strong>${total}</strong> Posts · <strong>${pages_n}</strong> Pages · <strong>${comments_n}</strong> Comments</p>
       <p>${published} Published · ${drafts} Drafts${if pending_n > 0i64 { " · ${pending_n} Pending" } else { "" }}</p>
     </div>
-    <div class="card" id="dashboard_activity">
+    <div class="card" id="dashboard_activity"${st_activity}>
       <h2>Activity</h2>
       <h3>Recently Published</h3>
       <ul>${recent_html}</ul>
       <h3>Recent Comments</h3>
       <ul>${comments_html}</ul>
-      <form method="post" action="/wp-admin/edit-comments.php"><textarea name="replycontent" aria-label="Reply"></textarea></form>
     </div>
-    <div class="card" id="dashboard_quick_press">
+    <div class="card" id="dashboard_quick_press"${st_quick}>
       <h2>Quick Draft</h2>
       <form method="post" action="/wp-admin/post-new.php">
+        <input type="hidden" name="_wpnonce" value="${draft_nonce}">
         <p><label>Title <input type="text" name="post_title" id="quick_post_title"></label></p>
         <p><label>Content <textarea name="content" id="quick_content" rows="4"></textarea></label></p>
         <p><button type="submit" name="save" class="button">Save Draft</button></p>
       </form>
     </div>
-    <div class="card" id="dashboard_primary">
+    <div class="card" id="dashboard_primary"${st_primary}>
       <h2>Bloodpress Events and News</h2>
       <p>The Bloodpress Events and News feeds require JavaScript. An error occurred. Please try again.</p>
       <form method="post" action="/wp-admin/index.php">
-        <label>Location <input type="text" name="community-events-location" id="community-events-location" value=""></label>
+        <input type="hidden" name="_wpnonce" value="${loc_nonce}">
+        <label>Location <input type="text" name="community-events-location" id="community-events-location" value="${esc(location)}"></label>
+        <button type="submit" class="button">Save Location</button>
       </form>
     </div>
     </div>
@@ -889,7 +978,7 @@ pub fn render_dashboard(
     })();
     </script>
     """
-    admin_shell(site, "Dashboard", user, "dashboard", content, pending_n)
+    admin_shell_opts(site, "Dashboard", user, "dashboard", content, pending_n, screen_saved)
 }
 
 pub struct ListCounts {
@@ -900,6 +989,54 @@ pub struct ListCounts {
     pub future: i64,
     pub private: i64,
     pub trash: i64,
+}
+
+fn quick_author_options(authors: Vec<UserRow>, selected: i64) -> str {
+    let out: str = ""
+    for i in 0..authors.len() {
+        match authors.get_view(i) {
+            .Some(u) => {
+                let sel = if u.user.id == selected { " selected" } else { "" }
+                out.push("<option value=\"${u.user.id}\"${sel}>${esc(u.user.display_name)}</option>")
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn quick_category_options(categories: Vec<Term>, selected: i64) -> str {
+    let out: str = ""
+    for i in 0..categories.len() {
+        match categories.get_view(i) {
+            .Some(c) => {
+                let sel = if c.id == selected { " selected" } else { "" }
+                out.push("<option value=\"${c.id}\"${sel}>${esc(c.name)}</option>")
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn post_tag_lookup(list: Vec<(i64, str)>, id: i64) -> str {
+    for i in 0..list.len() {
+        match list.get_view(i) {
+            .Some(kv) => if kv.0 == id { return kv.1.clone() },
+            .None => {}
+        }
+    }
+    ""
+}
+
+fn post_comment_lookup(list: Vec<(i64, i64, i64)>, id: i64) -> (i64, i64) {
+    for i in 0..list.len() {
+        match list.get_view(i) {
+            .Some(kv) => if kv.0 == id { return (kv.1, kv.2) },
+            .None => {}
+        }
+    }
+    (0i64, 0i64)
 }
 
 fn term_parent_options(categories: Vec<Term>, selected: i64, exclude_id: i64) -> str {
@@ -932,6 +1069,9 @@ pub fn render_posts_list(
     author_f: str,
     authors: Vec<UserRow>,
     comments_n: i64,
+    post_tags: Vec<(i64, str)>,
+    post_comments: Vec<(i64, i64, i64)>,
+    screen_saved: str,
 ) -> str {
     let is_page = post_type == "page"
     let type_hidden = if is_page { "<input type=\"hidden\" name=\"post_type\" value=\"page\">" } else { "" }
@@ -1029,7 +1169,14 @@ pub fn render_posts_list(
         <button type="submit" class="button secondary">Apply</button>
       </div>
     """)
-    content.push("<table class=\"wp-list-table\"><thead><tr><th><input type=\"checkbox\" aria-label=\"Select all\"></th><th>Title</th><th>Author</th><th>Categories</th><th>Tags</th><th>Comments</th><th>Date</th><th>Status</th></tr></thead><tbody>\n")
+    let cst_title = so_col_style(screen_saved, "col_title")
+    let cst_author = so_col_style(screen_saved, "col_author")
+    let cst_cats = so_col_style(screen_saved, "col_categories")
+    let cst_tags = so_col_style(screen_saved, "col_tags")
+    let cst_comments = so_col_style(screen_saved, "col_comments")
+    let cst_date = so_col_style(screen_saved, "col_date")
+    let cst_status = so_col_style(screen_saved, "col_status")
+    content.push("<table class=\"wp-list-table\"><thead><tr><th class=\"column-cb check-column\"><input type=\"checkbox\" aria-label=\"Select all\"></th><th class=\"col-title\"${cst_title}>Title</th><th class=\"col-author\"${cst_author}>Author</th><th class=\"col-categories\"${cst_cats}>Categories</th><th class=\"col-tags\"${cst_tags}>Tags</th><th class=\"col-comments\"${cst_comments}>Comments</th><th class=\"col-date\"${cst_date}>Date</th><th class=\"col-status\"${cst_status}>Status</th></tr></thead><tbody>\n")
     if posts.is_empty() {
         content.push("<tr><td colspan=\"8\">No ${if is_page { "pages" } else { "posts" }} found.</td></tr>\n")
     }
@@ -1042,6 +1189,16 @@ pub fn render_posts_list(
                 let st = status_label(p.status)
                 let st_class = if p.status == "draft" { "status-draft" } else { "" }
                 let author = if p.author_name.len() > 0u64 { esc(p.author_name) } else { "admin" }
+                let tag_val = esc(post_tag_lookup(post_tags, p.id))
+                let (cm_approved, cm_pending) = post_comment_lookup(post_comments, p.id)
+                let comment_bubble = if cm_approved > 0i64 {
+                    "<a href=\"/wp-admin/edit-comments.php?p=${p.id}\" class=\"post-com-count\"><span class=\"comment-count-approved\">${cm_approved}</span></a>"
+                } else {
+                    "<span class=\"comment-count-no-comments\">0</span>"
+                }
+                let pending_bubble = if cm_pending > 0i64 {
+                    " <span class=\"awaiting-mod\" title=\"${cm_pending} pending\">${cm_pending}</span>"
+                } else { "" }
                 let view_href = if is_page { "/?page_id=${p.id}" } else { "/?p=${p.id}" }
                 let actions = if p.status == "trash" {
                     "<a href=\"/wp-admin/post.php?post=${p.id}&amp;action=untrash&amp;_wpnonce=${post_nonce}&amp;type=${post_type}\">Restore</a> | <a href=\"/wp-admin/post.php?post=${p.id}&amp;action=delete&amp;_wpnonce=${post_nonce}&amp;type=${post_type}\">Delete Permanently</a>"
@@ -1051,13 +1208,13 @@ pub fn render_posts_list(
                 content.push("""
                 <tr>
                   <td><input type="checkbox" name="post[]" value="${p.id}" aria-label="Select ${title_esc}"></td>
-                  <td><a class="row-title" href="/wp-admin/post.php?post=${p.id}&amp;action=edit">${title_esc}</a><br><div class="row-actions">${actions}</div></td>
-                  <td>${author}</td>
-                  <td>${cat}</td>
-                  <td></td>
-                  <td>0</td>
-                  <td>${date}</td>
-                  <td><span class="${st_class}">${st}</span></td>
+                  <td class="col-title"${cst_title}><a class="row-title" href="/wp-admin/post.php?post=${p.id}&amp;action=edit">${title_esc}</a><br><div class="row-actions">${actions}</div></td>
+                  <td class="col-author"${cst_author}>${author}</td>
+                  <td class="col-categories"${cst_cats}>${cat}</td>
+                  <td class="col-tags"${cst_tags}>${tag_val}</td>
+                  <td class="col-comments"${cst_comments}>${comment_bubble}${pending_bubble}</td>
+                  <td class="col-date"${cst_date}>${date}</td>
+                  <td class="col-status"${cst_status}><span class="${st_class}">${st}</span></td>
                 </tr>
                 """)
                 if p.status != "trash" {
@@ -1070,10 +1227,15 @@ pub fn render_posts_list(
                     let mn = if dt.len() >= 16u64 { dt[14..16].clone() } else { "00" }
                     let date_field = if is_page { "" } else { "<input type=\"hidden\" name=\"post_date\" value=\"${esc(date_input_value(p.date_utc))}\">" }
                     let parent_field = if is_page { "<label>Parent <select name=\"post_parent\">${parent_opts}</select></label><label>Order <input type=\"text\" name=\"menu_order\" value=\"${p.menu_order}\"></label>" } else { "<input type=\"hidden\" name=\"post_parent\" value=\"0\">" }
+                    let q_author_opts = quick_author_options(authors, p.author_id)
+                    let q_cat_opts = quick_category_options(categories, p.category_id)
+                    let cat_field = if is_page { "" } else { "<label>Category <select name=\"post_category\">${q_cat_opts}</select></label>" }
+                    let tags_field = if is_page { "" } else { "<label>Tags <input type=\"text\" name=\"tags\" value=\"${tag_val}\"></label>" }
                     content.push("""
                     <tr class="quick-edit-row"><td colspan="8">
                       <details><summary>Quick Edit</summary>
                       <form method="post" action="/wp-admin/post.php">
+                        <input type="hidden" name="_wpnonce" value="${post_nonce}">
                         <input type="hidden" name="action" value="editpost">
                         <input type="hidden" name="post_id" value="${p.id}">
                         <input type="hidden" name="post_type" value="${post_type}">
@@ -1082,9 +1244,11 @@ pub fn render_posts_list(
                         <label>Title <input type="text" name="post_title" value="${title_esc}"></label>
                         <label>Slug <input type="text" name="post_name" value="${esc(p.slug)}"></label>
                         <label>Date <input type="text" name="mm" value="${mm}" size="2"> / <input type="text" name="jj" value="${jj}" size="2"> / <input type="text" name="aa" value="${aa}" size="4"> at <input type="text" name="hh" value="${hh}" size="2"> : <input type="text" name="mn" value="${mn}" size="2"></label>
-                        <label>Author <select name="post_author">${author_opts}</select></label>
+                        <label>Author <select name="post_author">${q_author_opts}</select></label>
                         <label>Password <input type="text" name="post_password" value="${esc(p.password)}"></label>
                         ${parent_field}
+                        ${cat_field}
+                        ${tags_field}
                         <label><input type="checkbox" name="keep_private" value="1"${if p.status == "private" { " checked" } else { "" }}> Keep private</label>
                         <select name="post_status"><option value="publish"${if p.status == "publish" { " selected" } else { "" }}>Published</option><option value="draft"${if p.status == "draft" { " selected" } else { "" }}>Draft</option><option value="private"${if p.status == "private" { " selected" } else { "" }}>Private</option><option value="pending"${if p.status == "pending" { " selected" } else { "" }}>Pending</option><option value="future"${if p.status == "future" { " selected" } else { "" }}>Scheduled</option></select>
                         <button type="submit" class="button">Update</button>
@@ -1098,7 +1262,7 @@ pub fn render_posts_list(
         }
     }
     content.push("</tbody></table>\n</form>\n")
-    admin_shell(site, heading, user, if is_page { "pages" } else { "posts" }, content, comments_n)
+    admin_shell_opts(site, heading, user, if is_page { "pages" } else { "posts" }, content, comments_n, screen_saved)
 }
 
 pub struct PostFormData {
