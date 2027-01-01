@@ -25,7 +25,7 @@ Observed in `rest/oembed_and_directories.txt` on the captured WordPress lab:
   in its route document; it is not a provider list.
 - Still UNKNOWN: no core route that lists oEmbed providers was found.
 
-Bloodpress now registers and serves `/oembed/1.0/providers` as a JSON array of provider objects with `name`, `slug`, `type`, and `endpoints` (`schemes`, `url`, `discovery`). The entries are the providers the app actually supports for external embedding: YouTube and Vimeo. Local posts and pages are handled by `/oembed/1.0/embed` and `/oembed/1.0/proxy`, not listed as external providers. UNKNOWN: the exact provider set and endpoint schemes of a fully configured WordPress 7.2 site when external provider discovery is available.
+Bloodpress now matches WordPress: `/oembed/1.0/providers` is not registered and returns `404` with `rest_no_route`. `/oembed/1.0` is a namespace index route that lists only `/oembed/1.0`, `/oembed/1.0/embed`, and `/oembed/1.0/proxy`.
 
 ## oEmbed proxy for external providers
 
@@ -44,7 +44,7 @@ Observed in `rest/oembed_proxy_auth.txt` and `oembed_and_directories.txt`:
   `data-secret`.
 - Still UNKNOWN: the full trusted provider list (only YouTube and Vimeo were tested) and cache expiry.
 
-In Bloodpress, `/oembed/1.0/proxy` returns real data for local posts and pages. For YouTube and Vimeo URLs it returns the provider's data shape built from the URL. For unknown external URLs it returns `{"version":"1.0"}`. Local posts, YouTube, and Vimeo are the only supported providers because outbound provider discovery and live metadata fetch are not possible here. UNKNOWN: live provider metadata (titles, thumbnails, authors), because REST dispatch makes no outbound network requests, and the exact set of trusted providers WordPress discovers.
+In Bloodpress, `/oembed/1.0/proxy` returns real data for local posts and pages. For YouTube and Vimeo URLs it returns the provider's data shape built from the URL. For unknown external URLs it now matches WordPress: `404` with `{"code":"oembed_invalid_url","message":"Not Found","data":{"status":404}}`. Local posts, YouTube, and Vimeo are the only supported providers because outbound provider discovery and live metadata fetch are not possible here. UNKNOWN: live provider metadata (titles, thumbnails, authors), because REST dispatch makes no outbound network requests, and the exact set of trusted providers WordPress discovers.
 
 ## Batch request and response shape
 

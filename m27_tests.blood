@@ -315,24 +315,18 @@ test "m27 oEmbed embed proxy and routes" {
         let db_path = std.path.join(tmp.path(), "site.db")
         p27_seed(db_path.clone())?
         provide { Web.Live(db_path.clone()) } {
-            // /providers lists the external providers the app supports in WordPress shape.
+            // /providers matches WordPress: no route, 404 rest_no_route, absent from route index.
             let prov = p27_get("", "/oembed/1.0/providers")
-            assert prov.status == 200
-            let pb = p27_body(prov)
-            assert pb.trim().starts_with("[") && pb.trim().ends_with("]")
-            assert p27_has(pb.clone(), "\"name\":\"YouTube\"")
-            assert p27_has(pb.clone(), "\"slug\":\"youtube\"")
-            assert p27_has(pb.clone(), "\"type\":\"video\"")
-            assert p27_has(pb.clone(), "\"endpoints\":[{\"schemes\":[\"https://*.youtube.com/watch*\"")
-            assert p27_has(pb.clone(), "\"url\":\"https://www.youtube.com/oembed\"")
-            assert p27_has(pb.clone(), "\"discovery\":true")
-            assert p27_has(pb.clone(), "\"name\":\"Vimeo\"")
-            assert p27_has(pb.clone(), "\"slug\":\"vimeo\"")
-            assert p27_has(pb, "\"url\":\"https://vimeo.com/api/oembed.json\"")
+            assert prov.status == 404
+            assert p27_has(p27_body(prov), "\"code\":\"rest_no_route\"")
             let prov_missing = p27_get("", "/oembed/1.0/providers/missing")
             assert prov_missing.status == 404
+            let ns = p27_get("", "/oembed/1.0")
+            assert ns.status == 200
+            assert p27_has(p27_body(ns.clone()), "\"/oembed/1.0/embed\"")
+            assert !p27_has(p27_body(ns), "\"/oembed/1.0/providers\"")
             let root = p27_get("", "")
-            assert p27_has(p27_body(root), "\"/oembed/1.0/providers\"")
+            assert !p27_has(p27_body(root), "\"/oembed/1.0/providers\"")
             // Local post embed returns real post data in WordPress shape.
             let emb = p27_get("", "/oembed/1.0/embed?url=http://127.0.0.1:8080/?p=1")
             assert emb.status == 200
@@ -372,8 +366,11 @@ test "m27 oEmbed embed proxy and routes" {
             assert p27_has(vmb.clone(), "\"provider_name\":\"Vimeo\"")
             assert p27_has(vmb, "player.vimeo.com/video/123456")
             let unknown = p27_get("", "/oembed/1.0/proxy?url=http://example.test/")
-            assert unknown.status == 200
-            assert p27_has(p27_body(unknown), "\"version\":\"1.0\"")
+            assert unknown.status == 404
+            let ub = p27_body(unknown)
+            assert p27_has(ub.clone(), "\"code\":\"oembed_invalid_url\"")
+            assert p27_has(ub.clone(), "\"message\":\"Not Found\"")
+            assert p27_has(ub, "\"data\":{\"status\":404}")
         }
     }
 }
