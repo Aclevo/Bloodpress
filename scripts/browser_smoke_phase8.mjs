@@ -242,7 +242,11 @@ async function main() {
     await navigate(`${base}/wp-admin/export.php`);
     assert((await evaluate('document.title')) === 'Export ‹ Bloodpress Lab — Bloodpress', 'export title');
     body = await evaluate('document.body.textContent');
-    for (const f of ['All content', 'Posts', 'Pages', 'Media', 'Download Export File', '2026-12', '2027-01', '— Select —']) assert(body.includes(f), 'export label ' + f);
+    const nowDate = new Date();
+    const curMonth = `${nowDate.getUTCFullYear()}-${String(nowDate.getUTCMonth() + 1).padStart(2, '0')}`;
+    const nextDate = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() + 1, 1));
+    const nextMonth = `${nextDate.getUTCFullYear()}-${String(nextDate.getUTCMonth() + 1).padStart(2, '0')}`;
+    for (const f of ['All content', 'Posts', 'Pages', 'Media', 'Download Export File', curMonth, nextMonth, '— Select —']) assert(body.includes(f), 'export label ' + f);
     assert(await evaluate(`!!document.querySelector('input[name="content"][value="all"]:checked') && !!document.querySelector('input[name="download"][value="true"]') && !!document.querySelector('select[name="cat"]') && !!document.querySelector('select[name="post_author"]') && !!document.querySelector('select[name="post_start_date"]') && !!document.querySelector('select[name="post_end_date"]') && !!document.querySelector('select[name="post_status"]') && !!document.querySelector('select[name="page_author"]') && !!document.querySelector('select[name="page_start_date"]') && !!document.querySelector('select[name="page_end_date"]') && !!document.querySelector('select[name="page_status"]') && !!document.querySelector('select[name="attachment_start_date"]') && !!document.querySelector('select[name="attachment_end_date"]')`), 'export fields');
     const download = await evaluate(`
       fetch('/wp-admin/export.php?download=true&content=all').then(async r => {
