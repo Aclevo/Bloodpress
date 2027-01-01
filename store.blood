@@ -38,6 +38,7 @@ pub struct User {
     pub nickname: str,
     pub url: str,
     pub description: str,
+    pub avatar_cfg: AvatarCfg,
 }
 
 pub struct UserRow {
@@ -506,7 +507,7 @@ pub fn generate_slug(
     "post"
 }
 
-fn row_to_user(row: view bsqlite.OutRow) -> User {
+fn row_to_user(mut db: bsqlite.Database, row: view bsqlite.OutRow) -> User needs { std.sys.Fs } fails { bsqlite.Error } {
     User {
         id: cell_i64(row, 0),
         login: cell_text(row, 1),
@@ -518,6 +519,11 @@ fn row_to_user(row: view bsqlite.OutRow) -> User {
         nickname: cell_text(row, 7),
         url: cell_text(row, 8),
         description: cell_text(row, 9),
+        avatar_cfg: AvatarCfg {
+            show_avatars: get_option(mut db, "show_avatars", "1")?,
+            avatar_default: get_option(mut db, "avatar_default", "mystery")?,
+            avatar_rating: get_option(mut db, "avatar_rating", "G")?,
+        },
     }
 }
 
@@ -973,7 +979,7 @@ pub fn find_account(mut db: bsqlite.Database, ident: str) -> Option<Account> nee
     )?
     match rs.get(0) {
         .Some(row) => Option.Some(Account {
-            user: row_to_user(row),
+            user: row_to_user(mut db, row)?,
             pass_hash: cell_text(row, 10),
         }),
         .None => Option.None,
@@ -986,7 +992,7 @@ pub fn find_user(mut db: bsqlite.Database, id: i64) -> Option<User> needs { std.
         [pv_int(id)],
     )?
     match rs.get(0) {
-        .Some(row) => Option.Some(row_to_user(row)),
+        .Some(row) => Option.Some(row_to_user(mut db, row)?),
         .None => Option.None,
     }
 }
@@ -1020,7 +1026,7 @@ pub fn user_from_token(mut db: bsqlite.Database, token: str) -> Option<User> nee
             if expires < now_secs() {
                 Option.None
             } else {
-                Option.Some(row_to_user(row))
+                Option.Some(row_to_user(mut db, row)?)
             }
         }
         .None => Option.None,
@@ -1898,7 +1904,7 @@ pub fn list_users(mut db: bsqlite.Database, role_filter: str) -> Vec<UserRow> ne
     for i in 0..rs.len() {
         match rs.get(i) {
             .Some(row) => {
-                let u = row_to_user(row)
+                let u = row_to_user(mut db, row)?
                 let posts = count_user_posts(mut db, u.id)?
                 out.push(UserRow { user: u, posts: posts })
             }
@@ -3342,7 +3348,7 @@ pub fn find_user_by_login(mut db: bsqlite.Database, login: str) -> Option<User> 
         [pv_text(login)],
     )?
     match rs.get(0) {
-        .Some(row) => Option.Some(row_to_user(row)),
+        .Some(row) => Option.Some(row_to_user(mut db, row)?),
         .None => Option.None,
     }
 }
