@@ -5967,6 +5967,26 @@ fn has_forwarded_original(req: http.Request) -> bool {
     orig.len() > 0u64 && orig.starts_with("/")
 }
 
+fn forwarded_path(req: http.Request) -> Option<str> {
+    let fwd = (req.header("X-Forwarded-Uri") ?? "").trim().clone()
+    let orig = (req.header("X-Original-URL") ?? "").trim().clone()
+    let raw = if fwd.len() > 0u64 { fwd } else { orig }
+    if raw.len() == 0u64 || !raw.starts_with("/") {
+        return Option.None
+    }
+    let mut_end = raw.len()
+    let i = 0u64
+    while i < raw.len() {
+        if raw.byte(i) == 63u8 {
+            mut_end = i
+            break
+        }
+        i += 1u64
+    }
+    let p = raw[0..mut_end].clone()
+    if p.len() == 0u64 { Option.Some("/") } else { Option.Some(p) }
+}
+
 fn normalize_path(p: str) -> str {
     let t = p.trim()
     if t.len() == 0u64 { return "/" }
@@ -6131,10 +6151,23 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
 }
 
 fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
-    let path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
+    let mut_path = std.text.from_utf8_slice(http.Request.path(req)) ?? "/"
     let query = std.text.from_utf8_slice(http.Request.query(req)) ?? ""
     let pairs = http.Form.parse(query)
     let method = http.Request.method(req)
+    // A front-controller rewrite (try_files or mod_rewrite) sends /index.php to the app.
+    // Restore the original pretty path from the proxy header so all routes still resolve.
+    if mut_path == "/index.php" {
+        match forwarded_path(req) {
+            .Some(fp) => {
+                if fp != "/index.php" {
+                    mut_path = fp
+                }
+            }
+            .None => {}
+        }
+    }
+    let path = mut_path
     let db_opt = open_db(db_path)
     let .Some(db) = db_opt else {
         return http.Response.text(500, "Internal Server Error")

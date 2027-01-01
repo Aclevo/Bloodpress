@@ -1,0 +1,34 @@
+# Bloodpress behind Nginx (reverse proxy).
+# Put this server block in Nginx's conf.d directory, change the names and
+# the upstream address, and reload Nginx.
+#
+# The app listens on 127.0.0.1:8080 in this example. Change it to the
+# address and port where you run Bloodpress.
+
+server {
+    listen 80;
+    server_name example.com;
+
+    # The app accepts request bodies up to 4 MB. Match that here so file
+    # uploads are not rejected by Nginx before they reach Bloodpress.
+    client_max_body_size 4m;
+
+    # WordPress-style front controller rule: if the path is not a real file
+    # or directory, send it to /index.php and keep the query string.
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    # Proxy the front controller request to Bloodpress.
+    # $request_uri is the URL the browser asked for (for example
+    # /archives/1/ or /wp-json/wp/v2/posts). Send it in a header so the app
+    # can route on the pretty path instead of /index.php.
+    location = /index.php {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Uri $request_uri;
+        proxy_set_header X-Original-URL $request_uri;
+    }
+}
