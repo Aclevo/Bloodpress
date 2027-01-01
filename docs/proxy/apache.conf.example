@@ -1,0 +1,36 @@
+# Bloodpress behind Apache httpd (reverse proxy).
+# Put this virtual host in Apache's site configuration, enable mod_rewrite,
+# mod_proxy, mod_proxy_http and mod_headers, then reload Apache.
+#
+# The app listens on 127.0.0.1:8080 in this example. Change it to the
+# address and port where you run Bloodpress.
+
+<VirtualHost *:80>
+    ServerName example.com
+    DocumentRoot /var/www/html
+
+    # WordPress-style front controller rule: if the path is not a real file
+    # or directory, rewrite it to /index.php. mod_rewrite keeps the query
+    # string when the replacement has no query string.
+    <Directory /var/www/html>
+        Require all granted
+        AllowOverride None
+        RewriteEngine On
+        RewriteCond %{REQUEST_FILENAME} !-f
+        RewriteCond %{REQUEST_FILENAME} !-d
+        RewriteRule ^ /index.php [L]
+    </Directory>
+
+    # Send everything to Bloodpress and keep the public Host header so
+    # redirects and links point at this virtual host.
+    ProxyPreserveHost On
+    ProxyPass / http://127.0.0.1:8080/
+    ProxyPassReverse / http://127.0.0.1:8080/
+
+    # %{REQUEST_URI} is the original pretty URL (for example /archives/1/
+    # or /wp-json/). Send it so the app routes on the pretty path instead of
+    # /index.php.
+    RequestHeader set X-Forwarded-Uri "%{REQUEST_URI}s"
+    RequestHeader set X-Original-URL "%{REQUEST_URI}s"
+    RequestHeader set X-Forwarded-Proto "http"
+</VirtualHost>
