@@ -592,8 +592,7 @@ fn post_json(mut db: bsqlite.Database, p: Post, context: str) -> str needs { std
 }
 
 fn term_json(mut db: bsqlite.Database, t: Term, taxonomy: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
-    let home = home_url(mut db)?
-    let link = if taxonomy == "category" { "${home}/?cat=${t.id}" } else { "${home}/?tag=${t.slug}" }
+    let link = term_link(mut db, taxonomy, t.id, t.slug)?
     let parent = if taxonomy == "category" { "${t.parent_id}" } else { "0" }
     "{\"id\":${t.id},\"count\":${t.count},\"description\":\"${json_esc(t.description)}\",\"link\":\"${json_esc(link)}\",\"name\":\"${json_esc(t.name)}\",\"slug\":\"${json_esc(t.slug)}\",\"taxonomy\":\"${taxonomy}\",\"parent\":${parent},\"meta\":[]}"
 }

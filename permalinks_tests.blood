@@ -87,6 +87,14 @@ fn m20_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails
     reset_and_seed(mut db)?
     let cid = create_category(mut db, "Spec Category", "spec-category", "Spec category", 0i64)?
     let _ = cid
+    let tid = create_tag(mut db, "Spec Tag", "spec-tag", "Spec tag")?
+    let _ = tid
+}
+
+fn m20_option(path: str, name: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(db) = open_db(path) else { return "" }
+    defer db.close()
+    get_option(mut db, name, "")?
 }
 
 fn m20_set_option(path: str, name: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -99,6 +107,16 @@ fn m20_admin_post(token: str, path: str, fields: Vec<(str, str)>) -> http.Respon
     http.call(.Post, path, "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", m20_form(fields))
 }
 
+fn m25_save_permalinks(token: str, selection: str, structure: str, category_base: str, tag_base: str) -> http.Response needs { http.App } {
+    m20_admin_post(token, "/wp-admin/options-permalink.php", [
+        ("_wpnonce", nonce("options-permalink", 1i64)),
+        ("selection", selection.clone()),
+        ("permalink_structure", structure.clone()),
+        ("category_base", category_base.clone()),
+        ("tag_base", tag_base.clone()),
+    ].to_vec())
+}
+
 test "m20 permalinks canonical redirect rewrite routing and plain restore" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bp20")?
@@ -108,16 +126,10 @@ test "m20 permalinks canonical redirect rewrite routing and plain restore" {
         provide { Web.Live(db_path.clone()) } {
             let token = m20_login()
             // Save custom /archives/%post_id%/ structure through the Permalink Settings form.
-            let saved = m20_admin_post(token.clone(), "/wp-admin/options-permalink.php", [
-                ("_wpnonce", nonce("options-permalink", 1i64)),
-                ("selection", "custom"),
-                ("permalink_structure", "/archives/%post_id%/"),
-                ("category_base", ""),
-                ("tag_base", ""),
-                ("wp_random_base", ""),
-            ].to_vec())
+            let saved = m25_save_permalinks(token.clone(), "custom", "/archives/%post_id%/", "", "")
             assert saved.status == 302
             assert m20_header(saved.headers, "Location") == "http://localhost/wp-admin/options-permalink.php?settings-updated=true"
+            assert m20_option(db_path.clone(), "rewrite_support")? == "1"
             let settings = http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert settings.status == 200
             let sh = m20_body(settings)
@@ -130,14 +142,16 @@ test "m20 permalinks canonical redirect rewrite routing and plain restore" {
             assert rest_post.status == 200
             assert m20_has(m20_body(rest_post), "\"link\":\"http://127.0.0.1:8080/archives/1\"")
 
-            // Plain ?p= redirects once to the pretty path; pretty paths 404 without rewrite mode.
+            // Pretty paths work once rewrite support follows the saved structure.
+            let pretty = http.call(.Get, "/archives/1", "")
+            assert pretty.status == 200 && m20_has(m20_body(pretty), "Hello world!")
+            let pretty_slash = http.call(.Get, "/archives/1/", "")
+            assert pretty_slash.status == 200 && m20_has(m20_body(pretty_slash), "Hello world!")
+
+            // Plain ?p= redirects once to the pretty path; /index.php front queries render content.
             let redir = http.call(.Get, "/?p=1", "")
             assert redir.status == 301
             assert m20_header(redir.headers, "Location") == "/archives/1"
-            assert http.call(.Get, "/archives/1", "").status == 404
-            assert http.call(.Get, "/archives/1/", "").status == 404
-
-            // /index.php front queries render content, not REST JSON or auth 403.
             let idx = http.call(.Get, "/index.php?p=1", "")
             assert idx.status == 200
             let ib = m20_body(idx)
@@ -148,16 +162,15 @@ test "m20 permalinks canonical redirect rewrite routing and plain restore" {
             assert rest_root.status == 200
             assert m20_has(m20_body(rest_root), "\"namespaces\"")
 
-            // Enable rewrite mode: pretty paths, proxy rewrites, archives, pages and feeds work.
-            m20_set_option(db_path.clone(), "rewrite_support", "1")?
-            let pretty = http.call(.Get, "/archives/1", "")
-            assert pretty.status == 200 && m20_has(m20_body(pretty), "Hello world!")
-            let pretty_slash = http.call(.Get, "/archives/1/", "")
-            assert pretty_slash.status == 200 && m20_has(m20_body(pretty_slash), "Hello world!")
+            // Proxy mappings: pretty path rewritten upstream, original URI in a forwarded header.
             let via_home = http.call(.Get, "/?p=1", "X-Forwarded-Uri: /archives/1/\r\n")
             assert via_home.status == 200 && m20_has(m20_body(via_home), "Hello world!")
             let via_index = http.call(.Get, "/index.php?p=1", "X-Forwarded-Uri: /archives/1/\r\n")
             assert via_index.status == 200 && m20_has(m20_body(via_index), "Hello world!")
+            let via_home_orig = http.call(.Get, "/?p=1", "X-Original-URL: /archives/1/\r\n")
+            assert via_home_orig.status == 200 && m20_has(m20_body(via_home_orig), "Hello world!")
+            let via_index_orig = http.call(.Get, "/index.php?p=1", "X-Original-URL: /archives/1/\r\n")
+            assert via_index_orig.status == 200 && m20_has(m20_body(via_index_orig), "Hello world!")
             let still_redir = http.call(.Get, "/?p=1", "")
             assert still_redir.status == 301 && m20_header(still_redir.headers, "Location") == "/archives/1"
             let page = http.call(.Get, "/sample-page/", "")
@@ -171,25 +184,131 @@ test "m20 permalinks canonical redirect rewrite routing and plain restore" {
             let feed = http.call(.Get, "/feed/", "")
             assert feed.status == 200 && m20_has(m20_body(feed), "<rss")
             assert feed.header("Content-Type") == Option.Some("application/rss+xml; charset=UTF-8")
-            assert http.call(.Get, "/wp-json/", "").status == 404
+            assert m20_has(m20_body(feed), "http://127.0.0.1:8080/archives/1")
+            // /wp-json/ routes to REST when rewrite mode is on.
+            let wj = http.call(.Get, "/wp-json/", "")
+            assert wj.status == 200 && m20_has(m20_body(wj), "\"namespaces\"")
+            let wjp = http.call(.Get, "/wp-json/wp/v2/posts/1", "")
+            assert wjp.status == 200 && m20_has(m20_body(wjp), "Hello world!")
+            let wjlist = http.call(.Get, "/wp-json/wp/v2/posts", "")
+            assert wjlist.status == 200 && m20_has(m20_body(wjlist), "\"id\":1")
             assert http.call(.Get, "/no/such/path/", "").status == 404
 
-            // Plain structure restore keeps plain links working.
-            let restored = m20_admin_post(token.clone(), "/wp-admin/options-permalink.php", [
-                ("_wpnonce", nonce("options-permalink", 1i64)),
-                ("selection", ""),
-                ("permalink_structure", ""),
-                ("category_base", ""),
-                ("tag_base", ""),
-                ("wp_random_base", ""),
-            ].to_vec())
+            // Plain structure restore disables rewrite and keeps plain links working.
+            let restored = m25_save_permalinks(token.clone(), "", "", "", "")
             assert restored.status == 302
             assert m20_header(restored.headers, "Location") == "http://localhost/wp-admin/options-permalink.php?settings-updated=true"
+            assert m20_option(db_path.clone(), "rewrite_support")? == "0"
             let plain = http.call(.Get, "/?p=1", "")
             assert plain.status == 200 && m20_has(m20_body(plain), "Hello world!")
             let plain_rest = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
             assert m20_has(m20_body(plain_rest), "\"link\":\"http://127.0.0.1:8080/?p=1\"")
+            assert http.call(.Get, "/wp-json/", "").status == 404
             assert http.call(.Get, "/archives/1/", "").status == 404
+        }
+    }
+}
+
+test "m25 permalink structures bases and wp-json routing" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp25")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m20_seed(db_path)?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m20_login()
+            let now = now_utc()
+            let y = now[0..4].clone()
+            let m = now[5..7].clone()
+            let d = now[8..10].clone()
+
+            // Day and name.
+            let s_day = m25_save_permalinks(token, "/%year%/%monthnum%/%day%/%postname%/", "", "", "")
+            assert s_day.status == 302
+            assert m20_option(db_path, "rewrite_support")? == "1"
+            let r_day = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert m20_has(m20_body(r_day), "\"link\":\"http://127.0.0.1:8080/${y}/${m}/${d}/hello-world\"")
+            assert http.call(.Get, "/${y}/${m}/${d}/hello-world/", "").status == 200
+            assert m20_has(m20_body(http.call(.Get, "/", "")), "href=\"/${y}/${m}/${d}/hello-world\"")
+
+            // Month and name.
+            let s_month = m25_save_permalinks(token, "/%year%/%monthnum%/%postname%/", "", "", "")
+            assert s_month.status == 302
+            let r_month = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert m20_has(m20_body(r_month), "\"link\":\"http://127.0.0.1:8080/${y}/${m}/hello-world\"")
+            assert http.call(.Get, "/${y}/${m}/hello-world/", "").status == 200
+
+            // Numeric.
+            let s_num = m25_save_permalinks(token, "/archives/%post_id%/", "", "", "")
+            assert s_num.status == 302
+            let r_num = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert m20_has(m20_body(r_num), "\"link\":\"http://127.0.0.1:8080/archives/1\"")
+            assert http.call(.Get, "/archives/1/", "").status == 200
+
+            // Post name.
+            let s_name = m25_save_permalinks(token, "/%postname%/", "", "", "")
+            assert s_name.status == 302
+            let r_name = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert m20_has(m20_body(r_name), "\"link\":\"http://127.0.0.1:8080/hello-world\"")
+            assert http.call(.Get, "/hello-world/", "").status == 200
+
+            // Custom structure.
+            let s_custom = m25_save_permalinks(token, "custom", "/blog/%post_id%/%postname%", "", "")
+            assert s_custom.status == 302
+            let r_custom = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert m20_has(m20_body(r_custom), "\"link\":\"http://127.0.0.1:8080/blog/1/hello-world\"")
+            assert http.call(.Get, "/blog/1/hello-world/", "").status == 200
+
+            // Category and tag bases appear in generated term links and resolve as archives.
+            let s_bases = m25_save_permalinks(token, "/archives/%post_id%/", "", "catbase", "tagbase")
+            assert s_bases.status == 302
+            let cats = http.call(.Get, "/index.php?rest_route=/wp/v2/categories", "")
+            assert cats.status == 200
+            assert m20_has(m20_body(cats), "\"link\":\"http://127.0.0.1:8080/catbase/spec-category/\"")
+            let tags = http.call(.Get, "/index.php?rest_route=/wp/v2/tags", "")
+            assert tags.status == 200
+            assert m20_has(m20_body(tags), "\"link\":\"http://127.0.0.1:8080/tagbase/spec-tag/\"")
+            let cat_page = http.call(.Get, "/catbase/spec-category/", "")
+            assert cat_page.status == 200 && m20_has(m20_body(cat_page), "Spec Category")
+            let tag_page = http.call(.Get, "/tagbase/spec-tag/", "")
+            assert tag_page.status == 200 && m20_has(m20_body(tag_page), "Spec Tag")
+            let cat_feed = http.call(.Get, "/catbase/spec-category/feed/", "")
+            assert cat_feed.status == 200 && m20_has(m20_body(cat_feed), "<rss")
+
+            // /wp-json/ routes to the REST handler when rewrite mode is on.
+            let wj_root = http.call(.Get, "/wp-json/", "")
+            assert wj_root.status == 200 && m20_has(m20_body(wj_root), "\"namespaces\"")
+            let wj_posts = http.call(.Get, "/wp-json/wp/v2/posts", "")
+            assert wj_posts.status == 200 && m20_has(m20_body(wj_posts), "\"id\":1")
+            let wj_post = http.call(.Get, "/wp-json/wp/v2/posts/1", "")
+            assert wj_post.status == 200 && m20_has(m20_body(wj_post), "Hello world!")
+            let wj_missing = http.call(.Get, "/wp-json/wp/v2/nope", "")
+            assert wj_missing.status == 404 && m20_has(m20_body(wj_missing), "rest_no_route")
+
+            // Both proxy mappings with both forwarded header names render without a redirect loop.
+            let p1 = http.call(.Get, "/?p=1", "X-Forwarded-Uri: /archives/1/\r\n")
+            assert p1.status == 200 && m20_header(p1.headers, "Location") == "" && m20_has(m20_body(p1), "Hello world!")
+            let p2 = http.call(.Get, "/index.php?p=1", "X-Forwarded-Uri: /archives/1/\r\n")
+            assert p2.status == 200 && m20_header(p2.headers, "Location") == "" && m20_has(m20_body(p2), "Hello world!")
+            let p3 = http.call(.Get, "/?p=1", "X-Original-URL: /archives/1/\r\n")
+            assert p3.status == 200 && m20_header(p3.headers, "Location") == "" && m20_has(m20_body(p3), "Hello world!")
+            let p4 = http.call(.Get, "/index.php?p=1", "X-Original-URL: /archives/1/\r\n")
+            assert p4.status == 200 && m20_header(p4.headers, "Location") == "" && m20_has(m20_body(p4), "Hello world!")
+            let redir = http.call(.Get, "/?p=1", "")
+            assert redir.status == 301 && m20_header(redir.headers, "Location") == "/archives/1"
+
+            // Plain restore clears bases and keeps plain links and 404 for /wp-json/.
+            let s_plain = m25_save_permalinks(token, "", "", "", "")
+            assert s_plain.status == 302
+            assert m20_option(db_path, "rewrite_support")? == "0"
+            assert http.call(.Get, "/wp-json/", "").status == 404
+            assert http.call(.Get, "/wp-json/wp/v2/posts", "").status == 404
+            let plain = http.call(.Get, "/?p=1", "")
+            assert plain.status == 200 && m20_has(m20_body(plain), "Hello world!")
+            let plain_rest = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
+            assert m20_has(m20_body(plain_rest), "\"link\":\"http://127.0.0.1:8080/?p=1\"")
+            let plain_cats = http.call(.Get, "/index.php?rest_route=/wp/v2/categories", "")
+            assert m20_has(m20_body(plain_cats), "\"link\":\"http://127.0.0.1:8080/?cat=1\"")
         }
     }
 }

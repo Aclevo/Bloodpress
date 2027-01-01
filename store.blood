@@ -2486,6 +2486,39 @@ pub fn list_export_posts(mut db: bsqlite.Database) -> Vec<Post> needs { std.sys.
     query_posts(mut db, "${POST_COLUMNS} WHERE p.post_type != 'attachment' AND p.post_type != 'revision' AND p.post_status != 'trash' ORDER BY p.post_date DESC, p.id DESC", [])?
 }
 
+pub fn clean_term_base(base: str) -> str {
+    let t = base.trim()
+    let start = 0u64
+    let end = t.len()
+    while start < end && t.byte(start) == 47u8 { start = start + 1u64 }
+    while end > start && t.byte(end - 1u64) == 47u8 { end = end - 1u64 }
+    t[start..end].clone()
+}
+
+pub fn term_base(mut db: bsqlite.Database, taxonomy: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let opt_name = if taxonomy == "category" { "category_base" } else { "tag_base" }
+    let fallback = if taxonomy == "category" { "category" } else { "tag" }
+    let cleaned = clean_term_base(get_option(mut db, opt_name, "")?)
+    if cleaned.len() == 0u64 { fallback } else { cleaned }
+}
+
+pub fn term_path(mut db: bsqlite.Database, taxonomy: str, id: i64, slug: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
+    if structure.len() == 0u64 {
+        if taxonomy == "category" { return "/?cat=${id}" }
+        return "/?tag=${slug}"
+    }
+    let base = term_base(mut db, taxonomy)?
+    let trail = if structure.ends_with("/") { "/" } else { "" }
+    "/${base}/${slug}${trail}"
+}
+
+pub fn term_link(mut db: bsqlite.Database, taxonomy: str, id: i64, slug: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let h = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let home = if h.ends_with("/") { h[0..h.len() - 1u64].clone() } else { h }
+    "${home}${term_path(mut db, taxonomy, id, slug)?}"
+}
+
 pub fn post_permalink_path(mut db: bsqlite.Database, p: Post) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     if p.post_type != "post" {
         return "/?page_id=${p.id}"
