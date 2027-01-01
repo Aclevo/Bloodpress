@@ -129,9 +129,10 @@ async function main() {
     for (const t of ['Bloodpress', 'Server', 'Database', 'Uploads', 'Bloodpress version', '7.2', 'Application package version', '0.1.0', 'Blood version', '0.0.28', 'Operating system', 'Kernel version', 'CPU model', 'CPU cores', 'Total memory', 'Free memory', 'Process RAM use', 'Process startup', 'Database engine', 'SQLite 3', 'Database file size', 'Database writable', 'Uploads folder', 'Uploads folder size', 'Uploads folder permissions', 'Uploads folder size limit', 'Site URL scheme', 'HTTP', 'Maximum upload size', '2.0 MB', 'Active theme']) {
       assert(info.includes(t), 'site health info ' + t);
     }
-    for (const t of ['PHP', '8.3.38', 'Apache', '64 MB', 'utf8mb4', 'MySQL', 'MariaDB']) {
+    for (const t of ['PHP', '8.3.38', 'Apache', 'utf8mb4', 'MySQL', 'MariaDB']) {
       assert(!info.includes(t), 'site health info false text ' + t);
     }
+    assert(!/(^|[^0-9.])64 MB/.test(info), 'site health info false text 64 MB');
 
     // 2. Updates screen.
     await navigate(`${base}/wp-admin/update-core.php`);

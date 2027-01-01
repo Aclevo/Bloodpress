@@ -88,6 +88,8 @@ fn front_admin_bar(mut db: bsqlite.Database, user: Option<User>, edit_post_id: i
 }
 
 fn front_nav(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let menu_nav = m27_front_nav(mut db)?
+    if menu_nav.len() > 0u64 { return menu_nav }
     let pages = list_published_pages(mut db)?
     render_page_nav(pages)
 }

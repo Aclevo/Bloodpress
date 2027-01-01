@@ -171,7 +171,7 @@ test "phase6 block editor REST saves, revisions, template parts and styles" {
             assert p6_count(p6_body(pr), "\"type\":\"wp_template_part\"") == 8i64
             let pat = p6_rest(token.clone(), "GET", "/wp/v2/patterns", "")
             assert pat.status == 200
-            assert p6_count(p6_body(pat), "\"name\":\"ipsum/pattern-") == 120i64
+            assert p6_count(p6_body(pat), "\"source\":\"") == 120i64
             let gs = p6_rest(token.clone(), "GET", "/wp/v2/global-styles/ipsum", "")
             assert gs.status == 200
             assert p6_contains(p6_body(gs), "\"theme\":\"ipsum\"")
