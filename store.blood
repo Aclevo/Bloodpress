@@ -568,6 +568,7 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     if !has_completed {
         let _ = db.exec("ALTER TABLE privacy_requests ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''")?
     }
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS application_passwords (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, password_hash TEXT NOT NULL, app_id TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, last_used TEXT NOT NULL DEFAULT '', last_ip TEXT NOT NULL DEFAULT '')")?
     ()
 }
 
@@ -577,6 +578,7 @@ pub fn drop_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlit
     let _ = db.exec("DROP TABLE IF EXISTS tags")?
     let _ = db.exec("DROP TABLE IF EXISTS comments")?
     let _ = db.exec("DROP TABLE IF EXISTS sessions")?
+    let _ = db.exec("DROP TABLE IF EXISTS application_passwords")?
     let _ = db.exec("DROP TABLE IF EXISTS options")?
     let _ = db.exec("DROP TABLE IF EXISTS categories")?
     let _ = db.exec("DROP TABLE IF EXISTS posts")?
@@ -2678,11 +2680,14 @@ pub fn new_privacy_key() -> str needs { std.sys.Random } fails { std.os.Errno } 
     random_token()?
 }
 
-pub fn send_privacy_confirmation_email(email: str, kind: str, link: str) -> bool {
+pub fn send_privacy_confirmation_email(mut db: bsqlite.Database, email: str, kind: str, link: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net } {
     let action_label = if kind == "remove_personal_data" { "erase personal data" } else { "export personal data" }
     let subject = "[Bloodpress] Confirm action"
     let body = "Someone has requested to ${action_label} for the email address ${email}.\nTo confirm this request, visit:\n${link}\nIf you did not make this request, ignore this email.\n"
-    send_mail_stub(email, subject, body)
+    match try send_mail(mut db, email, subject, body) {
+        .Ok(sent) => sent,
+        .Err(_) => false,
+    }
 }
 
 pub fn create_privacy_request(mut db: bsqlite.Database, email: str, kind: str, confirm_key: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -2865,4 +2870,212 @@ pub fn clear_password_reset_token(mut db: bsqlite.Database, user_id: i64) -> () 
     delete_option(mut db, "bp_reset_key_${user_id}")?
     delete_option(mut db, "bp_reset_expiry_${user_id}")?
     ()
+}
+
+// ---------- M29: application passwords, fonts, import helpers ----------
+
+pub struct AppPassword {
+    pub id: i64,
+    pub user_id: i64,
+    pub name: str,
+    pub app_id: str,
+    pub created: str,
+    pub last_used: str,
+    pub last_ip: str,
+}
+
+pub fn random_app_password() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(24u64)?
+    let out: str = ""
+    for i in 0..24u64 {
+        if i > 0u64 && i % 4u64 == 0u64 {
+            out.push(" ")
+        }
+        let idx = bytes[i].to_u64() % 36u64
+        let b: u8 = if idx < 26u64 { (97u64 + idx).to_u8() } else { (48u64 + idx - 26u64).to_u8() }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+    }
+    out
+}
+
+pub fn create_application_password(
+    mut db: bsqlite.Database,
+    user_id: i64,
+    name: str,
+    password: str,
+) -> i64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let clean_pw = password.replace(" ", "").clone()
+    let hash = hash_password(clean_pw)?
+    let id_bytes = std.sys.Random.bytes(8u64)?
+    let app_id = std.enc.hex_str(id_bytes.view_of())
+    let now = now_utc()
+    let _ = db.exec_params(
+        "INSERT INTO application_passwords (user_id, name, password_hash, app_id, created, last_used, last_ip) VALUES (?, ?, ?, ?, ?, '', '')",
+        [pv_int(user_id), pv_text(name), pv_text(hash), pv_text(app_id), pv_text(now)],
+    )?
+    db.last_insert_rowid()
+}
+
+pub fn list_application_passwords(mut db: bsqlite.Database, user_id: i64) -> Vec<AppPassword> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT id, user_id, name, app_id, created, last_used, last_ip FROM application_passwords WHERE user_id = ? ORDER BY id ASC",
+        [pv_int(user_id)],
+    )?
+    let out: Vec<AppPassword> = Vec.new()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => out.push(AppPassword {
+                id: cell_i64(row, 0),
+                user_id: cell_i64(row, 1),
+                name: cell_text(row, 2),
+                app_id: cell_text(row, 3),
+                created: cell_text(row, 4),
+                last_used: cell_text(row, 5),
+                last_ip: cell_text(row, 6),
+            }),
+            .None => {}
+        }
+    }
+    out
+}
+
+pub fn get_application_password(mut db: bsqlite.Database, user_id: i64, id: i64) -> Option<AppPassword> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let all = list_application_passwords(mut db, user_id)?
+    for i in 0..all.len() {
+        if all[i].id == id {
+            match all.get_cloned(i) {
+                .Some(v) => return Option.Some(v),
+                .None => {}
+            }
+        }
+    }
+    Option.None
+}
+
+pub fn revoke_application_password(mut db: bsqlite.Database, user_id: i64, id: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT id FROM application_passwords WHERE id = ? AND user_id = ?", [pv_int(id), pv_int(user_id)])?
+    if rs.is_empty() {
+        return false
+    }
+    let _ = db.exec_params("DELETE FROM application_passwords WHERE id = ? AND user_id = ?", [pv_int(id), pv_int(user_id)])?
+    true
+}
+
+pub fn revoke_all_application_passwords(mut db: bsqlite.Database, user_id: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT COUNT(*) FROM application_passwords WHERE user_id = ?", [pv_int(user_id)])?
+    let n = match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    let _ = db.exec_params("DELETE FROM application_passwords WHERE user_id = ?", [pv_int(user_id)])?
+    n
+}
+
+pub fn verify_application_password(mut db: bsqlite.Database, login: str, password_input: str) -> Option<User> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let clean = password_input.replace(" ", "").clone()
+    let acct = match find_account(mut db, login)? {
+        .Some(a) => a,
+        .None => return Option.None,
+    }
+    let rs = db.query_params("SELECT id, password_hash FROM application_passwords WHERE user_id = ?", [pv_int(acct.user.id)])?
+    let matched = 0i64
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => {
+                let id = cell_i64(row, 0)
+                let hash = cell_text(row, 1)
+                if verify_password(hash, clean.clone()) {
+                    matched = id
+                }
+            }
+            .None => {}
+        }
+    }
+    if matched <= 0i64 {
+        return Option.None
+    }
+    let now = now_utc()
+    let _ = db.exec_params("UPDATE application_passwords SET last_used = ? WHERE id = ?", [pv_text(now), pv_int(matched)])?
+    Option.Some(acct.user)
+}
+
+pub struct FontFamily {
+    pub slug: str,
+    pub name: str,
+    pub font_family: str,
+}
+
+pub fn installed_font_families() -> Vec<FontFamily> {
+    let out: Vec<FontFamily> = Vec.new()
+    out.push(FontFamily { slug: "ipsum-sans", name: "Ipsum Sans", font_family: "system-ui, -apple-system, Segoe UI, sans-serif" })
+    out.push(FontFamily { slug: "ipsum-serif", name: "Ipsum Serif", font_family: "Georgia, Cambria, serif" })
+    out
+}
+
+pub fn active_font_families(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let raw = get_option(mut db, "active_font_families", "")?
+    let out: Vec<str> = Vec.new()
+    for part in raw.split(",") {
+        let t = part.trim().clone()
+        if t.len() > 0u64 {
+            out.push(t)
+        }
+    }
+    out
+}
+
+pub fn font_family_exists(slug: str) -> bool {
+    let families = installed_font_families()
+    for i in 0..families.len() {
+        if families[i].slug == slug {
+            return true
+        }
+    }
+    false
+}
+
+pub fn set_font_family_active(mut db: bsqlite.Database, slug: str, active: bool) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !font_family_exists(slug.clone()) {
+        return false
+    }
+    let cur = active_font_families(mut db)?
+    let out: Vec<str> = Vec.new()
+    let existed = false
+    for i in 0..cur.len() {
+        if cur[i] == slug {
+            existed = true
+        } else {
+            out.push(cur[i].clone())
+        }
+    }
+    if active && !existed {
+        out.push(slug.clone())
+    }
+    let joined: str = ""
+    for i in 0..out.len() {
+        if i > 0u64 {
+            joined.push(",")
+        }
+        joined.push(out[i].clone())
+    }
+    set_option(mut db, "active_font_families", joined)?
+    true
+}
+
+pub fn post_slug_exists(mut db: bsqlite.Database, slug: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params("SELECT id FROM posts WHERE post_name = ?", [pv_text(slug)])?
+    !rs.is_empty()
+}
+
+pub fn set_post_excerpt(mut db: bsqlite.Database, id: i64, excerpt: str) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE posts SET post_excerpt = ? WHERE id = ?", [pv_text(excerpt), pv_int(id)])?
+    ()
+}
+
+pub fn find_user_by_login(mut db: bsqlite.Database, login: str) -> Option<User> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rs = db.query_params(
+        "SELECT id, user_login, user_email, display_name, role, first_name, last_name, nickname, url, description FROM users WHERE user_login = ?",
+        [pv_text(login)],
+    )?
+    match rs.get(0) {
+        .Some(row) => Option.Some(row_to_user(row)),
+        .None => Option.None,
+    }
 }

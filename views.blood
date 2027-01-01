@@ -2281,9 +2281,12 @@ fn role_select_options(selected: str) -> str {
 pub fn render_profile(
     site: str,
     user: User,
-    nonce: str,
+    form_nonce: str,
     success: str,
     errors: Vec<str>,
+    apps: Vec<AppPassword>,
+    new_app_password: str,
+    app_error: str,
 ) -> str {
     let notices = notice_boxes(success, errors)
     let colors = ["fresh", "light", "modern", "blue", "coffee", "ectoplasm", "midnight", "ocean", "sunrise"]
@@ -2293,12 +2296,32 @@ pub fn render_profile(
         let chk = if c == "fresh" { " checked" } else { "" }
         color_radios.push("<label style=\"display:inline;margin-right:10px;\"><input type=\"radio\" name=\"admin_color\" value=\"${c}\"${chk}> ${c}</label>")
     }
+    let revoke_nv = nonce("revoke_application_password", user.id)
+    let app_rows: str = ""
+    for i in 0..apps.len() {
+        match apps.get_view(i) {
+            .Some(a) => {
+                let last = if a.last_used.len() > 0u64 { esc(a.last_used.clone()) } else { "Never" }
+                app_rows.push("<tr><td><strong>${esc(a.name.clone())}</strong></td><td>${esc(a.created.clone())}</td><td>${last}</td><td><form method=\"post\" action=\"/wp-admin/profile.php\" style=\"display:inline\"><input type=\"hidden\" name=\"profile_action\" value=\"revoke_application_password\"><input type=\"hidden\" name=\"app_password_id\" value=\"${a.id}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(revoke_nv)}\"><button type=\"submit\" class=\"button\">Revoke</button></form></td></tr>")
+            }
+            .None => {}
+        }
+    }
+    let new_pw_html = if new_app_password.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>New application password: <code id=\"new-application-password\">${esc(new_app_password.clone())}</code></p><p>Make a note of it now. It will not be shown again.</p></div>"
+    } else { "" }
+    let app_err_html = if app_error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(app_error)}</p></div>" } else { "" }
+    let apps_table = if apps.len() > 0u64 {
+        "<table class=\"wp-list-table\"><thead><tr><th>Name</th><th>Created</th><th>Last Used</th><th></th></tr></thead><tbody>${app_rows}</tbody></table>"
+    } else {
+        "<p>No application passwords.</p>"
+    }
     let content = """
     <h1>Profile</h1>
     ${notices}
     <form name="your-profile" id="your-profile" action="/wp-admin/profile.php" method="post" class="card">
       <input type="hidden" name="user_id" value="${user.id}">
-      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <input type="hidden" name="_wpnonce" value="${esc(form_nonce)}">
       <h2>Personal Options</h2>
       <table class="form-table">
         <tr><th>Visual Editor</th><td><label><input type="checkbox" name="syntax_highlighting" value="1" checked> Disable syntax highlighting when typing</label></td></tr>
@@ -2330,9 +2353,18 @@ pub fn render_profile(
         <tr><th><label for="pass1">New Password</label></th><td><input type="password" name="pass1" id="pass1" value=""></td></tr>
         <tr><th><label for="pass2">Repeat New Password</label></th><td><input type="password" name="pass2" id="pass2" value=""><label><input type="checkbox" name="pw_weak" value="1"> Confirm use of weak password</label></td></tr>
       </table>
-      <h2>Application Passwords</h2>
-      <p>Application passwords are not available in this phase.</p>
       <p><button type="submit" name="submit" class="button">Update Profile</button></p>
+    </form>
+    <h2>Application Passwords</h2>
+    <p>Application passwords allow applications to authenticate requests to the REST API over HTTPS without using your main password.</p>
+    ${new_pw_html}
+    ${app_err_html}
+    ${apps_table}
+    <form method="post" action="/wp-admin/profile.php" class="card">
+      <input type="hidden" name="profile_action" value="create_application_password">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce("create_application_password", user.id))}">
+      <p><label for="app_password_name">New Application Password Name</label><br><input type="text" name="app_password_name" id="app_password_name" value=""></p>
+      <p><button type="submit" class="button">Add New Application Password</button></p>
     </form>
     """
     admin_shell(site, "Profile", user, "profile", content, 0i64)
@@ -2352,6 +2384,7 @@ pub struct GeneralSettings {
     pub date_format: str,
     pub time_format: str,
     pub start_of_week: str,
+    pub site_icon: str,
 }
 
 fn date_format_radios(cur: str) -> str {
@@ -2403,7 +2436,7 @@ fn week_options(cur: str) -> str {
 pub fn render_general_settings(
     site: str,
     user: User,
-    nonce: str,
+    form_nonce: str,
     cfg: GeneralSettings,
     success: str,
     errors: Vec<str>,
@@ -2414,6 +2447,15 @@ pub fn render_general_settings(
     } else { "" }
     let reg_chk = option_checked(cfg.users_can_register == "1")
     let role_opts = role_select_options(cfg.default_role)
+    let has_icon = cfg.site_icon.len() > 0u64 && cfg.site_icon != "0"
+    let site_icon_status = if has_icon { "Set" } else { "Not set" }
+    let icon_preview = if has_icon {
+        "<p><img src=\"/wp-content/uploads/site-icon-32.png\" alt=\"Site Icon\" width=\"32\" height=\"32\"> <img src=\"/wp-content/uploads/site-icon-180.png\" alt=\"Site Icon\" width=\"180\" height=\"180\"></p>"
+    } else { "" }
+    let remove_icon_nv = nonce("remove_site_icon", user.id)
+    let site_icon_remove_html = if has_icon {
+        "<form method=\"post\" action=\"/wp-admin/options-general.php\"><input type=\"hidden\" name=\"action\" value=\"remove_site_icon\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(remove_icon_nv)}\"><p><button type=\"submit\" name=\"submit\" class=\"button\">Remove Site Icon</button></p></form>"
+    } else { "" }
     let content = """
     <h1>General Settings</h1>
     ${notices}
@@ -2421,12 +2463,12 @@ pub fn render_general_settings(
     <form method="post" action="/wp-admin/options.php" class="card">
       <input type="hidden" name="option_page" value="general">
       <input type="hidden" name="action" value="update">
-      <input type="hidden" name="_wpnonce" value="${esc(nonce)}">
+      <input type="hidden" name="_wpnonce" value="${esc(form_nonce)}">
       <input type="hidden" name="_wp_http_referer" value="/wp-admin/options-general.php">
       <table class="form-table">
         <tr><th><label for="blogname">Site Title</label></th><td><input type="text" name="blogname" id="blogname" value="${esc(cfg.blogname)}"></td></tr>
         <tr><th><label for="blogdescription">Tagline</label></th><td><input type="text" name="blogdescription" id="blogdescription" value="${esc(cfg.blogdescription)}"></td></tr>
-        <tr><th>Site Icon</th><td><p>Site Icon controls are not available in this phase.</p></td></tr>
+        <tr><th>Site Icon</th><td><p>Site Icon: ${site_icon_status}. <a href="#site-icon">Choose or remove a Site Icon</a></p></td></tr>
         <tr><th><label for="siteurl">Bloodpress Address (URL)</label></th><td><input type="text" name="siteurl" id="siteurl" value="${esc(cfg.siteurl)}"></td></tr>
         <tr><th><label for="home">Site Address (URL)</label></th><td><input type="text" name="home" id="home" value="${esc(cfg.home)}"></td></tr>
         <tr><th><label for="new_admin_email">Administration Email Address</label></th><td><input type="email" name="new_admin_email" id="new_admin_email" value="${esc(cfg.new_admin_email)}"><p style=\"color:#50575e;font-size:12px;\">Confirmation e-mail is required before this address becomes active.</p></td></tr>
@@ -2440,6 +2482,18 @@ pub fn render_general_settings(
       </table>
       <p><button type="submit" name="submit" class="button">Save Changes</button></p>
     </form>
+    <div class="card" id="site-icon">
+      <h2>Site Icon</h2>
+      <p>Site Icons are square images (PNG). The Site Icon is used as a browser and app icon for your site, and as the favicon.</p>
+      ${icon_preview}
+      <form method="post" action="/wp-admin/options-general.php" enctype="multipart/form-data">
+        <input type="hidden" name="action" value="upload_site_icon">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("upload_site_icon", user.id))}">
+        <p><label for="site_icon_file">Site Icon image file (PNG)</label><br><input type="file" name="site_icon_file" id="site_icon_file" accept="image/png"></p>
+        <p><button type="submit" name="submit" class="button">Upload Site Icon</button></p>
+      </form>
+      ${site_icon_remove_html}
+    </div>
     """
     admin_shell(site, "General Settings", user, "general", content, 0i64)
 }
@@ -4253,12 +4307,38 @@ pub fn render_plugin_install(site: str, user: User, query: str, notice: str, err
     admin_shell(site, "Add Plugins", user, "plugin-install", content, 0i64)
 }
 
-pub fn render_fonts(site: str, user: User) -> str {
+pub fn render_fonts(site: str, user: User, families: Vec<FontFamily>, active: Vec<str>, notice: str, error: str) -> str {
+    let msg = ""
+    if error.len() > 0u64 {
+        msg = "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>"
+    } else if notice.len() > 0u64 {
+        msg = "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    }
+    let rows: str = ""
+    for i in 0..families.len() {
+        match families.get_view(i) {
+            .Some(f) => {
+                let is_active = false
+                for j in 0..active.len() {
+                    if active[j] == f.slug { is_active = true }
+                }
+                let action = if is_active { "deactivate_font" } else { "activate_font" }
+                let label = if is_active { "Deactivate" } else { "Activate" }
+                let status = if is_active { "<span class=\"font-active\">Active</span>" } else { "<span class=\"font-inactive\">Inactive</span>" }
+                let nv_f = nonce("font_family_${f.slug}", user.id)
+                rows.push("<tr><td><strong>${esc(f.name.clone())}</strong></td><td><code>${esc(f.font_family.clone())}</code></td><td>${status}</td><td><form method=\"post\" action=\"/wp-admin/font-library.php\"><input type=\"hidden\" name=\"action\" value=\"${action}\"><input type=\"hidden\" name=\"font_family\" value=\"${esc(f.slug.clone())}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(nv_f)}\"><button type=\"submit\" class=\"button\">${label}</button></form></td></tr>")
+            }
+            .None => {}
+        }
+    }
     let content = """
     <h1>Fonts</h1>
     <p class="context-label">Theme</p>
+    ${msg}
     <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;">
       <p>This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.</p>
+      <h2>Font families</h2>
+      <table class="wp-list-table"><thead><tr><th>Name</th><th>Font family</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
     </div>
     """
     admin_shell(site, "Fonts", user, "fonts", content, 0i64)
@@ -4504,15 +4584,32 @@ pub fn render_privacy_settings(site: str, user: User, pages: Vec<Post>, selected
     admin_shell(site, "Privacy", user, "privacy", content, 0i64)
 }
 
-pub fn render_connectors(site: str, user: User) -> str {
-    let providers = ["Akismet Anti-spam", "Anthropic", "Google", "OpenAI"]
+pub fn render_connectors(site: str, user: User, providers: Vec<(str, str, bool)>, notice: str, error: str) -> str {
+    let msg = ""
+    if error.len() > 0u64 {
+        msg = "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>"
+    } else if notice.len() > 0u64 {
+        msg = "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    }
     let cards = ""
     for i in 0..providers.len() {
-        let n = providers[i]
-        cards.push("<div class=\"card connector-card\"><h2>${n}</h2><p>Connect this service to use it with your site.</p><button type=\"button\" class=\"button\" disabled>Connect</button></div>")
+        match providers.get_view(i) {
+            .Some(p) => {
+                let slug = p.0.clone()
+                let name = p.1.clone()
+                let connected = p.2
+                let action = if connected { "disconnect_connector" } else { "connect_connector" }
+                let label = if connected { "Disconnect" } else { "Connect" }
+                let status = if connected { "Connected" } else { "Not connected" }
+                let nv_c = nonce("connector_${slug}", user.id)
+                cards.push("<div class=\"card connector-card\" data-connector=\"${slug}\"><h2>${esc(name)}</h2><p>Connect this service to use it with your site.</p><p class=\"connector-status\">${status}</p><form method=\"post\" action=\"/wp-admin/options-connectors.php\"><input type=\"hidden\" name=\"action\" value=\"${action}\"><input type=\"hidden\" name=\"connector\" value=\"${slug}\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(nv_c)}\"><button type=\"submit\" class=\"button\">${label}</button></form></div>")
+            }
+            .None => {}
+        }
     }
     let content = """
     <h1>Connectors</h1>
+    ${msg}
     <p>Connect your site to external services.</p>
     <p class="connectors-js-note">This screen requires JavaScript. Enable JavaScript in your browser settings and reload the page.</p>
     ${cards}
@@ -4532,20 +4629,53 @@ pub fn render_tools(site: str, user: User) -> str {
     admin_shell(site, "Tools", user, "tools", content, 0i64)
 }
 
-pub fn render_import(site: str, user: User) -> str {
+pub fn render_import(site: str, user: User, importer: str, notice: str, error: str) -> str {
+    let msg = ""
+    if error.len() > 0u64 {
+        msg = "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>"
+    } else if notice.len() > 0u64 {
+        msg = "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    }
+    if importer == "bloodpress" {
+        let content = """
+        <h1>Import</h1>
+        ${msg}
+        <h2>Bloodpress</h2>
+        <p>Import posts, pages, categories, tags, and comments from a Bloodpress or WordPress WXR export file. Existing slugs are skipped and attachments are not downloaded.</p>
+        <form method="post" action="/wp-admin/import.php?importer=bloodpress" enctype="multipart/form-data" class="card">
+          <input type="hidden" name="_wpnonce" value="${esc(nonce("import", user.id))}">
+          <p><label for="import_file">WXR file (.xml)</label><br><input type="file" name="import_file" id="import_file" accept=".xml,.wxr,text/xml"></p>
+          <p><button type="submit" name="submit" class="button">Upload file and import</button></p>
+        </form>
+        <p><a href="/wp-admin/import.php">Back to list of importers</a></p>
+        """
+        return admin_shell(site, "Import", user, "import", content, 0i64)
+    }
     let importers = ["Blogger", "Categories and Tags Converter", "LiveJournal", "Movable Type and TypePad", "RSS", "Tumblr", "Bloodpress"]
+    let descs = [
+        "Imports posts, comments, and categories from a Blogger export file. Not available in this phase.",
+        "Converts categories to tags or tags to categories. Not available in this phase.",
+        "Imports posts and comments from a LiveJournal export file. Not available in this phase.",
+        "Imports posts, pages, categories, and comments from a Movable Type or TypePad export file. Not available in this phase.",
+        "Imports posts from an RSS or Atom feed. Not available in this phase.",
+        "Imports posts from a Tumblr export file. Not available in this phase.",
+        "Imports posts, pages, categories, tags, and comments from a Bloodpress or WordPress WXR export file. Existing slugs are skipped and attachments are not downloaded.",
+    ]
     let rows = ""
     for i in 0..importers.len() {
         let n = importers[i]
-        let q = n.replace(" ", "+")
-        rows.push("<tr><td><strong>${n}</strong></td><td><a href=\"/wp-admin/plugin-install.php?tab=search&s=${q}\">Install Now</a> | <a href=\"/wp-admin/plugin-install.php?tab=plugin-information&s=${q}\">Details</a></td></tr>")
+        let action = if n == "Bloodpress" {
+            "<a class=\"button\" href=\"/wp-admin/import.php?importer=bloodpress\">Import</a> | <span>Details</span>"
+        } else {
+            "<span>Install Now</span> | <span>Details</span>"
+        }
+        rows.push("<tr><td><strong>${n}</strong><p class=\"importer-description\">${descs[i]}</p></td><td>${action}</td></tr>")
     }
     let content = """
     <h1>Import</h1>
+    ${msg}
     <p>If you have posts or comments in another system, Bloodpress can import those into this site. To get started, choose a system to import from below:</p>
     <table class="wp-list-table"><thead><tr><th>Importer</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
-    <p>If the importer you need is not listed, search the plugin directory to see if one is available.</p>
-    <p><a href="/wp-admin/plugin-install.php?tab=search&type=term&s=importer">Search the plugin directory</a></p>
     """
     admin_shell(site, "Import", user, "import", content, 0i64)
 }
