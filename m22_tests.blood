@@ -1,0 +1,276 @@
+namespace bloodpress
+
+fn m22_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+        .SizedEmpty(_) => ""
+    }
+}
+
+fn m22_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn m22_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(m22_enc(kv.0))
+                out.push("=")
+                out.push(m22_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn m22_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn m22_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", m22_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    m22_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
+}
+
+fn m22_contains(hay: str, needle: str) -> bool {
+    match try hay.find(needle) {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+}
+
+fn m22_seed(path: str) -> i64 needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+    let cid = create_category(mut db, "Spec Category", "spec-category", "Spec category", 0i64)?
+    let pid = create_post_full(mut db, "Quick Target", "<p>Target body.</p>", "quick-target", "publish", "2027-01-05 09:00:00", "post", "", "standard", 0i64, 0i64, "default", cid, 1i64)?
+    let _ = set_post_tags(mut db, pid, "Spec Tag")?
+    let _ = create_comment(mut db, pid, 0i64, "Alice", "alice@example.test", "", "127.0.0.1", "Approved comment", "1", "2027-01-05 09:10:00", 1i64, "comment")?
+    let _ = create_comment(mut db, pid, 0i64, "Bob", "bob@example.test", "", "127.0.0.1", "Pending comment", "0", "2027-01-05 09:11:00", 0i64, "comment")?
+    pid
+}
+
+fn m22_admin_post(token: str, path: str, fields: Vec<(str, str)>) -> http.Response needs { http.App } {
+    http.call(.Post, path, "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", m22_form(fields))
+}
+
+fn m22_edit_summary(path: str, pid: i64) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let .Some(db) = open_db(path) else { return "" }
+    defer db.close()
+    let found = get_post(mut db, pid)?
+    let .Some(p) = found else { return "" }
+    "${p.title}|${p.slug}|${p.date_utc}|${p.status}|${p.category_id}|${p.author_id}|${tags_csv(mut db, pid)?}"
+}
+
+fn m22_has_comment(path: str, text: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let .Some(db) = open_db(path) else { return false }
+    defer db.close()
+    let allc = list_comments_admin(mut db, "all", 1i64)?
+    for i in 0..allc.len() {
+        match allc.get_view(i) {
+            .Some(c) => if c.content == text { return true },
+            .None => {}
+        }
+    }
+    false
+}
+
+fn m22_find_comment_id(path: str, text: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let .Some(db) = open_db(path) else { return 0i64 }
+    defer db.close()
+    let allc = list_comments_admin(mut db, "all", 1i64)?
+    for i in 0..allc.len() {
+        match allc.get_view(i) {
+            .Some(c) => if c.content == text { return c.id },
+            .None => {}
+        }
+    }
+    0i64
+}
+
+fn m22_restore_post(path: str, pid: i64) -> () needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let .Some(db) = open_db(path) else { return }
+    defer db.close()
+    let _ = update_post_full(mut db, pid, "Quick Target", "<p>Target body.</p>", "quick-target", "publish", "2027-01-05 09:00:00", "", "standard", 0i64, 0i64, "default", 2i64, 1i64)?
+    let _ = set_post_tags(mut db, pid, "Spec Tag")?
+}
+
+fn m22_location(r: http.Response, key: str) -> str {
+    let _ = key
+    let hdrs = r.headers
+    for line in hdrs.lines() {
+        let l = line.trim()
+        if std.text.ascii_lower_str(l).starts_with("location:") {
+            return l[9..].trim().clone()
+        }
+    }
+    ""
+}
+
+test "m22 quick edit, quick draft, dashboard reply, location and screen options" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp22")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        let pid = m22_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m22_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let form_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let pnonce = nonce("post_action", 1i64)
+
+            // 1. Quick edit form carries a nonce, category and tags fields.
+            let list = m22_body(http.call(.Get, "/wp-admin/edit.php", cookie.clone()))
+            assert m22_contains(list, "<td class=\"col-tags\">Spec Tag</td>")
+            assert m22_contains(list, "comment-count-approved\">1</span>")
+            assert m22_contains(list, "awaiting-mod\" title=\"1 pending\">1</span>")
+            assert m22_contains(list, "name=\"post_category\"")
+            assert m22_contains(list, "name=\"tags\"")
+
+            // Quick edit save: valid nonce updates title, slug, date, status, category, tags, author.
+            let qsave = http.call(.Post, "/wp-admin/post.php", form_hdrs.clone(), m22_form([
+                ("_wpnonce", pnonce.clone()), ("action", "editpost"), ("post_id", "${pid}"), ("post_type", "post"),
+                ("post_title", "Quick Edited Title"), ("post_name", "quick-edited-slug"), ("post_content", "<p>Edited body.</p>"),
+                ("mm", "02"), ("jj", "03"), ("aa", "2027"), ("hh", "04"), ("mn", "05"),
+                ("post_status", "draft"), ("post_category", "2"), ("tags", "Alpha, Beta"), ("post_author", "1"), ("post_password", ""),
+            ]))
+            assert qsave.status == 302
+            assert m22_location(qsave, "location") == "/wp-admin/edit.php?message=updated"
+            assert m22_edit_summary(db_path.clone(), pid)? == "Quick Edited Title|quick-edited-slug|2027-02-03 04:05:00|draft|2|1|Alpha, Beta"
+            // Missing or bad nonce returns 403.
+            let qbad = http.call(.Post, "/wp-admin/post.php", form_hdrs.clone(), m22_form([
+                ("action", "editpost"), ("post_id", "${pid}"), ("post_title", "Nope"), ("post_content", "x"),
+            ]))
+            assert qbad.status == 403
+            let qwrong = http.call(.Post, "/wp-admin/post.php", form_hdrs.clone(), m22_form([
+                ("_wpnonce", "badnonce"), ("action", "editpost"), ("post_id", "${pid}"), ("post_title", "Nope"), ("post_content", "x"),
+            ]))
+            assert qwrong.status == 403
+            // Restore the post to published for the list checks.
+            m22_restore_post(db_path.clone(), pid)?
+
+            // 2. Quick Draft creates a draft that appears on the dashboard after reload.
+            let qdraft = http.call(.Post, "/wp-admin/post-new.php", form_hdrs.clone(), m22_form([
+                ("_wpnonce", pnonce.clone()), ("post_title", "Quick Draft Title"), ("content", "Quick draft body"), ("save", "Save Draft"),
+            ]))
+            assert qdraft.status == 302
+            assert m22_location(qdraft, "location") == "/wp-admin/?draft=saved"
+            let dash_after = m22_body(http.call(.Get, "/wp-admin/", cookie.clone()))
+            assert m22_contains(dash_after, "Quick Draft Title")
+            let qdbad = http.call(.Post, "/wp-admin/post-new.php", form_hdrs.clone(), m22_form([
+                ("post_title", "No Nonce Draft"), ("content", "lost"), ("save", "Save Draft"),
+            ]))
+            assert qdbad.status == 403
+            assert !m22_contains(m22_body(http.call(.Get, "/wp-admin/", cookie.clone())), "No Nonce Draft")
+
+            // 3. Dashboard Recent Comments reply form uses a valid nonce and creates a comment.
+            let dash = m22_body(http.call(.Get, "/wp-admin/", cookie.clone()))
+            let comment_nonce = nonce("moderate-comment", 1i64)
+            assert m22_contains(dash, "name=\"_wpnonce\" value=\"${comment_nonce}\"")
+            assert m22_contains(dash, "<form method=\"post\" action=\"/wp-admin/edit-comments.php\" class=\"dashboard-reply\">")
+            assert m22_contains(dash, "name=\"comment_ID\"")
+            let reply = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), m22_form([
+                ("action", "replyto"), ("comment_ID", "1"), ("comment_post_ID", "${pid}"), ("_wpnonce", comment_nonce.clone()),
+                ("replycontent", "Dashboard reply text"), ("newcomment_author", "admin"), ("newcomment_author_email", "admin@example.test"),
+            ]))
+            assert reply.status == 302
+            assert m22_location(reply, "location") == "/wp-admin/edit-comments.php?message=reply"
+            assert m22_has_comment(db_path.clone(), "Dashboard reply text")?
+            let reply_bad = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), m22_form([
+                ("action", "replyto"), ("comment_ID", "1"), ("replycontent", "Bad nonce reply"),
+            ]))
+            assert reply_bad.status == 403
+            let reply_wrong = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), m22_form([
+                ("action", "replyto"), ("comment_ID", "1"), ("replycontent", "Wrong nonce reply"), ("_wpnonce", "nope"),
+            ]))
+            assert reply_wrong.status == 403
+
+            // 4. Dashboard Events and News location saves and persists.
+            let loc_nonce = nonce("dashboard_location", 1i64)
+            assert m22_contains(dash, "name=\"_wpnonce\" value=\"${loc_nonce}\"")
+            assert m22_contains(dash, "action=\"/wp-admin/index.php\"")
+            let loc_save = http.call(.Post, "/wp-admin/index.php", form_hdrs.clone(), m22_form([
+                ("_wpnonce", loc_nonce.clone()), ("community-events-location", "Paris, France"),
+            ]))
+            assert loc_save.status == 302
+            assert m22_location(loc_save, "location") == "/wp-admin/?message=location-saved"
+            let dash_loc = m22_body(http.call(.Get, "/wp-admin/", cookie.clone()))
+            assert m22_contains(dash_loc, "id=\"community-events-location\" value=\"Paris, France\"")
+            assert http.call(.Get, "/wp-admin/index.php", cookie.clone()).status == 200
+            let loc_bad = http.call(.Post, "/wp-admin/index.php", form_hdrs.clone(), m22_form([
+                ("_wpnonce", "nope"), ("community-events-location", "Berlin"),
+            ]))
+            assert loc_bad.status == 403
+            let dash_loc2 = m22_body(http.call(.Get, "/wp-admin/", cookie.clone()))
+            assert m22_contains(dash_loc2, "value=\"Paris, France\"") && !m22_contains(dash_loc2, "value=\"Berlin\"")
+
+            // 5. Screen Options hide dashboard widgets and posts columns, and persist.
+            assert m22_contains(dash, "name=\"dashboard_right_now\" value=\"1\" checked>")
+            let so_nonce = nonce("screen_options", 1i64)
+            let so_dash = http.call(.Post, "/wp-admin/", form_hdrs.clone(), m22_form([
+                ("screen_options_save", "1"), ("screen", "dashboard"), ("_wpnonce", so_nonce.clone()),
+                ("dashboard_site_health", "1"), ("dashboard_activity", "1"), ("dashboard_quick_press", "1"), ("dashboard_primary", "1"),
+            ]))
+            assert so_dash.status == 200
+            let dash_hidden = m22_body(http.call(.Get, "/wp-admin/", cookie.clone()))
+            assert m22_contains(dash_hidden, "id=\"dashboard_right_now\" style=\"display:none;\"")
+            assert m22_contains(dash_hidden, "name=\"dashboard_site_health\" value=\"1\" checked>")
+            assert !m22_contains(dash_hidden, "name=\"dashboard_right_now\" value=\"1\" checked>")
+            let so_list = http.call(.Post, "/wp-admin/edit.php", form_hdrs.clone(), m22_form([
+                ("screen_options_save", "1"), ("screen", "posts"), ("_wpnonce", so_nonce.clone()),
+                ("col_title", "1"), ("col_author", "1"), ("col_categories", "1"), ("col_comments", "1"), ("col_date", "1"), ("col_status", "1"),
+            ]))
+            assert so_list.status == 200
+            let list_hidden = m22_body(http.call(.Get, "/wp-admin/edit.php", cookie.clone()))
+            assert m22_contains(list_hidden, "<th class=\"col-tags\" style=\"display:none;\">Tags</th>")
+            assert m22_contains(list_hidden, "<th class=\"col-title\">Title</th>")
+            let so_bad = http.call(.Post, "/wp-admin/", form_hdrs.clone(), m22_form([
+                ("screen_options_save", "1"), ("screen", "dashboard"), ("_wpnonce", "nope"), ("dashboard_site_health", "1"),
+            ]))
+            assert so_bad.status == 403
+
+            // 6. Comment bubble updates after moderation.
+            let before = m22_body(http.call(.Get, "/wp-admin/edit.php", cookie.clone()))
+            assert m22_contains(before, "comment-count-approved\">1</span>")
+            assert m22_contains(before, "awaiting-mod\" title=\"1 pending\">1</span>")
+            let pend_id = m22_find_comment_id(db_path.clone(), "Pending comment")?
+            let appr = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${pend_id}&_wpnonce=${comment_nonce}", cookie.clone())
+            assert appr.status == 302
+            let after = m22_body(http.call(.Get, "/wp-admin/edit.php", cookie.clone()))
+            assert m22_contains(after, "comment-count-approved\">2</span>")
+            assert !m22_contains(after, "awaiting-mod\" title=\"1 pending\">1</span>")
+        }
+    }
+}
