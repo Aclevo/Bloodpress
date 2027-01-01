@@ -1,0 +1,12 @@
+=== FIRST IMPORT RESULT ===
+title: Import &lsaquo; Bloodpress Lab &#8212; WordPress
+IMPORT RESULT TEXT:
+Import WordPress All done. Have fun! Remember to update the passwords and roles of imported users.
+=== SECOND IMPORT (same WXR) ===
+ status=200
+RESULT: Import WordPress Post “EV Imported Post” already exists. Page “EV Imported Page” already exists. All done. Have fun! Remember to update the passwords and roles of imported users.
+matching posts count=1
+matching pages count=1
+=== INVALID WXR FILE ===
+NO STEP2 FORM
+UPLOAD RESPONSE: Import WordPress Sorry, there has been an error. This does not appear to be a WXR file, missing/invalid WXR version number

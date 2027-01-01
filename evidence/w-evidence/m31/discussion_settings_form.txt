@@ -1,0 +1,43 @@
+<input type='hidden' name='option_page' value='discussion' />
+<input type="hidden" name="action" value="update" />
+<input type="hidden" id="_wpnonce" name="_wpnonce" value="f26342b688" />
+<input type="hidden" name="_wp_http_referer" value="/wp-admin/options-discussion.php" />
+<input name="default_pingback_flag" type="checkbox" id="default_pingback_flag" value="1"  checked='checked' />
+<input name="default_ping_status" type="checkbox" id="default_ping_status" value="open"  checked='checked' />
+<input name="default_comment_status" type="checkbox" id="default_comment_status" value="open"  checked='checked' />
+<input type="checkbox" name="require_name_email" id="require_name_email" value="1"  checked='checked' />
+<input name="comment_registration" type="checkbox" id="comment_registration" value="1"  />
+<input name="close_comments_for_old_posts" type="checkbox" id="close_comments_for_old_posts" value="1"  />
+<input name="close_comments_days_old" type="number" step="1" min="0" id="close_comments_days_old" value="14" class="small-text" />
+<input name="show_comments_cookies_opt_in" type="checkbox" id="show_comments_cookies_opt_in" value="1"  checked='checked' />
+<input name="thread_comments" type="checkbox" id="thread_comments" value="1"  checked='checked' />
+<select name="thread_comments_depth" id="thread_comments_depth">
+<input name="page_comments" type="checkbox" id="page_comments" value="1"  />
+<input name="comments_per_page" type="number" step="1" min="0" id="comments_per_page" value="50" class="small-text" />
+<select name="default_comments_page" id="default_comments_page">
+<select name="comment_order" id="comment_order">
+<input name="comments_notify" type="checkbox" id="comments_notify" value="1"  checked='checked' />
+<input name="moderation_notify" type="checkbox" id="moderation_notify" value="1"  checked='checked' />
+<input name="wp_notes_notify" type="checkbox" id="wp_notes_notify" value="1"  checked='checked' />
+<input name="comment_moderation" type="checkbox" id="comment_moderation" value="1"  />
+<input type="checkbox" name="comment_previously_approved" id="comment_previously_approved" value="1"  checked='checked' />
+<input name="comment_max_links" type="number" step="1" min="0" id="comment_max_links" value="2" class="small-text" aria-describedby="comment_links_moderation_desc" />
+<textarea name="moderation_keys" rows="10" cols="50" id="moderation_keys" class="large-text code">
+<textarea name="disallowed_keys" rows="10" cols="50" id="disallowed_keys" class="large-text code">
+<input type="checkbox" id="show_avatars" name="show_avatars" value="1"  checked='checked' />
+<input type='radio' name='avatar_rating' value='G' checked="checked"/>
+<input type='radio' name='avatar_rating' value='PG' />
+<input type='radio' name='avatar_rating' value='R' />
+<input type='radio' name='avatar_rating' value='X' />
+<input type='radio' name='avatar_default' id='avatar_mystery' value='mystery' checked="checked" />
+<input type='radio' name='avatar_default' id='avatar_blank' value='blank' />
+<input type='radio' name='avatar_default' id='avatar_gravatar_default' value='gravatar_default' />
+<input type='radio' name='avatar_default' id='avatar_identicon' value='identicon' />
+<input type='radio' name='avatar_default' id='avatar_wavatar' value='wavatar' />
+<input type='radio' name='avatar_default' id='avatar_monsterid' value='monsterid' />
+<input type='radio' name='avatar_default' id='avatar_retro' value='retro' />
+<input type='radio' name='avatar_default' id='avatar_robohash' value='robohash' />
+<input type='radio' name='avatar_default' id='avatar_initials' value='initials' />
+<input type='radio' name='avatar_default' id='avatar_color' value='color' />
+--- text snippets ---
+Default post settings Default post settings Attempt to notify any blogs linked to from the post Allow link notifications from other blogs (pingbacks and trackbacks) on new posts Allow people to submit comments on new posts Individual posts may override these settings. Changes here will only be applied to new posts. Other comment settings Other comment settings Comment author must fill out name and email Users must be registered and logged in to comment Automatically close comments on old posts Close comments when post is how many days old Show comments cookies opt-in checkbox, allowing comment author cookies to be set Enable threaded (nested) comments Number of levels for threaded (nested) comments 2 3 4 5 6 7 8 9 10 Comment Pagination Comment Pagination Break comments into pages Top level comments per page Comments page to display by default last page first page Comments to display at the top of each page older newer Email me whenever Email me whenever Anyone posts a comment A comment is held for moderation Anyone posts a note Before a comment appears Before a comment appears Comment must be manually approved Comment author must have a previously approved comment Comment Moderation Comment Moderation Number of links to allow in a comment before holding for moderation: (A common characteristic of comment spam is a large number of hyperlinks.) When a comment contains any of these words in its content, author name, URL, email, IP address, or browser’s user agent string, it will be held in the moderation queue . One word or IP address per line. It will match inside words, so “press” will match “WordPress”. Disallowed Comment Keys Disallowed Comment Keys When a comment contains any of these words in its content, author name, URL, email, IP address, or browser’s user agent string, it will be put in the Trash. One word or IP address per line. It will match inside words, so “press” will match “WordPress”. Avatars An avatar is an image that can be associated with a user across multiple websites. In this area, you can choose to display avatars of users who interact with the site. Avatar Display Show Avatars Maximum Rating Maximum Rating G — Suitable for all audiences PG — Possibly offensive, usually for audiences 13 and above R — Intended for adult audiences above 17 X — Even more mature than above Default Avatar Default Avatar For users without a custom avatar of their own, you can either display a generic logo or a generated one based on their email address. Mystery Person Blank Gravatar Logo Identicon (Generated) Wavatar (Generated) MonsterID (Generated) Retro (Generated) RoboHash (Generated) Initials (Generated) Color (Generated)

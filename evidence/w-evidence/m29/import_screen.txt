@@ -1,0 +1,18 @@
+TEXT: Import If you have posts or comments in another system, WordPress can import those into this site. To get started, choose a system to import from below: Blogger Install Now | Details Import posts, comments, and users from a Blogger blog. Categories and Tags Converter Install Now | Details Convert existing categories to tags or tags to categories, selectively. LiveJournal Install Now | Details Import posts from LiveJournal using their API. Movable Type and TypePad Install Now | Details Import posts and comments from a Movable Type or TypePad blog. RSS Install Now | Details Import posts from an RSS feed. Tumblr Install Now | Details Import posts & media from Tumblr using their API. WordPress Run Importer Import posts, pages, comments, custom fields, categories, and tags from a WordPress export file. If the importer you need is not listed, search the plugin directory to see if an importer is available.
+LINKS:
+  import.php | Import
+  https://wordpress.org/documentation/article/tools-import-screen/ | Documentation on Import
+  http://127.0.0.1:8088/wp-admin/update.php?action=install-plugin&#038;plugin=blogger-importer&#038;from=import&#038;_wpnonce=0818e968c2 | Install Now
+  http://127.0.0.1:8088/wp-admin/plugin-install.php?tab=plugin-information&#038;plugin=blogger-importer&#038;from=import&#038;TB_iframe=true&#038;width=600&#038;height=550 | Details
+  http://127.0.0.1:8088/wp-admin/update.php?action=install-plugin&#038;plugin=wpcat2tag-importer&#038;from=import&#038;_wpnonce=ba73625dc0 | Install Now
+  http://127.0.0.1:8088/wp-admin/plugin-install.php?tab=plugin-information&#038;plugin=wpcat2tag-importer&#038;from=import&#038;TB_iframe=true&#038;width=600&#038;height=550 | Details
+  http://127.0.0.1:8088/wp-admin/update.php?action=install-plugin&#038;plugin=livejournal-importer&#038;from=import&#038;_wpnonce=15be0e0544 | Install Now
+  http://127.0.0.1:8088/wp-admin/plugin-install.php?tab=plugin-information&#038;plugin=livejournal-importer&#038;from=import&#038;TB_iframe=true&#038;width=600&#038;height=550 | Details
+  http://127.0.0.1:8088/wp-admin/update.php?action=install-plugin&#038;plugin=movabletype-importer&#038;from=import&#038;_wpnonce=9cc8ceb8dc | Install Now
+  http://127.0.0.1:8088/wp-admin/plugin-install.php?tab=plugin-information&#038;plugin=movabletype-importer&#038;from=import&#038;TB_iframe=true&#038;width=600&#038;height=550 | Details
+  http://127.0.0.1:8088/wp-admin/update.php?action=install-plugin&#038;plugin=rss-importer&#038;from=import&#038;_wpnonce=6a94f81a2c | Install Now
+  http://127.0.0.1:8088/wp-admin/plugin-install.php?tab=plugin-information&#038;plugin=rss-importer&#038;from=import&#038;TB_iframe=true&#038;width=600&#038;height=550 | Details
+  http://127.0.0.1:8088/wp-admin/update.php?action=install-plugin&#038;plugin=tumblr-importer&#038;from=import&#038;_wpnonce=e871cd2435 | Install Now
+  http://127.0.0.1:8088/wp-admin/plugin-install.php?tab=plugin-information&#038;plugin=tumblr-importer&#038;from=import&#038;TB_iframe=true&#038;width=600&#038;height=550 | Details
+  http://127.0.0.1:8088/wp-admin/admin.php?import=wordpress | Run Importer
+  http://127.0.0.1:8088/wp-admin/plugin-install.php?tab=search&#038;type=tag&#038;s=importer | search the plugin directory

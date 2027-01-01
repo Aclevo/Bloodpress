@@ -1,0 +1,31 @@
+default date_format=F j, Y time_format=g:i a
+token[F] => March
+token[M] => Mar
+token[m] => 03
+token[n] => 3
+token[d] => 08
+token[j] => 8
+token[Y] => 2026
+token[y] => 26
+token[l] => Sunday
+token[D] => Sun
+token[H] => 07
+token[G] => 7
+token[h] => 07
+token[g] => 7
+token[i] => 05
+token[s] => 09
+token[a] => am
+token[A] => AM
+token[S] => th
+token[z] => 66
+token[U] => 1772953509
+token[c] => 2026-03-08T07:05:09+00:00
+token[r] => Sun, 08 Mar 2026 07:05:09 +0000
+token[\e\s\c] => esc
+Paris 2026-01-15 12:00 UTC => 2026-01-15 13:00 CET (+01:00)
+Paris 2026-07-15 12:00 UTC => 2026-07-15 14:00 CEST (+02:00)
+get_the_date=March 8, 2026
+get_the_time=7:05 am
+the_date custom S z U: March 8, 2026 at 7:05 am th 66 1772953509
+post_date stored=2026-03-08 07:05:09 post_date_gmt=2026-03-08 07:05:09

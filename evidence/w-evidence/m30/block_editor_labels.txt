@@ -1,0 +1,38 @@
+title: Add Post &lsaquo; Bloodpress Lab &#8212; WordPress
+'Add block': 0
+'Add paragraph': 0
+'Add heading': 0
+'Add image': 0
+'Add list': 0
+'Add quote': 0
+'Paragraph': 1
+'Heading': 3
+'Image URL': 2
+'Image URLs, one per line': 0
+'One column per line': 0
+'One row per line': 0
+'File URL': 2
+'Write title': 0
+'Type / to choose a block': 1
+'Search': 18
+'Blocks': 26
+'Duplicate': 0
+'Remove': 17
+'Move up': 0
+'Move down': 0
+'Group': 2
+'Ungroup': 0
+'Revisions': 0
+'Preview': 6
+'Publish': 3
+'Save Draft': 0
+'Update': 14
+'Add Media': 2
+'Document': 3
+'Block': 55
+'Settings': 31
+'Saved': 2
+'Saving': 0
+CTX:  Image URL </button>
+CTX:  Image URL </option>
+CTX: r"},"disablePostFormats":true,"titlePlaceholder":"Add title","bodyPlaceholder":"Type / to choose a block","autosaveInterval":60,"richEditingEnabled":false,"postLock":{"isLocked":false,"activePostLock":"1798806762:1"}

@@ -1,0 +1,15 @@
+=== restore success (REV1=9014) ===
+status=302
+HTTP/1.1 302 Found
+Location: http://127.0.0.1:8088/wp-admin/post.php?post=9013&action=edit&message=5&revision=9014
+body title: 
+follow notice: The block editor requires JavaScript. Please enable JavaScript in your browser settings, or install the Classic Editor plugin .
+follow notice: No search term specified. Showing recent items. Search or use up and down arrow keys to select an item.
+revision_count_after=3
+content_after="Line one\nLine two changed\nLine three\nLine four added"
+=== compare param probes ===
+revision=9014&to=9015 from=? to=? added=5 removed=0
+revision=9015&to=9014 from=? to=? added=1 removed=0
+revision=9014&compare=9015 from=? to=? added=5 removed=0
+revision=9015&compare=9014 from=? to=? added=1 removed=0
+revision=9014&from=9015 from=? to=? added=0 removed=0

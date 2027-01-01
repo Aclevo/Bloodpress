@@ -1,0 +1,7 @@
+=== scheduled post 9035 created future; wait until due ===
+db_status=future date=2027-01-01 12:41:02 content=x
+before due: GET /?p=9035 status=404 marker=2
+waiting 75s...
+call /wp-cron.php: status=200
+db_status_after_wp_cron=publish
+after due: GET /?p=9035 status=200 has_body=6

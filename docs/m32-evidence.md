@@ -17,8 +17,21 @@ Changed:
 - Reset form and lost-password flow use `resetpass`/`rp_key`; general settings pending-change notice and admin email confirmation flow match WordPress.
 - Registration and Add User send the captured two mails; held comment mail uses the captured subject, body and action links.
 
+New w-evidence capture (`evidence/w-evidence/mail/approved_comment_notification.txt`):
+- Approving a held comment sends the approved-comment mail to the post author (`admin@example.test`).
+- Subject: `[Bloodpress Lab] Comment: "EV approve post"`.
+- Body starts `New comment on your post "EV approve post"`, then lines `Author:`, `Email:`,
+  `URL:`, `Comment:`, then `You can see all comments on this post here:` with the post
+  comments URL, `Permalink:` with `#comment-<id>`, `Trash it:` (`comment.php?action=trash&c=<id>#wpbody-content`)
+  and `Spam it:` (`comment.php?action=spam&c=<id>#wpbody-content`).
+- Headers: `From: "Ev Hold" <wordpress@127.0.0.1>`, `Content-Type: text/plain; charset="UTF-8"`,
+  `Reply-To: "evhold@example.test" <evhold@example.test>`.
+- The earlier empty `mail/comment_approve_mail.json` was a test where no notice sent; the
+  capture above is the real approval mail.
+
 Still missing:
-- Approved-comment notification mail. The lab did not send it in our tests; `mail/comment_approve_mail.json` is empty. The existing guess is left in place.
+- Nothing for approved-comment notification mail. `mail/approved_comment_mail.txt` stays as
+  the earlier empty test log.
 
 ## 2. Privacy
 
@@ -36,7 +49,7 @@ Changed:
 - `erase_personal_data_for_email` now anonymizes comments only and does not delete user accounts; completing an erasure sends the captured `Erasure Request Fulfilled` mail.
 
 Still missing:
-- Data from third-party privacy plugins/erasers. Only WordPress core data was captured; Bloodpress covers the core scope only.
+- Data from third-party privacy plugins/erasers. Only WordPress core data was captured; Bloodpress covers the core scope only. The w-evidence capture adds no new privacy behaviour.
 
 ## 3. XML-RPC write methods
 
@@ -93,3 +106,9 @@ Still missing:
 ## Tests and checks
 
 Updated tests: `m23_tests.blood`, `phase2_tests.blood`, `phase5_tests.blood`, `phase8_tests.blood`, `phase9_tests.blood`. Added focused tests for installer failure strings, comment.php actions/inline reply, and privacy mail bodies.
+
+## 7. w-evidence raw files
+
+The new evidence for all listed docs lives in `evidence/w-evidence/`. See
+[`docs/w-evidence-summary.md`](w-evidence-summary.md) for the overall table of known items,
+still-unknown items, where answers live, and the code changes the evidence implies.

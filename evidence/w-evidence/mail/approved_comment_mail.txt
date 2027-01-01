@@ -1,0 +1,4 @@
+notify_on_comment_approved= / moderation=0 / approval_notify=1
+post=54 comment=17
+status_after=1
+MAILLOG:

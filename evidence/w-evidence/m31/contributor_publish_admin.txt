@@ -1,0 +1,9 @@
+=== Contributor admin forced publish on own draft 79 ===
+edit page has publish button: 0
+edit page status select options:
+publish button snippets: []
+response: HTTP/1.1 302 Found
+Location: http://127.0.0.1:8088/wp-admin/post.php?post=79&action=edit&message=8
+title: 
+text: 
+db_status=pending title=EV contrib forced publish

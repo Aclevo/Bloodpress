@@ -1,0 +1,13 @@
+=== RSS feed excerpt vs full (rss_use_excerpt) ===
+set rss_use_excerpt=1 type=string
+-- mode=1 GET /?feed=rss2 --
+status=200
+description_len 296 words 56 has_html False tail 'rd word word word word word word word word word [&#8230;]]]>'
+content_encoded_len 0 has_p False
+desc_head '<![CDATA[word word word word word word word word word word word word word word word word word word word word word word w'
+set rss_use_excerpt=0 type=string
+-- mode=0 GET /?feed=rss2 --
+status=200
+description_len 296 words 56 has_html False tail 'rd word word word word word word word word word [&#8230;]]]>'
+content_encoded_len 647 has_p True
+desc_head '<![CDATA[word word word word word word word word word word word word word word word word word word word word word word w'

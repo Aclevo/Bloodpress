@@ -1,0 +1,32 @@
+== UNSET ==
+links=[]
+favicon.ico=404
+== SET ==
+attachment=59
+meta_sizes={"medium":{"file":"ev-icon-1-300x300.png","width":300,"height":300,"mime-type":"image\/png","filesize":106},"thumbnail":{"file":"ev-icon-1-150x150.png","width":150,"height":150,"mime-type":"image\/png","filesize":98}} w=512 h=512
+site_icon_url_32=http://127.0.0.1:8088/wp-content/uploads/2027/01/ev-icon-1-150x150.png
+site_icon_url_180=http://127.0.0.1:8088/wp-content/uploads/2027/01/ev-icon-1-300x300.png
+links=[]
+favicon.ico=404
+derived_files=["ev-icon-1-150x150.png","ev-icon-1-300x300.png","ev-icon-1.png"]
+== REMOVE ==
+option_after=0
+attachment_exists=yes
+original_file=yes
+derived_files_after=["ev-icon-1-150x150.png","ev-icon-1-300x300.png","ev-icon-1.png"]
+links_after=[]
+favicon_after=404
+== SET SITE ICON (attachment 60) ==
+front <head> link rel tags:
+<link rel="alternate" type="application/rss+xml" title="Bloodpress Lab &raquo; Feed" href="http://127.0.0.1:8088/?feed=rss2" />
+<link rel="alternate" type="application/rss+xml" title="Bloodpress Lab &raquo; Comments Feed" href="http://127.0.0.1:8088/?feed=comments-rss2" />
+<link rel='stylesheet' id='wp-block-navigation-css' href='http://127.0.0.1:8088/wp-includes/blocks/navigation/style.min.css?ver=7.2' media='all' />
+<link rel="https://api.w.org/" href="http://127.0.0.1:8088/index.php?rest_route=/" />
+<link rel="EditURI" type="application/rsd+xml" title="RSD" href="http://127.0.0.1:8088/xmlrpc.php?rsd" />
+<link rel="modulepreload" href="http://127.0.0.1:8088/wp-includes/js/dist/script-modules/interactivity/index.min.js?ver=0c838873c424e941c437" id="@wordpress/interactivity-js-modulepreload" fetchpriority="low">
+<link rel="icon" href="http://127.0.0.1:8088/wp-content/uploads/2027/01/ev-icon2-1-150x150.png" sizes="32x32" />
+<link rel="icon" href="http://127.0.0.1:8088/wp-content/uploads/2027/01/ev-icon2-1-300x300.png" sizes="192x192" />
+<link rel="apple-touch-icon" href="http://127.0.0.1:8088/wp-content/uploads/2027/01/ev-icon2-1-300x300.png" />
+favicon.ico status: 404
+site_icon_image_sizes option:
+false

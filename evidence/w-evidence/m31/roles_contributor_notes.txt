@@ -1,0 +1,7 @@
+=== Contributor forced publish result notice ===
+notice: The block editor requires JavaScript. Please enable JavaScript in your browser settings, or install the Classic Editor plugin .
+notice: No search term specified. Showing recent items. Search or use up and down arrow keys to select an item.
+has publish button: False
+=== Contributor edit.php rows (all vs own) ===
+79 | EV contrib forced publish | edit-link: True
+title occurrences of EV Admin Post: 0

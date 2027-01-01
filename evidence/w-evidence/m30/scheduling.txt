@@ -1,0 +1,27 @@
+=== REST create future post (2030) ===
+status=201
+response status= future date= 2030-01-01T00:00:00 id= 9020 link= http://127.0.0.1:8088/?p=9020
+logged-out GET /?p=9020 before due: status=404 marker=0
+=== make future post due in the past but keep status future ===
+db_status_before_request=future date=2027-01-01 12:30:48
+request front page: status=200
+db_status_after_request=future
+logged-out GET /?p=9020 after due: status=404 marker=0
+=== REST create future with past date ===
+status=201
+response status= publish date= 2020-01-01T00:00:00 id= 9021
+=== scheduled post 9020 cron state ===
+status=future date=2027-01-01 12:30:48 date_gmt=2027-01-01 12:30:48
+cron 1798711119 wp_version_check{"40cd750bba9870f18aada2478b24840a":{"schedule":"twicedaily","args":[],"interval":43200}}
+cron 1799143200 publish_future_post{"8ed56e6c25286330953b4891a51c25d9":{"schedule":false,"args":[17]}}
+cron 1893456000 publish_future_post{"a52d66d9a5a3f8a7b52b1b10274b9399":{"schedule":false,"args":[9020]}}
+DISABLE_WP_CRON=0
+-- GET /wp-cron.php --
+status=200
+status_after_wp_cron=future
+-- GET /?p=9020 after cron --
+status=404
+marker=0
+=== exact preview 403 body (logged-out with nonce) ===
+title: WordPress &rsaquo; Error
+msg: Sorry, you are not allowed to preview drafts.

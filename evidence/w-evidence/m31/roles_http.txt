@@ -1,0 +1,125 @@
+##### USER evauthor #####
+edit.php -> 200 | Posts &lsaquo; Bloodpress Lab &#8212; WordPress | ok adminpost=0 ownpost=6
+post-new.php -> 200 | Add Post &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+edit.php?post_type=page -> 403 | WordPress &rsaquo; Error | ok 
+post-new.php?post_type=page -> 403 | WordPress &rsaquo; Error | ok 
+edit-comments.php -> 200 | Comments (9) &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+upload.php -> 200 | Media Library &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+options-general.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+plugins.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+themes.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+import.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+users.php -> 403 | WordPress &rsaquo; Error | ok 
+options-privacy.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+tools.php?page=export -> 404 | WordPress &rsaquo; Error | ok 
+post.php?post=63&action=edit -> 403 | WordPress &rsaquo; Error | ok 
+post.php?post=64&action=edit -> 200 | Edit Post &#8220;EV Author Own&#8221; &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+post.php?post=65&action=edit -> 200 | Edit Post &#8220;EV Author Draft&#8221; &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+REST nonce=3b002fb952
+--- REST GET /wp/v2/posts&context=edit&per_page=100 (own filtering) ---
+status=200
+ids= [64]
+
+--- REST POST edit admin post 63 ---
+{"code":"rest_cannot_edit","message":"Sorry, you are not allowed to edit this post.","data":{"status":403}}
+status=403
+
+--- REST POST create publish ---
+{"id":67,"date":"2027-01-01T12:18:17","date_gmt":"2027-01-01T12:18:17","guid":{"rendered":"http:\/\/127.0.0.1:8088\/?p=67","raw":"http:\/\/127.0.0.1:8088\/?p=67"},"modified":"2027-01-01T12:18:17","modified_gmt":"2027-01-01T12:18:17","password":"","slug":"ev-role-publish","status":"publish","type":"post","link":"http:\/\/127.0.0.1:8088\/?p=67","title":{"raw":"EV role publish","rendered":"EV role publish"},"content":{"raw":"x","rendered":"<p>x<\/p>\n","protected":false,"block_version":0},"excerpt"
+--- REST POST update own draft 65 to publish ---
+{"id":65,"date":"2027-01-01T12:18:18","date_gmt":"2027-01-01T12:18:18","guid":{"rendered":"http:\/\/127.0.0.1:8088\/?p=65","raw":"http:\/\/127.0.0.1:8088\/?p=65"},"modified":"2027-01-01T12:18:18","modified_gmt":"2027-01-01T12:18:18","password":"","slug":"ev-author-draft","status":"publish","type":"post","link":"http:\/\/127.0.0.1:8088\/?p=65","title":{"raw":"EV Author Draft","rendered":"EV Author Draft"},"content":{"raw":"draft","rendered":"<p>draft<\/p>\n","protected":false,"block_version":0},"
+##### USER evcontrib #####
+edit.php -> 200 | Posts &lsaquo; Bloodpress Lab &#8212; WordPress | ok adminpost=2 ownpost=2
+post-new.php -> 200 | Add Post &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+edit.php?post_type=page -> 403 | WordPress &rsaquo; Error | ok 
+post-new.php?post_type=page -> 403 | WordPress &rsaquo; Error | ok 
+edit-comments.php -> 200 | Comments (9) &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+upload.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+options-general.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+plugins.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+themes.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+import.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+users.php -> 403 | WordPress &rsaquo; Error | ok 
+options-privacy.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+tools.php?page=export -> 404 | WordPress &rsaquo; Error | ok 
+post.php?post=63&action=edit -> 403 | WordPress &rsaquo; Error | ok 
+post.php?post=64&action=edit -> 403 | WordPress &rsaquo; Error | ok 
+post.php?post=65&action=edit -> 403 | WordPress &rsaquo; Error | ok 
+REST nonce=4f0e6896bf
+--- REST GET /wp/v2/posts&context=edit&per_page=100 (own filtering) ---
+status=200
+ids= []
+
+--- REST POST edit admin post 63 ---
+{"code":"rest_cannot_edit","message":"Sorry, you are not allowed to edit this post.","data":{"status":403}}
+status=403
+
+--- REST POST create publish ---
+{"code":"rest_cannot_publish","message":"Sorry, you are not allowed to publish posts in this post type.","data":{"status":403}}
+status=403
+
+--- REST POST update own draft 65 to publish ---
+{"code":"rest_cannot_edit","message":"Sorry, you are not allowed to edit this post.","data":{"status":403}}
+status=403
+
+##### USER eveditor #####
+edit.php -> 200 | Posts &lsaquo; Bloodpress Lab &#8212; WordPress | ok adminpost=6 ownpost=6
+post-new.php -> 200 | Add Post &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+edit.php?post_type=page -> 200 | Pages &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+post-new.php?post_type=page -> 200 | Add Page &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+edit-comments.php -> 200 | Comments (9) &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+upload.php -> 200 | Media Library &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+options-general.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+plugins.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+themes.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+import.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+users.php -> 403 | WordPress &rsaquo; Error | ok 
+options-privacy.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+tools.php?page=export -> 404 | WordPress &rsaquo; Error | ok 
+post.php?post=63&action=edit -> 200 | Edit Post &#8220;EV Admin Post&#8221; &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+post.php?post=64&action=edit -> 200 | Edit Post &#8220;EV Author Own&#8221; &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+post.php?post=65&action=edit -> 200 | Edit Post &#8220;EV Author Draft&#8221; &lsaquo; Bloodpress Lab &#8212; WordPress | ok 
+REST nonce=86ae836d45
+--- REST GET /wp/v2/posts&context=edit&per_page=100 (own filtering) ---
+status=200
+ids= [65, 67, 64, 63, 56, 55, 54, 47, 39, 20, 19, 9, 1, 57]
+
+--- REST POST edit admin post 63 ---
+{"id":63,"date":"2027-01-01T12:17:24","date_gmt":"2027-01-01T12:17:24","guid":{"rendered":"http:\/\/127.0.0.1:8088\/?p=63","raw":"http:\/\/127.0.0.1:8088\/?p=63"},"modified":"2027-01-01T12:18:20","modified_gmt":"2027-01-01T12:18:20","password":"","slug":"ev-admin-post","status":"publish","type":"post","link":"http:\/\/127.0.0.1:8088\/?p=63","title":{"raw":"hacked","rendered":"hacked"},"content":{"raw":"admin body","rendered":"<p>admin body<\/p>\n","protected":false,"block_version":0},"excerpt":{
+--- REST POST create publish ---
+{"id":73,"date":"2027-01-01T12:18:20","date_gmt":"2027-01-01T12:18:20","guid":{"rendered":"http:\/\/127.0.0.1:8088\/?p=73","raw":"http:\/\/127.0.0.1:8088\/?p=73"},"modified":"2027-01-01T12:18:20","modified_gmt":"2027-01-01T12:18:20","password":"","slug":"ev-role-publish-2","status":"publish","type":"post","link":"http:\/\/127.0.0.1:8088\/?p=73","title":{"raw":"EV role publish","rendered":"EV role publish"},"content":{"raw":"x","rendered":"<p>x<\/p>\n","protected":false,"block_version":0},"excerp
+--- REST POST update own draft 65 to publish ---
+{"id":65,"date":"2027-01-01T12:18:18","date_gmt":"2027-01-01T12:18:18","guid":{"rendered":"http:\/\/127.0.0.1:8088\/?p=65","raw":"http:\/\/127.0.0.1:8088\/?p=65"},"modified":"2027-01-01T12:18:20","modified_gmt":"2027-01-01T12:18:20","password":"","slug":"ev-author-draft","status":"publish","type":"post","link":"http:\/\/127.0.0.1:8088\/?p=65","title":{"raw":"EV Author Draft","rendered":"EV Author Draft"},"content":{"raw":"draft","rendered":"<p>draft<\/p>\n","protected":false,"block_version":0},"
+##### USER evsub #####
+edit.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. adminpost=0 ownpost=0
+post-new.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+edit.php?post_type=page -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+post-new.php?post_type=page -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+edit-comments.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+upload.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+options-general.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+plugins.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+themes.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+import.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+users.php -> 403 | WordPress &rsaquo; Error | ok 
+options-privacy.php -> 403 | WordPress &rsaquo; Error | Sorry, you are not allowed to access this page. 
+tools.php?page=export -> 404 | WordPress &rsaquo; Error | ok 
+post.php?post=63&action=edit -> 403 | WordPress &rsaquo; Error | ok 
+post.php?post=64&action=edit -> 403 | WordPress &rsaquo; Error | ok 
+post.php?post=65&action=edit -> 403 | WordPress &rsaquo; Error | ok 
+REST nonce=e2777c2589
+--- REST GET /wp/v2/posts&context=edit&per_page=100 (own filtering) ---
+status=403
+{"code":"rest_forbidden_context","message":"Sorry, you are not allowed to edit posts in this post type.","data":{"status":403}}
+--- REST POST edit admin post 63 ---
+{"code":"rest_cannot_edit","message":"Sorry, you are not allowed to edit this post.","data":{"status":403}}
+status=403
+
+--- REST POST create publish ---
+{"code":"rest_cannot_create","message":"Sorry, you are not allowed to create posts as this user.","data":{"status":403}}
+status=403
+
+--- REST POST update own draft 65 to publish ---
+{"code":"rest_cannot_edit","message":"Sorry, you are not allowed to edit this post.","data":{"status":403}}
+status=403
+

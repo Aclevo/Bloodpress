@@ -1,0 +1,380 @@
+=== OPTIONS /wp-block-editor/v1/export ===
+{
+ "namespace": "wp-block-editor/v1",
+ "methods": [
+  "GET"
+ ],
+ "endpoints": [
+  {
+   "methods": [
+    "GET"
+   ],
+   "args": []
+  }
+ ],
+ "_links": {
+  "self": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp-block-editor/v1/export"
+   }
+  ]
+ }
+}
+=== OPTIONS /wp/v2/block-directory/search ===
+{
+ "namespace": "wp/v2",
+ "methods": [
+  "GET"
+ ],
+ "endpoints": [
+  {
+   "methods": [
+    "GET"
+   ],
+   "args": {
+    "context": {
+     "description": "Scope under which the request is made; determines fields present in response.",
+     "type": "string",
+     "enum": [
+      "view"
+     ],
+     "default": "view",
+     "required": false
+    },
+    "page": {
+     "description": "Current page of the collection.",
+     "type": "integer",
+     "default": 1,
+     "minimum": 1,
+     "required": false
+    },
+    "per_page": {
+     "description": "Maximum number of items to be returned in result set.",
+     "type": "integer",
+     "default": 10,
+     "minimum": 1,
+     "maximum": 100,
+     "required": false
+    },
+    "term": {
+     "description": "Limit result set to blocks matching the search term.",
+     "type": "string",
+     "minLength": 1,
+     "required": true
+    }
+   }
+  }
+ ],
+ "schema": {
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "block-directory-item",
+  "type": "object",
+  "properties": {
+   "name": {
+    "description": "The block name, in namespace/block-name format.",
+    "type": "string",
+    "context": [
+     "view"
+    ]
+   },
+   "title": {
+    "description": "The block title, in human readable format.",
+    "type": "string",
+    "context": [
+     "view"
+    ]
+   },
+   "description": {
+    "description": "A short description of the block, in human readable format.",
+    "type": "string",
+    "context": [
+     "view"
+    ]
+   },
+   "id": {
+    "description": "The block slug.",
+    "type": "string",
+    "context": [
+     "view"
+    ]
+   },
+   "rating": {
+    "description": "The star rating of the block.",
+    "type": "number",
+    "context": [
+     "view"
+    ]
+   },
+   "rating_count": {
+    "description": "The number of ratings.",
+    "type": "integer",
+    "context": [
+     "view"
+    ]
+   },
+   "active_installs": {
+    "description": "The number sites that have activated this block.",
+    "type": "integer",
+    "context": [
+     "
+=== OPTIONS /wp/v2/pattern-directory/patterns ===
+{
+ "namespace": "wp/v2",
+ "methods": [
+  "GET"
+ ],
+ "endpoints": [
+  {
+   "methods": [
+    "GET"
+   ],
+   "args": {
+    "context": {
+     "description": "Scope under which the request is made; determines fields present in response.",
+     "type": "string",
+     "enum": [
+      "view",
+      "embed",
+      "edit"
+     ],
+     "default": "view",
+     "required": false
+    },
+    "page": {
+     "description": "Current page of the collection.",
+     "type": "integer",
+     "default": 1,
+     "minimum": 1,
+     "required": false
+    },
+    "per_page": {
+     "description": "Maximum number of items to be returned in result set.",
+     "type": "integer",
+     "default": 100,
+     "minimum": 1,
+     "maximum": 100,
+     "required": false
+    },
+    "search": {
+     "description": "Limit results to those matching a string.",
+     "type": "string",
+     "minLength": 1,
+     "required": false
+    },
+    "category": {
+     "description": "Limit results to those matching a category ID.",
+     "type": "integer",
+     "minimum": 1,
+     "required": false
+    },
+    "keyword": {
+     "description": "Limit results to those matching a keyword ID.",
+     "type": "integer",
+     "minimum": 1,
+     "required": false
+    },
+    "slug": {
+     "description": "Limit results to those matching a pattern (slug).",
+     "type": "array",
+     "required": false
+    },
+    "offset": {
+     "description": "Offset the result set by a specific number of items.",
+     "type": "integer",
+     "required": false
+    },
+    "order": {
+     "description": "Order sort attribute ascending or descending.",
+     "type": "string",
+     "default": "desc",
+     "enum": [
+      "asc",
+      "desc"
+     ],
+     "required": false
+    },
+    "orderby": {
+     "description": "Sort collection by post attribute.",
+     "type": "string",
+     "default": "date",
+     "enum": [
+      "author",
+      "date",
+      "id",
+      "include",
+      "modified",
+      "parent",
+      "relevance",
+      "slug",
+      "include_slugs
+=== OPTIONS /wp/v2/entity-actions ===
+{
+ "namespace": "wp/v2",
+ "methods": [
+  "GET"
+ ],
+ "endpoints": [
+  {
+   "methods": [
+    "GET"
+   ],
+   "args": {
+    "kind": {
+     "description": "Entity kind.",
+     "type": "string",
+     "minLength": 1,
+     "required": true
+    },
+    "name": {
+     "description": "Entity name.",
+     "type": "string",
+     "minLength": 1,
+     "required": true
+    }
+   }
+  }
+ ],
+ "schema": {
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "entity-actions",
+  "type": "object",
+  "properties": {
+   "kind": {
+    "description": "Entity kind.",
+    "type": "string",
+    "readonly": true
+   },
+   "name": {
+    "description": "Entity name.",
+    "type": "string",
+    "readonly": true
+   },
+   "actions": {
+    "description": "The actions registered for the entity, in registration order.",
+    "type": "array",
+    "readonly": true,
+    "items": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "description": "The unique identifier of the action.",
+       "type": "string"
+      },
+      "origin": {
+       "description": "Who registered the action: `core`, or the slug of a plugin or theme.",
+       "type": "object",
+       "properties": {
+        "registeredBy": {
+         "description": "Who registered the action.",
+         "type": "string"
+        }
+       }
+      },
+      "label": {
+       "description": "The label of the action.",
+       "type": "string"
+      },
+      "isPrimary": {
+       "description": "Whether the action is a primary action.",
+       "type": "boolean"
+      },
+      "supportsBulk": {
+       "description": "Whether the action can be performed on several items at once.",
+       "type": "boolean"
+      },
+      "disabled": {
+       "description": "Whether the action is disabled.",
+       "type": "boolean"
+      },
+      "context"
+=== OPTIONS /wp/v2/entity-fields ===
+{
+ "namespace": "wp/v2",
+ "methods": [
+  "GET"
+ ],
+ "endpoints": [
+  {
+   "methods": [
+    "GET"
+   ],
+   "args": {
+    "kind": {
+     "description": "Entity kind.",
+     "type": "string",
+     "minLength": 1,
+     "required": true
+    },
+    "name": {
+     "description": "Entity name.",
+     "type": "string",
+     "minLength": 1,
+     "required": true
+    }
+   }
+  }
+ ],
+ "schema": {
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "entity-fields",
+  "type": "object",
+  "properties": {
+   "kind": {
+    "description": "Entity kind.",
+    "type": "string",
+    "readonly": true
+   },
+   "name": {
+    "description": "Entity name.",
+    "type": "string",
+    "readonly": true
+   },
+   "fields": {
+    "description": "The fields registered for the entity, in registration order.",
+    "type": "array",
+    "readonly": true,
+    "items": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "description": "The unique identifier of the field.",
+       "type": "string"
+      },
+      "origin": {
+       "description": "Who registered and updated the field: core, or the slug of a plugin or theme.",
+       "type": "object",
+       "properties": {
+        "registeredBy": {
+         "description": "Who registered the field.",
+         "type": "string"
+        },
+        "updatedBy": {
+         "description": "Who updated the field, in update order.",
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      "type": {
+       "description": "The type of the field, one of the types DataViews provides a control for.",
+       "type": "string",
+       "enum": [
+        "array",
+        "boolean",
+        "color",
+        "date",
+        "datetime",
+        "email",
+        "integer",
+        "media",
+   
+=== GET /wp/v2/block-directory/search&term=paragraph ===
+
+status=200
+[{"name":"senff\/sticky-block","title":"Sticky","description":"The Gutenberg Sticky Block will stick at the top of the page once you scroll down.","id":"sticky-block","rating":4.6,"rating_count":11,"active_installs":7000,"author_block_rating":4.6363636363636,"author_block_count":1,"author":"Senff - a11n","icon":"https:\/\/ps.w.org\/sticky-block\/assets\/icon-128x128.png?rev=2235358","last_updated":"2026-11-30T21:11:00","humanized_updated":"1 month ago","_links":{"wp:install-plugin":[{"href":"http:\/\/127.0.0.1:8088\/index.php?rest_route=%2Fwp%2Fv2%2Fplugins&slug=sticky-block"}],"curies":[{"name":"wp","href":"https:\/\/api.w.org\/{rel}","templated":true}]}},{"name":"lez-library\/listicles","title":"Listicles","description":"Create beautiful listicle blocks.","id":"listicles","rating":4,"rating_count":1,"active_installs":200,"author_block_rating":4,"author_block_count":1,"author":"Ipstenu (Mika Epstein)","icon":"https:\/\/ps.w.org\/listicles\/assets\/icon-128x128.png?rev=2011756","last_updated":"2026-08-13T23:17:00","humanized_updated":"5 months ago","_links":{"wp:install-plugin":[{"href":"http:\/\/127.0.0.1:8088\/index.php?rest_route=%2Fwp%2Fv2%2Fplugins&slug=listicles"}],"curies":[{"name":"wp","href":"https:\/\/api.w.org\/{rel}","templated":true}]}},{"name":"description-list-block\/description-list","title":"Description List Block","description":"Description list (also known as definition list) block for glossaries, FAQs and specs using semantic dl, dt and dd HTML.","id":"description-list-block","rating":2.3,"rating_count":3,"active_installs":400,"author_block_rating":3.7142857142857,"author_block_count":4,"author":"Daniel Floeter","icon":"https:\/\/ps.w.org\/description-list-block\/assets\/icon-128x128.png?rev=2509687","last_updated":"2026-12-09T09:17:00","humanized_updated":"3 weeks ago","_links":{"wp:install-plugin":[{"href":"http:\/\/127.0.0.1:8088\/index.php?rest_route=%2Fwp%2Fv2%2Fplugins&slug=description-list-block"}],"curies":[{"name":"wp","href":"https:\/\/api.w.org\/{rel}","templated":true}]}},{"name":"etb\/grid","title":"Testimonial Grid","description":"Testimonial blocks for the block editor. Show customer reviews, star ratings and photos in a responsive grid or carousel slider. No coding.","id":"easy-testimonial-blocks","rating":4.5,"rating_count":2,"active_installs":1000,"author_block_rating":4.875,"author_block_count":4,"author":"Binsaifullah","icon":"https:\/\/ps.w.org\/easy-testimonial-blocks\/assets\/icon-256x256.png?rev=3692452","last_updated":"2026-11-09T08:00:00","humanized_updated":"2 months ago","_links":{"wp:install-plugin":[{"href":"http:\/\/127.0.0.1:8088\/index.php?rest_route=%2Fwp%2Fv2%2Fplugins&slug=easy-testimonial-blocks"}],"curies":[{"name":"wp","href":"https:\/\/api.w.org\/{rel}","templated":true}]}},{"name":"safelayout\/safelayout-icon-list","title":"Icon List (Safelayout)","description":"Beautiful SVG icons in Gutenberg, Elementor, Classic Editor and Site Menu. High-quality \"Icon List\", \"Icon Box\" and \"Soci
+=== GET /wp/v2/pattern-directory/patterns&search=hero ===
+
+status=401
+{"code":"rest_pattern_directory_cannot_view","message":"Sorry, you are not allowed to browse the local block pattern directory.","data":{"status":401}}

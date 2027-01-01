@@ -1,0 +1,16 @@
+=== show_avatars=1 ===
+wp-admin/edit-comments.php: gravatar_img_count=84 avatar_class_count=43
+wp-admin/users.php: gravatar_img_count=44 avatar_class_count=23
+wp-admin/plugins.php: gravatar_img_count=4 avatar_class_count=3
+wp-admin/edit.php: gravatar_img_count=10 avatar_class_count=26
+wp-admin/index.php: gravatar_img_count=14 avatar_class_count=13
+front single post admin bar avatar:
+front gravatar count=6 bar_avatar=
+=== show_avatars=0 ===
+wp-admin/edit-comments.php: gravatar_img_count=0
+wp-admin/users.php: gravatar_img_count=0
+wp-admin/plugins.php: gravatar_img_count=0
+wp-admin/index.php: gravatar_img_count=0
+front(0) gravatar count=0 adminbar_avatar=wp-admin-bar-my-account' class="menupop"><a class='ab-item' role="menuitem" aria-expanded="false" href='http://127.0.0.1:8088/wp-admin/profile.php'><span class="ab-icon svg-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/200
+front logged-out(0) gravatar count=0
+=== restore show_avatars=1 ===

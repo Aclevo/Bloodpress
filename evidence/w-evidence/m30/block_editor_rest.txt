@@ -1,0 +1,148 @@
+=== block-types count 116 ===
+core/legacy-widget | Legacy Widget | attributes: id,idBase,instance,lock,metadata,style
+core/widget-group | Widget Group | attributes: className,lock,metadata,style,title
+core/accordion | Accordion | attributes: align,anchor,ariaLabel,autoclose,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,headingLevel,iconPosition,layout,levelOptions,lock,metadata,shadow,showIcon,style,textColor
+core/accordion-item | Accordion Item | attributes: backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,openByDefault,shadow,style,textColor
+core/archives | Archives | attributes: align,anchor,backgroundColor,borderColor,className,displayAsDropdown,fontFamily,fontSize,gradient,lock,metadata,showLabel,showPostCounts,style,textColor,type
+core/avatar | Avatar | attributes: align,anchor,borderColor,className,isLink,linkTarget,lock,metadata,shadow,size,style,userId
+core/block | Pattern | attributes: content,lock,metadata,ref
+core/breadcrumbs | Breadcrumbs | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,prefersTaxonomy,separator,showCurrentItem,showHomeItem,showOnHomePage,style,textColor
+core/button | Button | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,linkTarget,lock,metadata,placeholder,rel,shadow,style,tagName,text,textColor,title,type,url
+core/calendar | Calendar | attributes: align,anchor,backgroundColor,className,fontFamily,fontSize,lock,metadata,month,style,textColor,year
+core/categories | Terms List | attributes: align,anchor,backgroundColor,borderColor,className,displayAsDropdown,fontFamily,fontSize,gradient,label,lock,metadata,shadow,showEmpty,showHierarchy,showLabel,showOnlyTopLevel,showPostCounts,style,taxonomy,textColor
+core/comment-author-name | Comment Author Name | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,isLink,linkTarget,lock,metadata,style,textColor
+core/comment-content | Comment Content | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,style,textColor
+core/comment-date | Comment Date | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,format,gradient,isLink,lock,metadata,style,textColor
+core/comment-edit-link | Comment Edit Link | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,linkTarget,lock,metadata,style
+core/comment-reply-link | Comment Reply Link | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,style
+core/comment-template | Comment Template | attributes: align,anchor,borderColor,className,fontFamily,fontSize,lock,metadata,style
+core/comments | Comments | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,legacy,lock,metadata,style,tagName,textColor
+core/comments-pagination | Comments Pagination | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,paginationArrow,style,textColor
+core/comments-pagination-next | Comments Next Page | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,label,lock,metadata,style
+core/comments-pagination-numbers | Comments Page Numbers | attributes: anchor,backgroundColor,className,fontFamily,fontSize,gradient,lock,metadata,style
+core/comments-pagination-previous | Comments Previous Page | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,label,lock,metadata,style
+core/comments-title | Comments Title | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,level,levelOptions,lock,metadata,showCommentsCount,showPostTitle,style,textColor
+core/cover | Cover | attributes: align,allowedVideoProviders,alt,anchor,backgroundType,borderColor,className,contentPosition,customGradient,customOverlayColor,dimRatio,focalPoint,fontFamily,fontSize,gradient,hasParallax,id,isDark,isRepeated,isUserOverlayColor,layout,lock,metadata,minHeight,minHeightUnit,overlayColor,poster,shadow,sizeSlug,style,tagName,templateLock,textColor,url,useFeaturedImage
+core/details | Details | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,name,placeholder,shadow,showContent,style,summary,textColor
+core/file | File | attributes: align,anchor,backgroundColor,blob,borderColor,className,displayPreview,downloadButtonText,fileId,fileName,fontFamily,fontSize,gradient,href,id,lock,metadata,previewHeight,shadow,showDownloadButton,style,textLinkHref,textLinkTarget
+core/footnotes | Footnotes | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,lock,metadata,shadow,style,textColor
+core/gallery | Gallery | attributes: align,allowResize,anchor,aspectRatio,backgroundColor,borderColor,caption,className,columns,dynamicContent,fixedHeight,gradient,ids,imageCrop,images,layout,linkTarget,linkTo,lock,metadata,navigationButtonType,randomOrder,shadow,shortCodeTransforms,sizeSlug,style
+core/heading | Heading | attributes: align,anchor,backgroundColor,borderColor,className,content,fontFamily,fontSize,gradient,level,levelOptions,lock,metadata,placeholder,shadow,style,textColor,textShadow
+core/home-link | Home Link | attributes: anchor,borderColor,className,description,fontFamily,fontSize,label,lock,metadata,opensInNewTab,shadow,style
+core/icon | Icon | attributes: align,anchor,ariaLabel,backgroundColor,borderColor,className,flipHorizontal,flipVertical,icon,lock,metadata,rotation,shadow,style,textColor
+core/image | Image | attributes: align,alt,anchor,aspectRatio,blob,borderColor,caption,className,focalPoint,height,href,id,isDecorative,lightbox,linkClass,linkDestination,linkTarget,lock,metadata,rel,scale,shadow,sizeSlug,style,title,url,width
+core/latest-comments | Latest Comments | attributes: align,anchor,backgroundColor,borderColor,className,commentsToShow,displayAvatar,displayContent,displayDate,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/latest-posts | Latest Posts | attributes: addLinkToFeaturedImage,align,anchor,backgroundColor,borderColor,categories,className,displayAuthor,displayFeaturedImage,displayPostContent,displayPostContentRadio,displayPostDate,excerptLength,featuredImageAlign,featuredImageSizeHeight,featuredImageSizeSlug,featuredImageSizeWidth,fontFamily,fontSize,gradient,layout,lock,metadata,order,orderBy,postsToShow,selectedAuthor,shadow,style,textColor
+core/list | List | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,ordered,placeholder,reversed,shadow,start,style,textColor,type,values
+core/loginout | Login/out | attributes: anchor,backgroundColor,borderColor,className,displayLoginAsForm,fontFamily,fontSize,gradient,lock,metadata,redirectToCurrent,shadow,style
+core/media-text | Media & Text | attributes: align,anchor,backgroundColor,borderColor,className,focalPoint,fontFamily,fontSize,gradient,href,imageFill,isStackedOnMobile,linkClass,linkDestination,linkTarget,lock,mediaAlt,mediaId,mediaLink,mediaPosition,mediaSizeSlug,mediaType,mediaUrl,mediaWidth,metadata,rel,shadow,style,textColor,useFeaturedImage,verticalAlignment
+core/navigation | Navigation | attributes: __unstableLocation,align,anchor,ariaLabel,backgroundColor,className,customBackgroundColor,customOverlayBackgroundColor,customOverlayTextColor,customTextColor,fontFamily,fontSize,hasIcon,icon,layout,lock,maxNestingLevel,metadata,overlay,overlayBackgroundColor,overlayMenu,overlayTextColor,ref,rgbBackgroundColor,rgbTextColor,showSubmenuIcon,style,submenuVisibility,templateLock,textColor
+core/navigation-link | Navigation Link | attributes: anchor,className,description,fontFamily,fontSize,id,isTopLevelLink,kind,label,lock,metadata,opensInNewTab,rel,style,title,type,url
+core/navigation-overlay-close | Navigation Overlay Close | attributes: backgroundColor,borderColor,className,displayMode,fontFamily,fontSize,lock,metadata,shadow,style,text,textColor
+core/navigation-submenu | Submenu | attributes: anchor,className,description,fontFamily,fontSize,id,isParentSubmenu,isTopLevelItem,kind,label,lock,metadata,opensInNewTab,rel,shadow,style,title,type,url
+core/page-list | Page List | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,parentPageID,shadow,style,textColor
+core/page-list-item | Page List Item | attributes: anchor,className,hasChildren,id,label,link,lock,metadata,style,title
+core/paragraph | Paragraph | attributes: align,anchor,backgroundColor,borderColor,className,content,direction,dropCap,fontFamily,fontSize,gradient,lock,metadata,placeholder,shadow,style,textColor,textShadow
+core/pattern | Pattern Placeholder | attributes: className,lock,metadata,slug,style
+core/playlist | Playlist | attributes: align,anchor,backgroundColor,borderColor,caption,className,fontSize,gradient,lock,metadata,order,shadow,showArtists,showImages,showNumbers,showPlayButtonArtwork,showTrackLength,showTracklist,style,textColor,type,waveformBackgroundColor,waveformBackgroundGradient,waveformColor,waveformGradient,waveformStyle
+core/playlist-track | Playlist track | attributes: album,artist,blob,className,id,image,imageAlt,length,lock,metadata,src,style,title,type
+core/post-author | Author (deprecated) | attributes: anchor,avatarSize,backgroundColor,borderColor,byline,className,fontFamily,fontSize,gradient,isLink,linkTarget,lock,metadata,showAvatar,showBio,style,textAlign,textColor
+core/post-author-biography | Author Biography | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,style,textColor
+core/post-author-name | Author Name | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,isLink,linkTarget,lock,metadata,style,textColor
+core/post-comments-count | Comments Count | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,style,textColor
+core/post-comments-form | Comments Form | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,style,textColor
+core/post-comments-link | Comments Link | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,lock,metadata,style
+core/post-content | Content | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style,tagName,textColor
+core/post-date | Date | attributes: anchor,backgroundColor,borderColor,className,datetime,fontFamily,fontSize,format,gradient,isLink,lock,metadata,style,textColor
+core/post-excerpt | Excerpt | attributes: anchor,backgroundColor,borderColor,className,excerptLength,fontFamily,fontSize,gradient,lock,metadata,moreText,shadow,showMoreOnNewLine,style,textColor
+core/post-featured-image | Featured Image | attributes: align,anchor,aspectRatio,borderColor,className,customGradient,customOverlayColor,dimRatio,gradient,height,isLink,linkTarget,lock,metadata,overlayColor,rel,scale,shadow,sizeSlug,style,useFirstImageFromPost,width
+core/post-navigation-link | Post Navigation Link | attributes: anchor,arrow,backgroundColor,borderColor,className,fontFamily,fontSize,label,linkLabel,lock,metadata,shadow,showTitle,style,taxonomy,textColor,type
+core/post-template | Post Template | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style,textColor
+core/post-terms | Post Terms | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,prefix,separator,shadow,style,suffix,term,textColor
+core/post-time-to-read | Time to Read | attributes: anchor,averageReadingSpeed,backgroundColor,borderColor,className,displayAsRange,displayMode,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/post-title | Title | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,isLink,level,levelOptions,linkTarget,lock,metadata,placeholder,rel,shadow,style,textColor
+core/query | Query Loop | attributes: align,anchor,className,enhancedPagination,layout,lock,metadata,namespace,query,queryId,style,tagName
+core/query-no-results | No Results | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/query-pagination | Pagination | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,paginationArrow,showLabel,style,textColor
+core/query-pagination-next | Next Page | attributes: anchor,backgroundColor,className,fontFamily,fontSize,gradient,label,lock,metadata,style
+core/query-pagination-numbers | Page Numbers | attributes: anchor,backgroundColor,className,fontFamily,fontSize,gradient,lock,metadata,midSize,style
+core/query-pagination-previous | Previous Page | attributes: anchor,backgroundColor,className,fontFamily,fontSize,gradient,label,lock,metadata,style
+core/query-title | Query Title | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,level,levelOptions,lock,metadata,showPrefix,showSearchTerm,style,textColor,type
+core/query-total | Query Total | attributes: align,anchor,backgroundColor,borderColor,className,displayType,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/read-more | Read More | attributes: anchor,backgroundColor,borderColor,className,content,fontFamily,fontSize,gradient,linkTarget,lock,metadata,shadow,style,textColor
+core/rss | RSS | attributes: align,anchor,backgroundColor,blockLayout,borderColor,className,columns,displayAuthor,displayDate,displayExcerpt,excerptLength,feedURL,gradient,itemsToShow,lock,metadata,openInNewTab,rel,shadow,style,textColor
+core/search | Search | attributes: align,anchor,ariaLabel,backgroundColor,borderColor,buttonPosition,buttonText,buttonUseIcon,className,fontFamily,fontSize,gradient,label,lock,metadata,placeholder,query,shadow,showLabel,style,tagName,textColor,width,widthUnit
+core/shortcode | Shortcode | attributes: lock,metadata,text
+core/site-logo | Site Logo | attributes: align,anchor,className,isLink,linkTarget,lock,metadata,shouldSyncIcon,style,width
+core/site-tagline | Site Tagline | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,level,levelOptions,lock,metadata,shadow,style,textColor
+core/site-title | Site Title | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,isLink,level,levelOptions,linkTarget,lock,metadata,shadow,style,textColor
+core/social-link | Social Icon | attributes: anchor,className,label,lock,metadata,rel,service,style,url
+core/tab-list | Tab List | attributes: ariaLabel,backgroundColor,borderColor,className,fontFamily,fontSize,layout,lock,metadata,shadow,style,tabs,textColor
+core/tab-panel | Tab Panel | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,label,layout,lock,metadata,shadow,style,textColor
+core/tabs | Tabs | attributes: activeTabIndex,align,anchor,backgroundColor,borderColor,className,editorActiveTabIndex,fontFamily,fontSize,layout,lock,metadata,shadow,style,textColor
+core/tag-cloud | Tag Cloud | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,largestFontSize,lock,metadata,numberOfTags,shadow,showTagCounts,smallestFontSize,style,taxonomy
+core/template-part | Template Part | attributes: align,area,className,lock,metadata,slug,style,tagName,theme
+core/term-count | Term Count | attributes: anchor,backgroundColor,borderColor,bracketType,className,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/term-description | Term Description | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,lock,metadata,shadow,style,textColor
+core/term-name | Term Name | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,isLink,level,levelOptions,lock,metadata,shadow,style,textColor
+core/term-template | Term Template | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style,textColor
+core/video | Video | attributes: align,anchor,autoplay,blob,caption,className,controls,height,id,lock,loop,metadata,muted,playsInline,poster,preload,shadow,src,style,tracks,width
+core/accordion-heading | Accordion Heading | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,iconPosition,level,lock,metadata,openByDefault,shadow,showIcon,style,textColor,title
+core/accordion-panel | Accordion Panel | attributes: backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style,templateLock,textColor
+core/audio | Audio | attributes: align,anchor,autoplay,blob,caption,className,id,lock,loop,metadata,preload,src,style
+core/buttons | Buttons | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style
+core/code | Code | attributes: align,anchor,backgroundColor,borderColor,className,content,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/column | Column | attributes: anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style,templateLock,textColor,verticalAlignment,width
+core/columns | Columns | attributes: align,anchor,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,isStackedOnMobile,layout,lock,metadata,shadow,style,templateLock,textColor,verticalAlignment
+core/embed | Embed | attributes: align,allowResponsive,anchor,caption,className,lock,metadata,previewable,providerNameSlug,responsive,style,type,url
+core/freeform | Classic | attributes: content,lock,metadata
+core/group | Group | attributes: align,anchor,ariaLabel,backgroundColor,borderColor,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style,tagName,templateLock,textColor
+core/html | Custom HTML | attributes: content,lock,metadata
+core/list-item | List Item | attributes: anchor,backgroundColor,borderColor,className,content,fontFamily,fontSize,gradient,lock,metadata,placeholder,shadow,style,textColor
+core/math | Math | attributes: anchor,backgroundColor,borderColor,className,fontSize,gradient,latex,lock,mathML,metadata,shadow,style,textColor
+core/missing | Unsupported | attributes: lock,metadata,originalContent,originalName,originalUndelimitedContent
+core/more | More | attributes: customText,lock,metadata,noTeaser
+core/nextpage | Page Break | attributes: lock,metadata
+core/preformatted | Preformatted | attributes: anchor,backgroundColor,borderColor,className,content,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/pullquote | Pullquote | attributes: align,anchor,backgroundColor,borderColor,citation,className,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor,value
+core/quote | Quote | attributes: align,anchor,backgroundColor,borderColor,citation,className,fontFamily,fontSize,gradient,layout,lock,metadata,shadow,style,textAlign,textColor,value
+core/separator | Separator | attributes: align,anchor,backgroundColor,className,gradient,lock,metadata,opacity,style,tagName
+core/social-links | Social Icons | attributes: align,anchor,backgroundColor,borderColor,className,customIconBackgroundColor,customIconColor,gradient,iconBackgroundColor,iconBackgroundColorValue,iconColor,iconColorValue,layout,lock,metadata,openInNewTab,shadow,showLabels,size,style
+core/spacer | Spacer | attributes: anchor,className,height,lock,metadata,style,width
+core/tab-panels | Tab Panels | attributes: backgroundColor,borderColor,className,fontFamily,fontSize,lock,metadata,shadow,style,textColor
+core/table | Table | attributes: align,anchor,backgroundColor,body,borderColor,caption,className,fontFamily,fontSize,foot,gradient,hasFixedLayout,head,lock,metadata,style,textColor
+core/terms-query | Terms Query | attributes: align,anchor,className,layout,lock,metadata,style,tagName,termQuery
+core/text-columns | Text Columns (deprecated) | attributes: className,columns,content,lock,metadata,style,width
+core/verse | Poetry | attributes: anchor,backgroundColor,borderColor,className,content,fontFamily,fontSize,gradient,lock,metadata,shadow,style,textColor
+core/post-comments |  | attributes: align,backgroundColor,className,fontSize,gradient,lock,metadata,style,textAlign,textColor
+
+=== post saved with block markup ===
+status publish id 102
+content.raw: '<!-- wp:paragraph -->\n<p>Hello paragraph</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:heading -->\n<h2 class="wp-block-heading">Head</h2>\n<!-- /wp:heading -->\n\n<!-- wp:list -->\n<ul class="wp-block-list"><!-- wp:list-item -->\n<li>One</li>\n<!-- /wp:list-item -->\n<!-- /wp:list -->\n</ul>\n<!-- /wp:post-content -->'
+content.rendered: '\n<p class="wp-block-paragraph">Hello paragraph</p>\n\n\n\n<h2 class="wp-block-heading">Head</h2>\n\n\n\n<ul class="wp-block-list">\n<li>One</li>\n\n\n</ul>\n<!-- /wp:post-content -->'
+block_version: 1
+
+=== templates (edit context) ===
+ipsum//404 | 404 | Page: 404 | ipsum | source= theme | is_custom= False
+ipsum//archive-sidebar | archive-sidebar | All Archives Sidebar | ipsum | source= theme | is_custom= False
+ipsum//archive | archive | All Archives | ipsum | source= theme | is_custom= False
+ipsum//index-sidebar | index-sidebar | Index Sidebar | ipsum | source= theme | is_custom= False
+ipsum//index | index | Index | ipsum | source= theme | is_custom= False
+ipsum//page-no-title | page-no-title | Pages No Title | ipsum | source= theme | is_custom= True
+ipsum//page-sidebar | page-sidebar | Pages Sidebar | ipsum | source= theme | is_custom= True
+ipsum//page | page | Pages | ipsum | source= theme | is_custom= False
+ipsum//search | search | Search Results | ipsum | source= theme | is_custom= False
+ipsum//single-sidebar | single-sidebar | Single Posts Sidebar | ipsum | source= theme | is_custom= True
+ipsum//single | single | Single Posts | ipsum | source= theme | is_custom= False
+templates count 11
+
+=== template-parts ===
+ipsum//footer-wide | footer-wide | Footer Wide | footer | theme= ipsum | is_custom= None
+ipsum//footer | footer | Footer | footer | theme= ipsum | is_custom= None
+ipsum//header-collapsed | header-collapsed | Header Collapsed | header | theme= ipsum | is_custom= None
+ipsum//header-sticky | header-sticky | Header Sticky | header | theme= ipsum | is_custom= None
+ipsum//header | header | Header | header | theme= ipsum | is_custom= None
+ipsum//navigation-overlay | navigation-overlay | Navigation Overlay | navigation-overlay | theme= ipsum | is_custom= None
+ipsum//search-bar | search-bar | Search Bar | uncategorized | theme= ipsum | is_custom= None
+ipsum//sidebar | sidebar | Sidebar | uncategorized | theme= ipsum | is_custom= None
+template-parts count 8

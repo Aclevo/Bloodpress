@@ -1,0 +1,41 @@
+Emulate Docker CLI using podman. Create /etc/containers/nodocker to quiet msg.
+=== HTTP comment moderation matrix (status 1=approved, 0=held, trash=spam/trash) ===
+tag=1798807840
+-- prev_approved=0 moderation=0 max_links=2 --
+0 links: approved=1 id=85 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9#comment-85
+2 links: approved=0 id=86 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=86&moderation-hash=2d60cf6c496a7c7c56dc1f944dd5c6d4#comment-86
+3 links: approved=0 id=87 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=87&moderation-hash=2d60cf6c496a7c7c56dc1f944dd5c6d4#comment-87
+1 link + author URL: approved=1 id=88 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9#comment-88
+0 links + author URL: approved=1 id=89 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9#comment-89
+-- prev_approved=0 moderation=0 max_links=1 --
+1 link: approved=0 id=90 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=90&moderation-hash=581d9c5b770c0c9374f377743a47c15b#comment-90
+0 links + author URL: approved=1 id=91 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9#comment-91
+1 link + author URL: approved=0 id=92 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=92&moderation-hash=581d9c5b770c0c9374f377743a47c15b#comment-92
+-- prev_approved=0 moderation=1 --
+plain: approved=0 id=93 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=93&moderation-hash=581d9c5b770c0c9374f377743a47c15b#comment-93
+-- prev_approved=1 moderation=0 --
+new commenter: approved=0 id=94 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=94&moderation-hash=805de93bca1166e77ab4db520d0dafd3#comment-94
+commenter with approved comment: approved=1 id=95 | HTTP/1.1 429 Too Many Requests | 
+-- prev_approved=1 moderation=1 --
+new commenter: approved=0 id=96 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=96&moderation-hash=805de93bca1166e77ab4db520d0dafd3#comment-96
+commenter with approved comment: approved=1 id=95 | HTTP/1.1 429 Too Many Requests | 
+-- moderation_keys=badword --
+key in content: approved=0 id=97 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=97&moderation-hash=b00de2894bc902dfb45712f0c34e9160#comment-97
+key in author name: approved=0 id=98 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=98&moderation-hash=b00de2894bc902dfb45712f0c34e9160#comment-98
+key in email: approved=0 id=99 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9&unapproved=99&moderation-hash=b00de2894bc902dfb45712f0c34e9160#comment-99
+-- disallowed_keys=badword --
+key in content: approved=trash id=100 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9#comment-100
+-- logged-in admin HTTP comment, moderation=1, max_links=2, moderation_keys=badword --
+admin 3 links + key: approved=1 id=101 | HTTP/1.1 302 Found | Location: http://127.0.0.1:8088/?p=9#comment-101
+Emulate Docker CLI using podman. Create /etc/containers/nodocker to quiet msg.
+=== returning-commenter recheck (previous 429 lines were comment flood from freshly inserted approved comment) ===
+HTTP/1.1 302 Found
+Location: http://127.0.0.1:8088/?p=9#comment-102
+mod=0 returning: approved=1 id=102
+HTTP/1.1 429 Too Many Requests
+mod=1 returning: approved=1 id=102
+Emulate Docker CLI using podman. Create /etc/containers/nodocker to quiet msg.
+=== mod=1 returning recheck after 16s pause ===
+HTTP/1.1 302 Found
+Location: http://127.0.0.1:8088/?p=9&unapproved=103&moderation-hash=b8dc83f3cd684245770cdd3be67b1d85#comment-103
+mod=1 returning: approved=0 id=103

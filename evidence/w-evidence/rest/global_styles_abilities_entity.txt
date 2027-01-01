@@ -1,0 +1,401 @@
+=== abilities list ===
+{
+ "count": 7,
+ "keys_of_first": [
+  "name",
+  "label",
+  "description",
+  "category",
+  "required_capabilities",
+  "input_schema",
+  "output_schema",
+  "meta",
+  "_links"
+ ],
+ "first": {
+  "name": "core/get-site-info",
+  "label": "Get Site Information",
+  "description": "Returns site information configured in WordPress. By default returns all fields, or optionally a filtered subset.",
+  "category": "site",
+  "required_capabilities": [
+   "manage_options"
+  ],
+  "input_schema": {
+   "type": "object",
+   "properties": {
+    "fields": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "name",
+       "description",
+       "url",
+       "wpurl",
+       "admin_email",
+       "charset",
+       "language",
+       "version"
+      ]
+     },
+     "description": "Optional: Limit response to specific fields. If omitted, all fields are returned."
+    }
+   },
+   "additionalProperties": false,
+   "default": {}
+  },
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "title": "Site Title",
+     "description": "The site title."
+    },
+    "description": {
+     "type": "string",
+     "title": "Tagline",
+     "description": "The site tagline."
+    },
+    "url": {
+     "type": "string",
+     "title": "Site Address (URL)",
+     "description": "The public URL where visitors access the site. May differ from the WordPress installation URL."
+    },
+    "wpurl": {
+     "type": "string",
+     "title": "WordPress Address (URL)",
+     "description": "The URL where WordPress core files are served. May differ from the public site URL."
+    },
+    "admin_email": {
+     "type": "string",
+     "title": "Administration Email Address",
+     "description": "The site administrator email address."
+    },
+    "charset": {
+     "type": "string",
+     "title": "Site Charset",
+     "description": "The site character encoding."
+    },
+    "language": {
+     "type": "string",
+     "title": "Site Language",
+     "description": "The site locale in dash form (e.g. en-US)."
+    },
+    "version": {
+     "type": "string",
+     "title": "WordPress Version",
+     "description": "The WordPress core version running on this site."
+
+...[trimmed]
+=== ability categories ===
+{
+ "count": 3,
+ "keys_of_first": [
+  "slug",
+  "label",
+  "description",
+  "meta",
+  "_links"
+ ],
+ "first": {
+  "slug": "site",
+  "label": "Site",
+  "description": "Abilities that retrieve or modify site information and settings.",
+  "meta": [],
+  "_links": {
+   "self": [
+    {
+     "href": "http://127.0.0.1:8088/index.php?rest_route=/wp-abilities/v1/categories/site",
+     "targetHints": {
+      "allow": [
+       "GET"
+      ]
+     }
+    }
+   ],
+   "collection": [
+    {
+     "href": "http://127.0.0.1:8088/index.php?rest_route=/wp-abilities/v1/categories"
+    }
+   ],
+   "abilities": [
+    {
+     "href": "http://127.0.0.1:8088/index.php?rest_route=/wp-abilities/v1/abilities?category=site"
+    }
+   ]
+  }
+ }
+}
+=== ability run missing ===
+{
+ "code": "rest_ability_not_found",
+ "message": "Ability not found.",
+ "data": {
+  "status": 404
+ }
+}
+=== entity-actions ===
+{
+ "code": "rest_missing_callback_param",
+ "message": "Missing parameter(s): kind, name",
+ "data": {
+  "status": 400,
+  "params": [
+   "kind",
+   "name"
+  ]
+ }
+}
+=== entity-fields ===
+{
+ "code": "rest_missing_callback_param",
+ "message": "Missing parameter(s): kind, name",
+ "data": {
+  "status": 400,
+  "params": [
+   "kind",
+   "name"
+  ]
+ }
+}
+=== export authenticated ===
+status=200
+Content-Disposition: attachment; filename=ipsum.zip
+Content-Type: application/zip
+body=ZIP binary (3114457 bytes)
+zip entries (first 20): ['templates/', 'parts/', '.nvmrc', 'AGENTS.md', 'DESIGN.md', 'accessibility.txt', 'assets/css/editor-style.css', 'assets/fonts/archivo/archivo-var-italic.woff2', 'assets/fonts/archivo/archivo-var-normal.woff2', 'assets/fonts/archivo-condensed/archivo-condensed-var-italic.woff2', 'assets/fonts/archivo-condensed/archivo-condensed-var-normal.woff2', 'assets/fonts/besley/besley-var-italic.woff2', 'assets/fonts/besley/besley-var-normal.woff2', 'assets/fonts/inter/inter-var-italic.woff2', 'assets/fonts/inter/inter-var-normal.woff2', 'assets/fonts/jetbrains-mono/jetbrains-mono-var-italic.woff2', 'assets/fonts/jetbrains-mono/jetbrains-mono-var-normal.woff2', 'assets/fonts/manrope/manrope-var-normal.woff2', 'assets/fonts/stix-two-text/stix-two-text-var-italic.woff2', 'assets/fonts/stix-two-text/stix-two-text-var-normal.woff2']
+=== navigation-fallback ===
+{
+ "id": 5,
+ "_links": {
+  "self": [
+   {
+    "embeddable": true,
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/navigation/5",
+    "targetHints": {
+     "allow": [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE"
+     ]
+    }
+   }
+  ]
+ }
+}
+=== global-styles/6 ===
+{
+ "id": 6,
+ "title": {
+  "raw": "Custom Styles",
+  "rendered": "Custom Styles"
+ },
+ "settings": {},
+ "styles": {},
+ "_links": {
+  "self": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6",
+    "targetHints": {
+     "allow": [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH"
+     ]
+    }
+   }
+  ],
+  "about": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/types/wp_global_styles"
+   }
+  ],
+  "version-history": [
+   {
+    "count": 1,
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6/revisions"
+   }
+  ],
+  "wp:action-publish": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6"
+   }
+  ],
+  "wp:action-edit-css": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6"
+   }
+  ],
+  "curies": [
+   {
+    "name": "wp",
+    "href": "https://api.w.org/{rel}",
+    "templated": true
+   }
+  ]
+ }
+}
+=== global-styles/6/revisions ===
+{
+ "count": 1,
+ "keys_of_first": [
+  "settings",
+  "styles",
+  "author",
+  "date",
+  "date_gmt",
+  "id",
+  "modified",
+  "modified_gmt",
+  "parent"
+ ],
+ "first": {
+  "settings": {},
+  "styles": {},
+  "author": 1,
+  "date": "2027-01-01T12:16:50",
+  "date_gmt": "2027-01-01T12:16:50",
+  "id": 61,
+  "modified": "2027-01-01T12:16:50",
+  "modified_gmt": "2027-01-01T12:16:50",
+  "parent": 6
+ }
+}
+=== global-styles variations ipsum ===
+{
+ "count": 12,
+ "keys_of_first": [
+  "version",
+  "title",
+  "settings",
+  "styles"
+ ],
+ "first": {
+  "version": 3,
+  "title": "Blue Hour",
+  "settings": {
+   "color": {
+    "duotone": {
+     "theme": [
+      {
+       "colors": [
+        "#0d1b26",
+        "#ecf7fe"
+       ],
+       "name": "Ink on paper",
+       "slug": "duotone-1"
+      }
+     ]
+    },
+    "palette": {
+     "theme": [
+      {
+       "color": "#ecf7fe",
+       "name": "Base",
+       "slug": "base"
+      },
+      {
+       "color": "#0d1b26bf",
+       "name": "Contrast",
+       "slug": "contrast"
+      },
+      {
+       "color": "#006699",
+       "name": "Accent",
+       "slug": "accent-1"
+      },
+      {
+       "color": "#0d1b26",
+       "name": "Strong Contrast",
+       "slug": "accent-3"
+      },
+      {
+       "color": "#0d1b2608",
+       "name": "Surface",
+       "slug": "accent-5"
+      },
+      {
+       "color": "#0d1b2633",
+       "name": "Border",
+       "slug": "accent-6"
+      }
+     ]
+    }
+   },
+   "custom": {
+    "controlScheme": "light"
+   }
+  },
+  "styles": {
+   "blocks": {
+    "core/post-featured-image": {
+     "filter": {
+      "duotone": "var(--wp--preset--duotone--duotone-1)"
+     }
+    },
+    "core/site-tagline": {
+     "typography": {
+      "fontFamily": "var(--wp--preset--font-family--stix-two-text)"
+     }
+    },
+    "core/site-title": {
+     "typography": {
+      "fontFamily": "var(--w
+...[trimmed]
+=== global-styles malformed write ===
+{
+ "id": 6,
+ "title": {
+  "raw": "Custom Styles",
+  "rendered": "Custom Styles"
+ },
+ "settings": {},
+ "styles": {},
+ "_links": {
+  "self": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6",
+    "targetHints": {
+     "allow": [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH"
+     ]
+    }
+   }
+  ],
+  "about": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/types/wp_global_styles"
+   }
+  ],
+  "version-history": [
+   {
+    "count": 1,
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6/revisions"
+   }
+  ],
+  "wp:action-publish": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6"
+   }
+  ],
+  "wp:action-edit-css": [
+   {
+    "href": "http://127.0.0.1:8088/index.php?rest_route=/wp/v2/global-styles/6"
+   }
+  ],
+  "curies": [
+   {
+    "name": "wp",
+    "href": "https://api.w.org/{rel}",
+    "templated": true
+   }
+  ]
+ }
+}

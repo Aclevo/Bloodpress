@@ -1,0 +1,45 @@
+URL: http://127.0.0.1:8088/wp-admin/site-editor.php
+TITLE: Editor ‹ Bloodpress Lab — WordPress
+
+TEXT:
+Skip to main content
+Menu
+About WordPress
+Bloodpress Lab
+Ctrl+K
+Open command palette
+9
+9 Comments in moderation
+New
+bpadmin
+Design
+Customize the appearance of your website using the block editor.
+Identity
+Styles
+Pages
+Navigation
+Patterns
+Templates
+Saved
+
+HEADINGS/CONTROLS:
+
+	
+
+Collapse Menu
+Design
+Identity
+Styles
+Pages
+Navigation
+Patterns
+Templates
+Saved
+
+		Close dialog	
+
+INPUTS:
+[]
+
+REQUESTS (API only):
+

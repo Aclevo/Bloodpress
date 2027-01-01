@@ -1,0 +1,17 @@
+=== FEEDS (?feed=rss2, plain permalinks) ===
+-- rss_use_excerpt=1 GET /?feed=rss2 --
+status=200
+items: 10
+description_len: 4 words: 1 has_html: False
+desc_head: 'body'
+EV Feed Post desc: '<![CDATA[word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word [&#8230;]]]>'
+-- rss_use_excerpt=0 GET /?feed=rss2 --
+status=200
+items: 10
+description_len: 4 words: 1 has_html: False
+desc_head: 'body'
+EV Feed Post desc: '<![CDATA[word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word [&#8230;]]]>'
+=== posts_per_rss default/cap ===
+default posts_per_rss=10
+items_with_500_setting: 18
+items_with_3_setting: 3

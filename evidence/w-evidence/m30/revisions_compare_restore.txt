@@ -1,0 +1,26 @@
+=== REST revisions context=edit ===
+count 2
+id 9015 date 2027-01-01T12:29:58 date_gmt 2027-01-01T12:29:58 slug 9013-revision-v1 author 0 parent 9013
+  keys: _links,author,content,date,date_gmt,excerpt,guid,id,meta,modified,modified_gmt,parent,slug,title
+  title.raw: 'EV Rev Post' content.raw: 'Line one\nLine two changed\nLine three\nLine four added\nLine five' excerpt.raw: ''
+id 9014 date 2027-01-01T12:29:58 date_gmt 2027-01-01T12:29:58 slug 9013-revision-v1 author 0 parent 9013
+  keys: _links,author,content,date,date_gmt,excerpt,guid,id,meta,modified,modified_gmt,parent,slug,title
+  title.raw: 'EV Rev Post' content.raw: 'Line one\nLine two changed\nLine three\nLine four added' excerpt.raw: ''
+=== revision.php?revision=9014&to=9015 ===
+status=200
+diff-added class count: 5 diff-removed class count: 0
+has to/from JSON: False
+from 0
+to 9014
+=== restore link/action ===
+restoreUrl=revision.php?revision=9014&action=restore&_wpnonce=ff58d668ba
+using=revision.php?revision=9014&action=restore&_wpnonce=ff58d668ba
+status=000
+--- restore with bad nonce ---
+status=403
+HTTP/1.1 403 Forbidden
+title: An error occurred.
+msg: The link you followed has expired.
+revision_count_after=2
+content_after="Line one\nLine two changed\nLine three\nLine four added\nLine five"
+title_after=EV Rev Post

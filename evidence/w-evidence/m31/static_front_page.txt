@@ -1,0 +1,10 @@
+=== static front page: show_on_front=page, page 76 ===
+GET / status=200
+title: <title>Bloodpress Lab
+FRONT_PAGE_MARKER present: 1
+body: <body class="home wp-singular page-template-default page page-id-76 wp-embed-responsive wp-theme-ipsum"
+comment_form/pingback: 0 / 0
+GET /?page_id=76 status=200 marker=1
+GET /?p=77 status=200 title=<title>EV Feed Post &#8211; Bloodpress Lab
+comment_status page 76:
+comment_status=open ping_status=open

@@ -1,0 +1,120 @@
+URL: http://127.0.0.1:8088/wp-admin/site-editor.php?p=%2Ftemplate
+TITLE: Editor ‹ Bloodpress Lab — WordPress
+
+TEXT:
+Skip to main content
+Menu
+About WordPress
+Bloodpress Lab
+Ctrl+K
+Open command palette
+24
+24 Comments in moderation
+New
+bpadmin
+Templates
+Add Template
+Search
+All Archives
+Displays any archive, including posts by a single author, category, tag, taxonomy, custom post type, and date. This template will serve as a fallback when more specific templates (e.g. Category or Tag) cannot be found.
+Author
+Ipsum
+All Archives Sidebar
+Displays post archives beside a sidebar with categories and recent posts.
+Author
+Ipsum
+Index
+Used as a fallback template for all pages when a more specific template is not defined.
+Author
+Ipsum
+Index Sidebar
+Displays the latest posts beside a sidebar with categories and recent posts.
+Author
+Ipsum
+Page: 404
+Displays when a visitor views a non-existent page, such as a dead link or a mistyped URL.
+Author
+Ipsum
+Pages
+Displays a static page unless a custom template has been applied to that page or a dedicated template exists.
+Author
+Ipsum
+Pages No Title
+Author
+Ipsum
+Pages Sidebar
+Author
+Ipsum
+Search Results
+Displays when a visitor performs a search on your website.
+Author
+Ipsum
+Single Posts
+Displays a single post on your website unless a custom template has been applied to that post or a dedicated template exists.
+Author
+Ipsum
+Single Posts Sidebar
+Author
+Ipsum
+Saved
+
+HEADINGS/CONTROLS:
+
+	
+
+Collapse Menu
+Templates
+Add Template
+Search
+All Archives
+All Archives Sidebar
+Index
+Index Sidebar
+Page: 404
+Pages
+Pages No Title
+Pages Sidebar
+Search Results
+Single Posts
+Single Posts Sidebar
+Saved
+
+		Close dialog	
+
+INPUTS:
+[
+ {
+  "tag": "INPUT",
+  "type": "search",
+  "name": "",
+  "id": "components-search-control-0",
+  "placeholder": "Search"
+ }
+]
+
+REQUESTS (API only, first 25):
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fview-config&kind=postType&name=wp_template&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fview-config&kind=postType&name=wp_template&_fields=default_layouts%2Cdefault_view%2Cview_list&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fblock-patterns%2Fpatterns&_locale=user
+OPTIONS http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fsettings&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fposts&context=edit&offset=0&order=desc&orderby=date&per_page=10&ignore_sticky=false&_locale=user
+HEAD http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&status=approve&order=asc&context=embed&parent=0&_embed=children&per_page=50&_fields=id&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftemplate-parts%2Fipsum%2F%2Fheader&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftemplate-parts%2Fipsum%2F%2Ffooter&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftemplate-parts%2Fipsum%2F%2Fsearch-bar&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fpages&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftypes%2Fpage&context=edit&_locale=user
+OPTIONS http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fpages&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fposts&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftypes%2Fpost&context=edit&_locale=user
+OPTIONS http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fposts&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftaxonomies%2Fcategory&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftaxonomies%2Fpost_tag&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fposts&context=edit&offset=0&order=desc&orderby=date&per_page=3&ignore_sticky=true&_locale=user
+HEAD http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&status=approve&order=asc&context=embed&parent=0&_embed=children&per_page=50&_fields=id&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftemplate-parts%2Fipsum%2F%2Fsidebar&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftemplate-parts%2Fipsum%2F%2Ffooter-wide&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&context=embed&status=approve&order=asc&parent=0&_embed=children&per_page=50&page=1&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Ftypes&context=edit&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&post=9&_locale=user
+GET http://127.0.0.1:8088/index.php?rest_route=%2Fwp%2Fv2%2Fcomments&post=9&_locale=user
