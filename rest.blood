@@ -1804,7 +1804,7 @@ fn patterns_collection_json() -> str {
 
 fn theme_item_json(mut db: bsqlite.Database, slug: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let active = active_theme(mut db)?
-    let name = theme_name(slug.clone())
+    let name = theme_name(mut db, slug.clone())
     let status = if slug == active { "active" } else { "inactive" }
     "{\"stylesheet\":\"${slug}\",\"template\":\"${slug}\",\"name\":{\"rendered\":\"${json_esc(name)}\",\"raw\":\"${json_esc(name)}\"},\"status\":\"${status}\"}"
 }
@@ -1812,10 +1812,10 @@ fn theme_item_json(mut db: bsqlite.Database, slug: str) -> str needs { std.sys.F
 fn themes_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let active = active_theme(mut db)?
     let items: Vec<str> = Vec.new()
-    let slugs = theme_slugs()
+    let slugs = theme_slugs(mut db)
     for i in 0..slugs.len() {
         let slug = slugs[i].clone()
-        let name = theme_name(slug.clone())
+        let name = theme_name(mut db, slug.clone())
         let status = if slug == active { "active" } else { "inactive" }
         items.push("{\"stylesheet\":\"${slug}\",\"template\":\"${slug}\",\"name\":{\"rendered\":\"${json_esc(name)}\"},\"status\":\"${status}\"}")
     }
@@ -1824,14 +1824,14 @@ fn themes_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } 
 
 fn plugins_collection_json(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let items: Vec<str> = Vec.new()
-    let ids = plugin_ids()
+    let ids = plugin_ids(mut db)
     for i in 0..ids.len() {
         let id = ids[i].clone()
-        let name = plugin_name(id.clone())
+        let name = plugin_name(mut db, id.clone())
         let status = if plugin_is_active(mut db, id.clone())? { "active" } else { "inactive" }
-        let desc = plugin_description(id.clone())
-        let ver = plugin_version(id.clone())
-        let auth = plugin_author(id.clone())
+        let desc = plugin_description(mut db, id.clone())
+        let ver = plugin_version(mut db, id.clone())
+        let auth = plugin_author(mut db, id.clone())
         items.push("{\"plugin\":\"${id}\",\"name\":\"${json_esc(name)}\",\"status\":\"${status}\",\"version\":\"${ver}\",\"author\":\"${json_esc(auth)}\",\"description\":\"${json_esc(desc)}\"}")
     }
     "[${std.text.join(items, ",")}]"
@@ -1879,7 +1879,7 @@ fn rest_protected_response(
         if res == "themes" {
             if is_item {
                 let slug = segs[segs.len() - 1u64].clone()
-                if theme_is_known(slug.clone()) {
+                if theme_is_known(mut db, slug.clone()) {
                     return rest_json(200u16, theme_item_json(mut db, slug)?)
                 }
                 return rest_error(404u16, "rest_theme_not_found", "Theme not found.", "")
@@ -1888,13 +1888,13 @@ fn rest_protected_response(
         }
         if res == "plugins" {
             if is_item {
-                let wanted = plugin_canonical(segs[segs.len() - 1u64].clone())
+                let wanted = plugin_canonical(mut db, segs[segs.len() - 1u64].clone())
                 if wanted.len() == 0u64 {
                     return rest_error(404u16, "plugins_api_failed", "Plugin not found.", "")
                 }
-                let name = plugin_name(wanted.clone())
+                let name = plugin_name(mut db, wanted.clone())
                 let status = if plugin_is_active(mut db, wanted.clone())? { "active" } else { "inactive" }
-                return rest_json(200u16, "{\"plugin\":\"${wanted}\",\"name\":\"${json_esc(name)}\",\"status\":\"${status}\",\"version\":\"${plugin_version(wanted.clone())}\",\"author\":\"${json_esc(plugin_author(wanted.clone()))}\",\"description\":\"${json_esc(plugin_description(wanted.clone()))}\"}")
+                return rest_json(200u16, "{\"plugin\":\"${wanted}\",\"name\":\"${json_esc(name)}\",\"status\":\"${status}\",\"version\":\"${plugin_version(mut db, wanted.clone())}\",\"author\":\"${json_esc(plugin_author(mut db, wanted.clone()))}\",\"description\":\"${json_esc(plugin_description(mut db, wanted.clone()))}\"}")
             }
             return rest_json(200u16, plugins_collection_json(mut db)?)
         }
@@ -1944,7 +1944,7 @@ fn rest_protected_response(
             if !is_item {
                 return rest_error(404u16, "plugins_api_failed", "Plugin not found.", "")
             }
-            let wanted = plugin_canonical(segs[segs.len() - 1u64].clone())
+            let wanted = plugin_canonical(mut db, segs[segs.len() - 1u64].clone())
             if wanted.len() == 0u64 {
                 return rest_error(404u16, "plugins_api_failed", "Plugin not found.", "")
             }

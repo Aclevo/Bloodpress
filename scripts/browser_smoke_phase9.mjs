@@ -142,8 +142,10 @@ async function main() {
     }
     const formInfo = await evaluate(`(() => { const f = document.querySelector('form[action="update-core.php?action=do-core-reinstall"]'); return f ? {v: f.querySelector('[name="version"]').value, l: f.querySelector('[name="locale"]').value, b: !!f.querySelector('button[name="upgrade"]')} : null; })()`);
     assert(formInfo && formInfo.v === '7.2' && formInfo.l === 'en_US' && formInfo.b, 'reinstall form fields');
-    const reinstall = await evaluate(`fetch('update-core.php?action=do-core-reinstall', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'version=7.2&locale=en_US&upgrade=Re-install+Now'}).then(r => r.text())`);
-    assert(reinstall.includes('Re-install is not available in this phase.'), 'reinstall safe notice');
+    const rn = await evaluate(`document.querySelector('form[action="update-core.php?action=do-core-reinstall"] input[name="_wpnonce"]').value`);
+    assert(!!rn, 'reinstall nonce present');
+    const reinstall = await evaluate(`fetch('update-core.php?action=do-core-reinstall', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'version=7.2&locale=en_US&upgrade=Re-install+Now&_wpnonce=' + encodeURIComponent(document.querySelector('form[action="update-core.php?action=do-core-reinstall"] input[name="_wpnonce"]').value)}).then(r => r.text())`);
+    assert(reinstall.includes('Re-install completed successfully.'), 'reinstall success notice');
 
     // 3. About screen.
     await navigate(`${base}/wp-admin/about.php`);

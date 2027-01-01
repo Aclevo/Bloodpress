@@ -2372,22 +2372,66 @@ pub fn theme_global_css(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fa
 
 // ---------- Phase 7: themes and plugins state ----------
 
-pub fn theme_slugs() -> Vec<str> {
-    ["ipsum", "twentytwentyfive", "twentytwentyfour", "twentytwentythree"].to_vec()
-}
-
-pub fn theme_name(slug: str) -> str {
-    match slug {
-        "ipsum" => "Ipsum"
-        "twentytwentyfive" => "Twenty Twenty-Five"
-        "twentytwentyfour" => "Twenty Twenty-Four"
-        "twentytwentythree" => "Twenty Twenty-Three"
-        _ => "Theme"
+fn m26_opt(mut db: bsqlite.Database, name: str, fallback: str) -> str needs { std.sys.Fs } {
+    match try get_option(mut db, name, fallback.clone()) {
+        .Ok(v) => v,
+        .Err(_) => fallback.clone(),
     }
 }
 
-pub fn theme_is_known(slug: str) -> bool {
-    let slugs = theme_slugs()
+fn m26_csv_add(raw: str, item: str) -> str {
+    for part in raw.split(",") {
+        if part.trim() == item { return raw.clone() }
+    }
+    if raw.trim().len() == 0u64 { return item.clone() }
+    "${raw},${item}"
+}
+
+pub fn site_root_dir(db_path: str) -> str {
+    let last = -1i64
+    for i in 0..db_path.len() {
+        if db_path.byte(i) == 47u8 { last = i.to_i64() }
+    }
+    if last >= 0i64 { db_path[0..last.to_u64()].clone() } else { "." }
+}
+
+pub fn content_base_dir(db_path: str) -> str {
+    "${site_root_dir(db_path.clone())}/wp-content"
+}
+
+pub fn themes_base_dir(db_path: str) -> str {
+    "${content_base_dir(db_path.clone())}/themes"
+}
+
+pub fn plugins_base_dir(db_path: str) -> str {
+    "${content_base_dir(db_path.clone())}/plugins"
+}
+
+pub fn theme_slugs(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = ["ipsum", "twentytwentyfive", "twentytwentyfour", "twentytwentythree"].to_vec()
+    let raw = m26_opt(mut db, "installed_themes", "")
+    for part in raw.split(",") {
+        let slug = part.trim().clone()
+        if slug.len() == 0u64 { continue }
+        let dup = false
+        for i in 0..out.len() {
+            if out[i] == slug { dup = true }
+        }
+        if !dup { out.push(slug) }
+    }
+    out
+}
+
+pub fn theme_name(mut db: bsqlite.Database, slug: str) -> str needs { std.sys.Fs } {
+    if slug == "ipsum" { return "Ipsum" }
+    if slug == "twentytwentyfive" { return "Twenty Twenty-Five" }
+    if slug == "twentytwentyfour" { return "Twenty Twenty-Four" }
+    if slug == "twentytwentythree" { return "Twenty Twenty-Three" }
+    m26_opt(mut db, "theme_name_${slug}", "Theme")
+}
+
+pub fn theme_is_known(mut db: bsqlite.Database, slug: str) -> bool needs { std.sys.Fs } {
+    let slugs = theme_slugs(mut db)
     for i in 0..slugs.len() {
         if slugs[i] == slug { return true }
     }
@@ -2396,35 +2440,58 @@ pub fn theme_is_known(slug: str) -> bool {
 
 pub fn active_theme(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let raw = get_option(mut db, "stylesheet", "ipsum")?
-    if theme_is_known(raw.clone()) { raw } else { "ipsum" }
+    if theme_is_known(mut db, raw.clone()) { raw } else { "ipsum" }
 }
 
 pub fn set_active_theme(mut db: bsqlite.Database, slug: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    if !theme_is_known(slug.clone()) { return false }
+    if !theme_is_known(mut db, slug.clone()) { return false }
     set_option(mut db, "stylesheet", slug.clone())?
     set_option(mut db, "template", slug)?
     true
 }
 
-pub fn plugin_ids() -> Vec<str> {
-    ["akismet/akismet", "hello"].to_vec()
+pub fn plugin_ids(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = ["akismet/akismet", "hello"].to_vec()
+    let raw = m26_opt(mut db, "installed_plugins", "")
+    for part in raw.split(",") {
+        let id = part.trim().clone()
+        if id.len() == 0u64 { continue }
+        let dup = false
+        for i in 0..out.len() {
+            if out[i] == id { dup = true }
+        }
+        if !dup { out.push(id) }
+    }
+    out
 }
 
-pub fn plugin_canonical(name: str) -> str {
+pub fn plugin_canonical(mut db: bsqlite.Database, name: str) -> str needs { std.sys.Fs } {
     if name == "akismet" || name == "akismet.php" || name == "akismet/akismet" { return "akismet/akismet" }
     if name == "hello" || name == "hello.php" || name == "hello-dolly/hello" { return "hello" }
+    let ids = plugin_ids(mut db)
+    for i in 0..ids.len() {
+        if ids[i] == name { return ids[i].clone() }
+    }
+    for i in 0..ids.len() {
+        let id = ids[i].clone()
+        let slash = match try id.find("/") {
+            .Ok(k) => k,
+            .Err(_) => 0u64,
+        }
+        if slash > 0u64 && id[0..slash] == name { return id }
+    }
     ""
 }
 
-pub fn plugin_name(id: str) -> str {
+pub fn plugin_name(mut db: bsqlite.Database, id: str) -> str needs { std.sys.Fs } {
     if id == "akismet/akismet" { return "Akismet Anti-spam: Spam Protection" }
     if id == "hello" { return "Hello Dolly" }
-    "Plugin"
+    m26_opt(mut db, "plugin_name_${id}", id)
 }
 
 pub fn plugin_is_active(mut db: bsqlite.Database, id: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     let raw = get_option(mut db, "active_plugins", "")?
-    let want = plugin_canonical(id.clone())
+    let want = plugin_canonical(mut db, id.clone())
     if want.len() == 0u64 { return false }
     for part in raw.split(",") {
         if part.trim() == want { return true }
@@ -2433,7 +2500,7 @@ pub fn plugin_is_active(mut db: bsqlite.Database, id: str) -> bool needs { std.s
 }
 
 pub fn set_plugin_active(mut db: bsqlite.Database, id: str, active: bool) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
-    let target = plugin_canonical(id)
+    let target = plugin_canonical(mut db, id)
     if target.len() == 0u64 { return false }
     let raw = get_option(mut db, "active_plugins", "")?
     let out: Vec<str> = Vec.new()
@@ -2456,27 +2523,52 @@ pub fn set_plugin_active(mut db: bsqlite.Database, id: str, active: bool) -> boo
     true
 }
 
-pub fn plugin_description(id: str) -> str {
+pub fn plugin_description(mut db: bsqlite.Database, id: str) -> str needs { std.sys.Fs } {
     if id == "akismet/akismet" { return "Akismet Anti-spam: Spam Protection checks comments and form submissions for spam." }
     if id == "hello" { return "Hello Dolly shows a random line from a song in the admin dashboard." }
-    ""
+    m26_opt(mut db, "plugin_description_${id}", "")
 }
 
-pub fn plugin_version(id: str) -> str {
+pub fn plugin_version(mut db: bsqlite.Database, id: str) -> str needs { std.sys.Fs } {
     if id == "akismet/akismet" { return "5.3.2" }
     if id == "hello" { return "1.7.2" }
-    "1.0.0"
+    m26_opt(mut db, "plugin_version_${id}", "1.0.0")
 }
 
-pub fn plugin_author(id: str) -> str {
+pub fn plugin_author(mut db: bsqlite.Database, id: str) -> str needs { std.sys.Fs } {
     if id == "akismet/akismet" { return "Automattic" }
     if id == "hello" { return "Matt Mullenweg" }
-    ""
+    m26_opt(mut db, "plugin_author_${id}", "")
 }
 
-pub fn plugin_files(id: str) -> Vec<str> {
+pub fn plugin_files(mut db: bsqlite.Database, id: str) -> Vec<str> needs { std.sys.Fs } {
     if id == "akismet/akismet" { return ["akismet.php", "class.akismet.php", "class.akismet-admin.php"].to_vec() }
-    ["hello.php"].to_vec()
+    if id == "hello" { return ["hello.php"].to_vec() }
+    let raw = m26_opt(mut db, "plugin_files_${id}", "")
+    let out: Vec<str> = Vec.new()
+    for part in raw.split("|") {
+        let f = part.trim().clone()
+        if f.len() > 0u64 { out.push(f) }
+    }
+    out
+}
+
+pub fn register_installed_theme(mut db: bsqlite.Database, slug: str, name: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let old = get_option(mut db, "installed_themes", "")?
+    set_option(mut db, "installed_themes", m26_csv_add(old, slug.clone()))?
+    set_option(mut db, "theme_name_${slug}", name)?
+    ()
+}
+
+pub fn register_installed_plugin(mut db: bsqlite.Database, id: str, name: str, version: str, author: str, desc: str, files: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let old = get_option(mut db, "installed_plugins", "")?
+    set_option(mut db, "installed_plugins", m26_csv_add(old, id.clone()))?
+    set_option(mut db, "plugin_name_${id}", name)?
+    set_option(mut db, "plugin_version_${id}", version)?
+    set_option(mut db, "plugin_author_${id}", author)?
+    set_option(mut db, "plugin_description_${id}", desc)?
+    set_option(mut db, "plugin_files_${id}", files)?
+    ()
 }
 
 

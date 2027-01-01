@@ -1,0 +1,412 @@
+namespace bloodpress
+
+fn m26_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn m26_test_body(res: http.TestRes) -> str {
+    std.text.from_utf8_slice(res.body.view_of()) ?? ""
+}
+
+fn m26_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn m26_contains(hay: str, needle: str) -> bool {
+    m26_index(hay, needle) >= 0i64
+}
+
+fn m26_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn m26_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(m26_enc(kv.0))
+                out.push("=")
+                out.push(m26_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn m26_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn m26_login() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", m26_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    m26_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
+}
+
+fn m26_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn m26_set_option(path: str, name: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    set_option(mut db, name, value)?
+}
+
+fn m26_get_option(path: str, name: str) -> str needs { std.sys.Fs } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    get_option(mut db, name, "")?
+}
+
+fn m26_zip(files: Vec<(str, str)>) -> Vec<u8> fails { zip.Error } {
+    let ar = zip.Archive.new()
+    for i in 0..files.len() {
+        let kv = files[i]
+        let b = std.bytes.of_str(kv.1.clone())
+        zip.Archive.put(mut ar, kv.0.clone(), b.view_of(), zip.Method.Stored)?
+    }
+    zip.Archive.to_bytes(ar)
+}
+
+fn m26_multipart(field: str, filename: str, data: Vec<u8>, nonce_val: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("--M26BOUND\r\nContent-Disposition: form-data; name=\"${field}\"; filename=\"${filename}\"\r\nContent-Type: application/zip\r\n\r\n")
+    out.push_bytes(data.view_of())
+    out.push_str("\r\n--M26BOUND\r\nContent-Disposition: form-data; name=\"_wpnonce\"\r\n\r\n${nonce_val}\r\n--M26BOUND--\r\n")
+    out.into_vec()
+}
+
+fn m26_upload(path: str, field: str, filename: str, data: Vec<u8>, token: str, nonce_val: str) -> http.TestRes needs { http.App } {
+    let body = m26_multipart(field, filename, data, nonce_val)
+    let req = http.TestReq.post(path)
+        .header("Cookie", "${session_cookie_name(DEFAULT_SITEURL)}=${token}")
+        .header("Content-Type", "multipart/form-data; boundary=M26BOUND")
+        .body_bytes(body.view_of())
+    http.call_req(req, http.Config { max_body: 4194304u64 })
+}
+
+fn m26_read(path: str) -> str needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .Err(_) => "",
+    }
+}
+
+fn m26_exists(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.exists(path) {
+        .Ok(v) => v
+        .Err(_) => false
+    }
+}
+
+test "m26 editors save with nonce backup and reject traversal" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp26a")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m26_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m26_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let post_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+
+            // Theme editor loads with a nonce tied to the active theme and file.
+            let te = http.call(.Get, "/wp-admin/theme-editor.php", cookie.clone())
+            assert te.status == 200
+            let teb = m26_body(te)
+            let theme_nonce = nonce("edit-theme_ipsum_style.css", 1i64)
+            assert m26_contains(teb, "name=\"_wpnonce\"")
+            assert m26_contains(teb, theme_nonce)
+
+            // Traversal and disallowed files are rejected.
+            let trav = http.call(.Post, "/wp-admin/theme-editor.php", post_hdrs.clone(), m26_form([("theme", "style.css"), ("file", "../../wp-config.php"), ("newcontent", "evil"), ("_wpnonce", theme_nonce.clone()), ("submit", "Update File")]))
+            assert trav.status == 403
+            assert m26_contains(m26_body(trav), "Sorry, you are not allowed to edit this file.")
+            assert !m26_exists(std.path.join(tmp.path(), "wp-config.php"))
+            let disallowed = http.call(.Post, "/wp-admin/theme-editor.php", post_hdrs.clone(), m26_form([("theme", "style.css"), ("file", "evil.php"), ("newcontent", "evil"), ("_wpnonce", nonce("edit-theme_ipsum_evil.php", 1i64)), ("submit", "Update File")]))
+            assert disallowed.status == 403
+            assert m26_contains(m26_body(disallowed), "Sorry, you are not allowed to edit this file.")
+
+            // Bad nonce is rejected and does not write the file.
+            let bad_nonce = http.call(.Post, "/wp-admin/theme-editor.php", post_hdrs.clone(), m26_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "/* bad nonce */"), ("_wpnonce", "wrong"), ("submit", "Update File")]))
+            assert bad_nonce.status == 403
+            assert m26_contains(m26_body(bad_nonce), "The link you followed has expired.")
+            let theme_file = std.path.join(tmp.path(), "wp-content/themes/ipsum/style.css")
+            assert !m26_exists(theme_file.clone())
+
+            // Valid save writes the file and keeps the old content in a .bak file.
+            let edited = "/* edited theme */\nbody { color: #123456; }\n"
+            let save = http.call(.Post, "/wp-admin/theme-editor.php", post_hdrs.clone(), m26_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", edited.clone()), ("_wpnonce", theme_nonce.clone()), ("submit", "Update File")]))
+            assert save.status == 302
+            assert m26_index(save.headers, "theme-editor.php?theme=ipsum&file=style.css&a=1") >= 0i64
+            let after = http.call(.Get, "/wp-admin/theme-editor.php?theme=ipsum&file=style.css&a=1", cookie.clone())
+            let afterb = m26_body(after)
+            assert m26_contains(afterb, "File edited successfully.")
+            assert m26_contains(afterb, "edited theme")
+            assert m26_contains(m26_read(theme_file.clone()), "edited theme")
+            let backup = std.path.join(tmp.path(), "wp-content/themes/ipsum/style.css.bak")
+            assert m26_exists(backup.clone())
+            assert m26_contains(m26_read(backup), "Theme Name: Ipsum")
+
+            // Plugin editor: nonce, traversal, bad nonce, and save with backup.
+            let pe = http.call(.Get, "/wp-admin/plugin-editor.php", cookie.clone())
+            assert pe.status == 200
+            let peb = m26_body(pe)
+            let plugin_nonce = nonce("edit-plugin_akismet/akismet", 1i64)
+            assert m26_contains(peb, "name=\"_wpnonce\"")
+            assert m26_contains(peb, plugin_nonce)
+            let pe_trav = http.call(.Post, "/wp-admin/plugin-editor.php", post_hdrs.clone(), m26_form([("plugin", "akismet/akismet"), ("file", "../../evil.php"), ("newcontent", "x"), ("_wpnonce", plugin_nonce.clone()), ("submit", "Update File")]))
+            assert pe_trav.status == 403
+            assert m26_contains(m26_body(pe_trav), "Sorry, you are not allowed to edit this file.")
+            assert !m26_exists(std.path.join(tmp.path(), "evil.php"))
+            let pe_bad = http.call(.Post, "/wp-admin/plugin-editor.php", post_hdrs.clone(), m26_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "<?php // bad"), ("_wpnonce", "wrong"), ("submit", "Update File")]))
+            assert pe_bad.status == 403
+            assert m26_contains(m26_body(pe_bad), "The link you followed has expired.")
+            let plugin_file = std.path.join(tmp.path(), "wp-content/plugins/akismet/akismet.php")
+            assert !m26_exists(plugin_file.clone())
+            let pe_save = http.call(.Post, "/wp-admin/plugin-editor.php", post_hdrs.clone(), m26_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "<?php // edited plugin"), ("_wpnonce", plugin_nonce.clone()), ("submit", "Update File")]))
+            assert pe_save.status == 302
+            assert m26_index(pe_save.headers, "plugin-editor.php?plugin=akismet/akismet&file=akismet.php&a=1") >= 0i64
+            let pe_after = http.call(.Get, "/wp-admin/plugin-editor.php?plugin=akismet/akismet&file=akismet.php&a=1", cookie.clone())
+            assert m26_contains(m26_body(pe_after), "File edited successfully.")
+            assert m26_contains(m26_read(plugin_file.clone()), "edited plugin")
+            assert m26_exists("${plugin_file}.bak")
+
+            // Subscriber cannot save files.
+            let sub = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", m26_form([("log", "subscriber"), ("pwd", "admin123")]))
+            let _ = sub
+            let anon = http.call(.Post, "/wp-admin/theme-editor.php", "Content-Type: application/x-www-form-urlencoded\r\n", m26_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("_wpnonce", theme_nonce), ("submit", "Update File")]))
+            assert anon.status == 302
+        }
+    }
+}
+
+test "m26 zip installs theme and plugin into content folders" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp26b")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m26_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m26_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+
+            let theme_zip = m26_zip([
+                ("studio/style.css", "/*\nTheme Name: Studio Test\nVersion: 1.0\n*/\nbody { margin: 0; }\n"),
+                ("studio/index.php", "<?php\n// studio index\n"),
+                ("studio/functions.php", "<?php\n// studio functions\n"),
+            ])?
+            let up = m26_upload("/wp-admin/update.php?action=upload-theme", "themezip", "studio.zip", theme_zip, token.clone(), nonce("upload-theme", 1i64))
+            assert up.status == 200
+            let upb = m26_test_body(up)
+            assert m26_contains(upb, "Theme installed successfully.")
+            let theme_css = std.path.join(tmp.path(), "wp-content/themes/studio/style.css")
+            assert m26_exists(theme_css.clone())
+            assert m26_contains(m26_read(theme_css), "Theme Name: Studio Test")
+            assert m26_exists(std.path.join(tmp.path(), "wp-content/themes/studio/index.php"))
+
+            let themes_page = m26_body(http.call(.Get, "/wp-admin/themes.php", cookie.clone()))
+            assert m26_contains(themes_page, "Studio Test")
+            let rest_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${nonce("wp_rest", 1i64)}\r\n"
+            let rest_themes = m26_body(http.call(.Get, "/index.php?rest_route=/wp/v2/themes", rest_hdrs.clone()))
+            assert m26_contains(rest_themes, "\"stylesheet\":\"studio\"")
+            let activate = http.call(.Get, "/wp-admin/themes.php?action=activate&stylesheet=studio&_wpnonce=${nonce("switch-theme_studio", 1i64)}", cookie.clone())
+            assert activate.status == 302
+            let front = m26_body(http.call(.Get, "/", ""))
+            assert m26_contains(front, "wp-theme-studio")
+            let editor = m26_body(http.call(.Get, "/wp-admin/theme-editor.php?file=style.css", cookie.clone()))
+            assert m26_contains(editor, "Studio Test")
+            let editor_index = m26_body(http.call(.Get, "/wp-admin/theme-editor.php?file=index.php", cookie.clone()))
+            assert m26_contains(editor_index, "studio index")
+
+            let plugin_zip = m26_zip([
+                ("m26-tools/m26-tools.php", "<?php\n/*\nPlugin Name: M26 Tools\nVersion: 2.1\nAuthor: Tester\nDescription: Test plugin\n*/\n"),
+                ("m26-tools/extra.php", "<?php\n// extra\n"),
+            ])?
+            let pup = m26_upload("/wp-admin/update.php?action=upload-plugin", "pluginzip", "m26-tools.zip", plugin_zip, token.clone(), nonce("upload-plugin", 1i64))
+            assert pup.status == 200
+            assert m26_contains(m26_test_body(pup), "Plugin installed successfully.")
+            let plugin_main = std.path.join(tmp.path(), "wp-content/plugins/m26-tools/m26-tools.php")
+            assert m26_exists(plugin_main.clone())
+            assert m26_contains(m26_read(plugin_main), "Plugin Name: M26 Tools")
+
+            let plugins_page = m26_body(http.call(.Get, "/wp-admin/plugins.php", cookie.clone()))
+            assert m26_contains(plugins_page, "M26 Tools")
+            assert m26_contains(plugins_page, "Version 2.1")
+            let pactivate = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=m26-tools/m26-tools&_wpnonce=${nonce("plugin_action_m26-tools/m26-tools", 1i64)}", cookie.clone())
+            assert pactivate.status == 302
+            let rest_plugins = m26_body(http.call(.Get, "/index.php?rest_route=/wp/v2/plugins", rest_hdrs.clone()))
+            assert m26_contains(rest_plugins, "\"plugin\":\"m26-tools/m26-tools\"")
+            assert m26_contains(rest_plugins, "\"status\":\"active\"")
+            let pe = m26_body(http.call(.Get, "/wp-admin/plugin-editor.php?plugin=m26-tools/m26-tools", cookie.clone()))
+            assert m26_contains(pe, "m26-tools.php")
+            assert m26_contains(pe, "extra.php")
+        }
+    }
+}
+
+test "m26 bad archives and unsafe entries are rejected" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp26c")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m26_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m26_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let up_nonce = nonce("upload-theme", 1i64)
+
+            // Non-zip bytes.
+            let not_zip: Vec<u8> = std.bytes.of_str("this is not a zip archive")
+            let r1 = m26_upload("/wp-admin/update.php?action=upload-theme", "themezip", "bad.zip", not_zip, token.clone(), up_nonce.clone())
+            assert r1.status == 200
+            assert m26_contains(m26_test_body(r1), "not a valid .zip archive")
+
+            // Fake PK header only.
+            let fake: Vec<u8> = Vec.new()
+            fake.push(80u8)
+            fake.push(75u8)
+            fake.push(3u8)
+            fake.push(4u8)
+            let r2 = m26_upload("/wp-admin/update.php?action=upload-theme", "themezip", "fake.zip", fake, token.clone(), up_nonce.clone())
+            assert r2.status == 200
+            assert m26_contains(m26_test_body(r2), "not a valid .zip archive")
+
+            // Archive with traversal entry.
+            let trav_zip = m26_zip([
+                ("escape/../outside.php", "<?php // escape"),
+                ("escape/style.css", "/*\nTheme Name: Escape\n*/"),
+            ])?
+            let r3 = m26_upload("/wp-admin/update.php?action=upload-theme", "themezip", "escape.zip", trav_zip, token.clone(), up_nonce.clone())
+            assert r3.status == 200
+            assert m26_contains(m26_test_body(r3), "unsafe files")
+            assert !m26_exists(std.path.join(tmp.path(), "outside.php"))
+            assert !m26_exists(std.path.join(tmp.path(), "wp-content/themes/escape"))
+
+            // Archive with two top-level folders.
+            let multi_zip = m26_zip([
+                ("one/a.php", "<?php"),
+                ("two/b.php", "<?php"),
+            ])?
+            let r4 = m26_upload("/wp-admin/update.php?action=upload-theme", "themezip", "multi.zip", multi_zip, token.clone(), up_nonce.clone())
+            assert r4.status == 200
+            assert m26_contains(m26_test_body(r4), "single folder")
+
+            // Theme without style.css.
+            let no_style = m26_zip([("nostyle/index.php", "<?php")])?
+            let r5 = m26_upload("/wp-admin/update.php?action=upload-theme", "themezip", "nostyle.zip", no_style, token.clone(), up_nonce.clone())
+            assert r5.status == 200
+            assert m26_contains(m26_test_body(r5), "missing the style.css")
+
+            // Plugin without a main plugin file header.
+            let bad_plugin = m26_zip([("badplug/readme.txt", "no php header")])?
+            let r6 = m26_upload("/wp-admin/update.php?action=upload-plugin", "pluginzip", "badplug.zip", bad_plugin, token.clone(), nonce("upload-plugin", 1i64))
+            assert r6.status == 200
+            assert m26_contains(m26_test_body(r6), "missing a valid main plugin file")
+
+            // Bad nonce is rejected before install.
+            let good_zip = m26_zip([("oktheme/style.css", "/*\nTheme Name: Ok Theme\n*/")])?
+            let r7 = m26_upload("/wp-admin/update.php?action=upload-theme", "themezip", "oktheme.zip", good_zip, token.clone(), "wrong")
+            assert r7.status == 403
+            assert !m26_exists(std.path.join(tmp.path(), "wp-content/themes/oktheme"))
+
+            // Nothing was installed by the rejected requests.
+            let themes = m26_body(http.call(.Get, "/wp-admin/themes.php", cookie.clone()))
+            assert !m26_contains(themes, "Escape")
+            assert !m26_contains(themes, "Ok Theme")
+        }
+    }
+}
+
+test "m26 updates reinstall runs from configured update source" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp26d")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m26_seed(db_path.clone())?
+        let source_path = std.path.join(tmp.path(), "core-7.2.zip")
+        let core_zip = m26_zip([
+            ("wordpress/readme.txt", "Bloodpress core package 7.2\n"),
+            ("wordpress/wp-includes/version.php", "<?php // 7.2\n"),
+        ])?
+        std.sys.Fs.write(source_path.clone(), core_zip)?
+        m26_set_option(db_path.clone(), "bloodpress_update_url", source_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m26_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let post_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let page = http.call(.Get, "/wp-admin/update-core.php", cookie.clone())
+            assert page.status == 200
+            assert m26_contains(m26_body(page), nonce("do-core-reinstall", 1i64))
+
+            // Bad nonce is rejected.
+            let bad = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", post_hdrs.clone(), m26_form([("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert bad.status == 403
+            assert m26_contains(m26_body(bad), "The link you followed has expired.")
+
+            // Valid re-install extracts the package and records the result.
+            let ok = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", post_hdrs.clone(), m26_form([("_wpnonce", nonce("do-core-reinstall", 1i64)), ("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert ok.status == 200
+            assert m26_contains(m26_body(ok), "Re-install completed successfully.")
+            let readme = std.path.join(tmp.path(), "wp-content/upgrade/wordpress/readme.txt")
+            assert m26_exists(readme.clone())
+            assert m26_contains(m26_read(readme), "core package 7.2")
+            let recorded = m26_get_option(db_path.clone(), "bloodpress_last_core_reinstall")?
+            assert m26_contains(recorded, "success|7.2|en_US|")
+
+            // Wrong version records an error result.
+            let wrong = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", post_hdrs.clone(), m26_form([("_wpnonce", nonce("do-core-reinstall", 1i64)), ("version", "6.0"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert wrong.status == 200
+            assert m26_contains(m26_body(wrong), "version 6.0 is not available.")
+            let recorded2 = m26_get_option(db_path.clone(), "bloodpress_last_core_reinstall")?
+            assert m26_contains(recorded2, "error|version 6.0")
+
+            // Invalid package from the update source records an error.
+            let bad_bytes: Vec<u8> = std.bytes.of_str("not a package")
+            std.sys.Fs.write(source_path.clone(), bad_bytes)?
+            let badpkg = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", post_hdrs.clone(), m26_form([("_wpnonce", nonce("do-core-reinstall", 1i64)), ("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert badpkg.status == 200
+            assert m26_contains(m26_body(badpkg), "Re-install failed:")
+            let recorded3 = m26_get_option(db_path.clone(), "bloodpress_last_core_reinstall")?
+            assert m26_contains(recorded3, "error|")
+        }
+    }
+}

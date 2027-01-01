@@ -6,13 +6,20 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/.blood/bin:$PATH"
 
 SMOKE_PORT="${SMOKE_PORT:-8102}"
-DB="${DB:-/tmp/bloodpress_smoke_phase9.db}"
+SCRATCH="$(mktemp -d /tmp/bloodpress_smoke_phase9.XXXXXX)"
+DB="${DB:-$SCRATCH/site.db}"
 rm -f "$DB"
 
 blood run -- reset "$DB" >&2
+python3 - "$SCRATCH/core-7.2.zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('wordpress/readme.txt', 'Bloodpress core smoke package\n')
+PY
+sqlite3 "$DB" "INSERT INTO options(name, value) VALUES('bloodpress_update_url', '$SCRATCH/core-7.2.zip') ON CONFLICT(name) DO UPDATE SET value = excluded.value;"
 blood run -- serve "$DB" "$SMOKE_PORT" >/tmp/bloodpress_smoke_phase9_server.log 2>&1 &
 SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -rf "$SCRATCH"' EXIT
 
 for _ in $(seq 1 60); do
   if curl -fsS -o /dev/null "http://127.0.0.1:$SMOKE_PORT/"; then

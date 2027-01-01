@@ -3785,18 +3785,18 @@ pub fn site_editor_js() -> str {
 
 // ---------- Phase 7: Appearance, themes and plugins ----------
 
-pub fn render_themes(site: str, user: User, active: str, notice: str, query: str) -> str {
+pub fn render_themes(site: str, user: User, mut db: bsqlite.Database, active: str, notice: str, query: str) -> str needs { std.sys.Fs } {
     let notice_html = if notice.len() > 0u64 {
         "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
     } else { "" }
     let q = std.text.ascii_lower_str(query)
     let cards: str = ""
     let shown = 0i64
-    let active_name = theme_name(active.clone())
-    let slugs = theme_slugs()
+    let active_name = theme_name(mut db, active.clone())
+    let slugs = theme_slugs(mut db)
     for i in 0..slugs.len() {
         let slug = slugs[i].clone()
-        let name = theme_name(slug.clone())
+        let name = theme_name(mut db, slug.clone())
         let hay = std.text.ascii_lower_str(name.clone())
         if q.len() == 0u64 || hay.contains(q) {
             shown = shown + 1i64
@@ -3839,7 +3839,10 @@ pub fn render_themes(site: str, user: User, active: str, notice: str, query: str
     admin_shell(site, "Themes", user, "themes", content, 0i64)
 }
 
-pub fn render_theme_install(site: str, user: User, query: str, error: str) -> str {
+pub fn render_theme_install(site: str, user: User, query: str, notice: str, error: str) -> str {
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
     let error_html = if error.len() > 0u64 {
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
     } else { "" }
@@ -3864,6 +3867,7 @@ pub fn render_theme_install(site: str, user: User, query: str, error: str) -> st
     }
     let content = """
     <h1>Add Themes</h1>
+    ${notice_html}
     ${error_html}
     <ul class="subsubsub" style="list-style:none;display:flex;gap:12px;padding:0;">
       <li><a class="current" href="/wp-admin/theme-install.php?browse=popular">Popular</a></li>
@@ -3880,6 +3884,7 @@ pub fn render_theme_install(site: str, user: User, query: str, error: str) -> st
     <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;margin-top:16px;">
       <h2>Upload Theme</h2>
       <form method="post" action="/wp-admin/update.php?action=upload-theme" enctype="multipart/form-data">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("upload-theme", user.id))}">
         <p><label for="themezip">If you have a theme in a .zip format, you may install or update it by uploading it here.</label></p>
         <p><input type="file" name="themezip" id="themezip"></p>
         <p><input type="submit" name="install-theme-submit" id="install-theme-submit" class="button" value="Install Now"></p>
@@ -3889,11 +3894,11 @@ pub fn render_theme_install(site: str, user: User, query: str, error: str) -> st
     admin_shell(site, "Add Themes", user, "theme-install", content, 0i64)
 }
 
-pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, query: str, notice: str) -> str {
+pub fn render_plugins(site: str, user: User, mut db: bsqlite.Database, active_ids: Vec<str>, filter: str, query: str, notice: str) -> str needs { std.sys.Fs } {
     let notice_html = if notice.len() > 0u64 {
         "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
     } else { "" }
-    let ids = plugin_ids()
+    let ids = plugin_ids(mut db)
     let total = ids.len().to_i64()
     let active_count = active_ids.len().to_i64()
     let inactive_count = total - active_count
@@ -3910,9 +3915,9 @@ pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, 
         if filter == "inactive" && is_active { show = false }
         if filter == "recently_activated" && id != "hello" { show = false }
         if filter == "search" && q.len() == 0u64 { show = false }
-        let name = plugin_name(id.clone())
+        let name = plugin_name(mut db, id.clone())
         if q.len() > 0u64 {
-            let hay = std.text.ascii_lower_str("${name} ${plugin_description(id.clone())}")
+            let hay = std.text.ascii_lower_str("${name} ${plugin_description(mut db, id.clone())}")
             if !hay.contains(q) { show = false }
         }
         if !show { continue }
@@ -3928,11 +3933,11 @@ pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, 
         <tr class="plugin-row" data-plugin="${id}" data-status="${if is_active { "active" } else { "inactive" }}">
           <td><input type="checkbox" name="checked[]" value="${id}"></td>
           <td><strong class="plugin-name">${esc(name)}</strong>
-            <div class="plugin-meta">Version ${plugin_version(id.clone())} | By ${esc(plugin_author(id.clone()))} | <span class="plugin-status">${status_label}</span></div>
+            <div class="plugin-meta">Version ${plugin_version(mut db, id.clone())} | By ${esc(plugin_author(mut db, id.clone()))} | <span class="plugin-status">${status_label}</span></div>
             <div class="row-actions"><a href="${action_href}">${action_label}</a> | <a href="#details-${id}">Show more details</a></div>
-            <div class="plugin-details" id="details-${id}">${esc(plugin_description(id.clone()))}</div>
+            <div class="plugin-details" id="details-${id}">${esc(plugin_description(mut db, id.clone()))}</div>
           </td>
-          <td>${esc(plugin_description(id.clone()))}</td>
+          <td>${esc(plugin_description(mut db, id.clone()))}</td>
           <td>Auto-updates Disabled</td>
         </tr>
         """)
@@ -3972,7 +3977,10 @@ pub fn render_plugins(site: str, user: User, active_ids: Vec<str>, filter: str, 
     admin_shell(site, "Plugins", user, "plugins", content, 0i64)
 }
 
-pub fn render_plugin_install(site: str, user: User, query: str, error: str) -> str {
+pub fn render_plugin_install(site: str, user: User, query: str, notice: str, error: str) -> str {
+    let notice_html = if notice.len() > 0u64 {
+        "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
+    } else { "" }
     let error_html = if error.len() > 0u64 {
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
     } else { "" }
@@ -3996,6 +4004,7 @@ pub fn render_plugin_install(site: str, user: User, query: str, error: str) -> s
     }
     let content = """
     <h1>Add Plugins</h1>
+    ${notice_html}
     ${error_html}
     <ul class="subsubsub" style="list-style:none;display:flex;gap:12px;padding:0;">
       <li><a class="current" href="/wp-admin/plugin-install.php?tab=featured">Featured</a></li>
@@ -4013,6 +4022,7 @@ pub fn render_plugin_install(site: str, user: User, query: str, error: str) -> s
     <div class="card" style="background:#fff;border:1px solid #dcdcde;padding:14px;border-radius:6px;margin-top:16px;">
       <h2>Upload Plugin</h2>
       <form method="post" action="/wp-admin/update.php?action=upload-plugin" enctype="multipart/form-data">
+        <input type="hidden" name="_wpnonce" value="${esc(nonce("upload-plugin", user.id))}">
         <input type="hidden" name="tab" value="upload">
         <p><label for="pluginzip">If you have a plugin in a .zip format, you may install or update it by uploading it here.</label></p>
         <p><input type="file" name="pluginzip" id="pluginzip"></p>
@@ -4047,7 +4057,7 @@ pub fn render_wp_error(message: str) -> str {
     """
 }
 
-pub fn render_theme_editor(site: str, user: User, active_name: str, active_status: str, selected: str, file_content: str, notice: str, error: str) -> str {
+pub fn render_theme_editor(site: str, user: User, active_name: str, active_status: str, selected: str, file_content: str, nonce_v: str, notice: str, error: str) -> str {
     let msg = ""
     if error.len() > 0u64 {
         msg = "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
@@ -4072,6 +4082,7 @@ pub fn render_theme_editor(site: str, user: User, active_name: str, active_statu
       <label for="theme">Select file to edit</label>
       <select name="theme" id="theme">${opts}</select>
       <input type="hidden" name="file" value="${esc(selected)}">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
       <p><textarea name="newcontent" id="newcontent" rows="18" style="width:100%;font-family:monospace;">${esc(file_content)}</textarea></p>
       <p><input type="submit" name="submit" id="submit" class="button" value="Update File"></p>
     </form>
@@ -4079,22 +4090,22 @@ pub fn render_theme_editor(site: str, user: User, active_name: str, active_statu
     admin_shell(site, "Edit Themes", user, "theme-editor", content, 0i64)
 }
 
-pub fn render_plugin_editor(site: str, user: User, plugin_id: str, plugin_label: str, plugin_status: str, selected_file: str, file_content: str, notice: str, error: str) -> str {
+pub fn render_plugin_editor(site: str, user: User, mut db: bsqlite.Database, plugin_id: str, plugin_label: str, plugin_status: str, selected_file: str, file_content: str, nonce_v: str, notice: str, error: str) -> str needs { std.sys.Fs } {
     let msg = ""
     if error.len() > 0u64 {
         msg = "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}</p></div>"
     } else if notice.len() > 0u64 {
         msg = "<div class=\"notice notice-success\"><p>${esc(notice)}</p></div>"
     }
-    let ids = plugin_ids()
+    let ids = plugin_ids(mut db)
     let popts = ""
     for i in 0..ids.len() {
         let id = ids[i].clone()
-        let name = plugin_name(id.clone())
+        let name = plugin_name(mut db, id.clone())
         let sel = if id == plugin_id { " selected" } else { "" }
         popts.push("<option value=\"${id}\"${sel}>${esc(name)}</option>")
     }
-    let files = plugin_files(plugin_id.clone())
+    let files = plugin_files(mut db, plugin_id.clone())
     let fopts = ""
     for i in 0..files.len() {
         let f = files[i].clone()
@@ -4112,6 +4123,7 @@ pub fn render_plugin_editor(site: str, user: User, plugin_id: str, plugin_label:
       <label for="file">Select file to edit</label>
       <select id="file" name="file_select">${fopts}</select>
       <input type="hidden" name="file" value="${esc(selected_file)}">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce_v)}">
       <p><strong>Documentation:</strong></p>
       <ul class="docs-list"><li><a href="#plugin-docs">Plugin Documentation</a></li><li><a href="#developer-docs">Developer Documentation</a></li></ul>
       <p><textarea name="newcontent" id="newcontent" rows="18" style="width:100%;font-family:monospace;">${esc(file_content)}</textarea></p>
@@ -4633,6 +4645,7 @@ pub fn render_updates(site: str, user: User, notice: str) -> str {
     </tbody></table>
     <h2>Re-install version 7.2</h2>
     <form method="post" action="update-core.php?action=do-core-reinstall">
+      <input type="hidden" name="_wpnonce" value="${esc(nonce("do-core-reinstall", user.id))}">
       <input type="hidden" name="version" value="7.2">
       <input type="hidden" name="locale" value="en_US">
       <p><button type="submit" name="upgrade" class="button">Re-install Now</button></p>

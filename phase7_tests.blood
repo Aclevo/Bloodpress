@@ -86,11 +86,11 @@ fn p7_contains(hay: str, needle: str) -> bool {
     p7_index(hay, needle) >= 0i64
 }
 
-fn p7_multipart(field: str, filename: str, data: Vec<u8>) -> Vec<u8> {
+fn p7_multipart(field: str, filename: str, data: Vec<u8>, nonce_val: str) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     out.push_str("--BP7BOUND\r\nContent-Disposition: form-data; name=\"${field}\"; filename=\"${filename}\"\r\nContent-Type: application/zip\r\n\r\n")
     out.push_bytes(data.view_of())
-    out.push_str("\r\n--BP7BOUND--\r\n")
+    out.push_str("\r\n--BP7BOUND\r\nContent-Disposition: form-data; name=\"_wpnonce\"\r\n\r\n${nonce_val}\r\n--BP7BOUND--\r\n")
     out.into_vec()
 }
 
@@ -106,7 +106,8 @@ fn p7_upload(path: str, field: str, filename: str, token: str) -> http.TestRes n
     data.push(4u8)
     data.push(20u8)
     data.push(0u8)
-    let body = p7_multipart(field, filename, data)
+    let nv = if path.contains("upload-theme") { nonce("upload-theme", 1i64) } else { nonce("upload-plugin", 1i64) }
+    let body = p7_multipart(field, filename, data, nv)
     let req = http.TestReq.post(path)
         .header("Cookie", "${session_cookie_name(DEFAULT_SITEURL)}=${token}")
         .header("Content-Type", "multipart/form-data; boundary=BP7BOUND")
@@ -184,9 +185,9 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let bad_theme2 = p7_upload("/wp-admin/update.php?action=upload-theme", "themezip", "evil.php", token.clone())
             assert bad_theme2.status == 200
             assert p7_contains(p7_test_body(bad_theme2), "safe .zip")
-            let guarded_theme = p7_upload("/wp-admin/update.php?action=upload-theme", "themezip", "good-theme.zip", token.clone())
-            assert guarded_theme.status == 200
-            assert p7_contains(p7_test_body(guarded_theme), "not available in this phase")
+            let invalid_theme = p7_upload("/wp-admin/update.php?action=upload-theme", "themezip", "good-theme.zip", token.clone())
+            assert invalid_theme.status == 200
+            assert p7_contains(p7_test_body(invalid_theme), "not a valid .zip archive")
 
             // Plugins list, filters, activation and REST status.
             let pl = http.call(.Get, "/wp-admin/plugins.php", cookie.clone())
@@ -261,9 +262,9 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let bad_plugin = p7_upload("/wp-admin/update.php?action=upload-plugin", "pluginzip", "../evil.zip", token.clone())
             assert bad_plugin.status == 200
             assert p7_contains(p7_test_body(bad_plugin), "safe .zip")
-            let guarded_plugin = p7_upload("/wp-admin/update.php?action=upload-plugin", "pluginzip", "good-plugin.zip", token.clone())
-            assert guarded_plugin.status == 200
-            assert p7_contains(p7_test_body(guarded_plugin), "not available in this phase")
+            let invalid_plugin = p7_upload("/wp-admin/update.php?action=upload-plugin", "pluginzip", "good-plugin.zip", token.clone())
+            assert invalid_plugin.status == 200
+            assert p7_contains(p7_test_body(invalid_plugin), "not a valid .zip archive")
 
             // Fonts screen.
             let fonts = http.call(.Get, "/wp-admin/font-library.php?p=%2Ffont-list", cookie.clone())
@@ -303,11 +304,16 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let te_trav = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "../../wp-config.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert te_trav.status == 403
             assert p7_contains(p7_body(te_trav), "Bloodpress › Error")
-            let te_save = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("submit", "Update File")]))
-            assert te_save.status == 403
-            assert p7_contains(p7_body(te_save), "File saving is disabled")
+            let te_bad_nonce = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("_wpnonce", "bogus"), ("submit", "Update File")]))
+            assert te_bad_nonce.status == 403
+            assert p7_contains(p7_body(te_bad_nonce), "expired")
+            let te_save = http.call(.Post, "/wp-admin/theme-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", "x"), ("_wpnonce", nonce("edit-theme_ipsum_style.css", 1i64)), ("submit", "Update File")]))
+            assert te_save.status == 302
+            assert p7_index(te_save.headers, "theme-editor.php?theme=ipsum&file=style.css&a=1") >= 0i64
+            let te_after = p7_body(http.call(.Get, "/wp-admin/theme-editor.php?theme=ipsum&file=style.css&a=1", cookie.clone()))
+            assert p7_contains(te_after, "File edited successfully.")
 
-            // Plugin File Editor screen, docs, warnings and blocked writes.
+            // Plugin File Editor screen, docs, warnings and saves.
             let pe = http.call(.Get, "/wp-admin/plugin-editor.php", cookie.clone())
             assert pe.status == 200
             let peb = p7_body(pe)
@@ -323,9 +329,14 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             let pe_trav = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "../../evil.php"), ("newcontent", "x"), ("submit", "Update File")]))
             assert pe_trav.status == 403
             assert p7_contains(p7_body(pe_trav), "Bloodpress › Error")
-            let pe_save = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "x"), ("submit", "Update File")]))
-            assert pe_save.status == 403
-            assert p7_contains(p7_body(pe_save), "File saving is disabled")
+            let pe_bad_nonce = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "x"), ("_wpnonce", "bogus"), ("submit", "Update File")]))
+            assert pe_bad_nonce.status == 403
+            assert p7_contains(p7_body(pe_bad_nonce), "expired")
+            let pe_save = http.call(.Post, "/wp-admin/plugin-editor.php", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p7_form([("plugin", "akismet/akismet"), ("file", "akismet.php"), ("newcontent", "x"), ("_wpnonce", nonce("edit-plugin_akismet/akismet", 1i64)), ("submit", "Update File")]))
+            assert pe_save.status == 302
+            assert p7_index(pe_save.headers, "plugin-editor.php?plugin=akismet/akismet&file=akismet.php&a=1") >= 0i64
+            let pe_after = p7_body(http.call(.Get, "/wp-admin/plugin-editor.php?plugin=akismet/akismet&file=akismet.php&a=1", cookie.clone()))
+            assert p7_contains(pe_after, "File edited successfully.")
 
             // Active hello plugin shows active status in plugin editor.
             let _ = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
