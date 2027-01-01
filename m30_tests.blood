@@ -1,0 +1,368 @@
+namespace bloodpress
+
+fn m30_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn m30_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64,
+    }
+}
+
+fn m30_contains(hay: str, needle: str) -> bool {
+    m30_index(hay, needle) >= 0i64
+}
+
+fn m30_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn m30_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(m30_enc(kv.0))
+                out.push("=")
+                out.push(m30_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn m30_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn m30_header(headers: str, name: str) -> str {
+    let lname = std.text.ascii_lower_str(name)
+    for line in headers.lines() {
+        let l = line.trim()
+        if std.text.ascii_lower_str(l).starts_with("${lname}:") {
+            return l[name.len() + 1u64..].trim().clone()
+        }
+    }
+    ""
+}
+
+fn m30_crlf() -> str {
+    std.text.from_utf8_slice([13u8, 10u8]) ?? ""
+}
+
+fn m30_login_as(login: str, pwd: str) -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded${m30_crlf()}", m30_form([("log", login.clone()), ("pwd", pwd.clone())]))
+    assert r.status == 302
+    m30_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
+}
+
+fn m30_login() -> str needs { http.App } {
+    m30_login_as("admin", "admin123")
+}
+
+fn m30_rest(token: str, method: str, route: str, body: str) -> http.Response needs { http.App } {
+    let m: http.Method = if method == "POST" { .Post } else if method == "PUT" { .Put } else if method == "PATCH" { .Patch } else if method == "DELETE" { .Delete } else { .Get }
+    let hdrs = if token.len() > 0u64 { "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}${m30_crlf()}X-WP-Nonce: ${nonce("wp_rest", 1i64)}${m30_crlf()}Content-Type: application/json${m30_crlf()}" } else { "Content-Type: application/json${m30_crlf()}" }
+    http.call(m, "/index.php?rest_route=${route}", hdrs, body)
+}
+
+fn m30_int_after(body: str, key: str) -> i64 {
+    let idx = m30_index(body, key)
+    if idx < 0i64 { return 0i64 }
+    let at = (idx + key.len().to_i64()).to_u64()
+    let digits: str = ""
+    while at < body.len() {
+        let b: u8 = body.byte(at)
+        if b >= 48u8 && b <= 57u8 {
+            digits.push(std.text.from_utf8_slice([b]) ?? "")
+            at = at + 1u64
+        } else {
+            break
+        }
+    }
+    parse_uint(digits)
+}
+
+fn m30_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+test "m30 block content renders on the front and revisions diff restore and preview" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp30a")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m30_seed(db_path.clone())?
+        let blocks = "<!-- wp:paragraph --><p>M30 paragraph</p><!-- /wp:paragraph -->\\n<!-- wp:heading --><h3>M30 heading</h3><!-- /wp:heading -->\\n<!-- wp:quote --><blockquote class='wp-block-quote'><p>M30 quote</p></blockquote><!-- /wp:quote -->\\n<!-- wp:list --><ul class='wp-block-list'><li>M30 item</li></ul><!-- /wp:list -->\\n<!-- wp:image --><figure class='wp-block-image'><img src='/wp-content/uploads/pixel.png' alt='M30 alt'/></figure><!-- /wp:image -->\\n<!-- wp:gallery --><figure class='wp-block-gallery'><figure class='wp-block-image'><img src='/a.png' alt=''/></figure><figure class='wp-block-image'><img src='/b.png' alt=''/></figure></figure><!-- /wp:gallery -->\\n<!-- wp:cover --><div class='wp-block-cover' style='background-image:url(/cover.png)'><div class='wp-block-cover__inner-container'><p>M30 cover</p></div></div><!-- /wp:cover -->\\n<!-- wp:columns --><div class='wp-block-columns'><div class='wp-block-column'><p>M30 column</p></div></div><!-- /wp:columns -->\\n<!-- wp:group --><div class='wp-block-group'><p>M30 group</p></div><!-- /wp:group -->\\n<!-- wp:separator --><hr class='wp-block-separator'/><!-- /wp:separator -->\\n<!-- wp:button --><div class='wp-block-button'><a class='wp-block-button__link' href='/go'>M30 button</a></div><!-- /wp:button -->\\n<!-- wp:embed --><figure class='wp-block-embed'><div class='wp-block-embed__wrapper'>https://example.test/embed</div></figure><!-- /wp:embed -->\\n<!-- wp:code --><pre class='wp-block-code'><code>M30 code</code></pre><!-- /wp:code -->\\n<!-- wp:table --><figure class='wp-block-table'><table><tbody><tr><td>M30 cell</td><td>M30 other</td></tr></tbody></table></figure><!-- /wp:table -->\\n<!-- wp:preformatted --><pre class='wp-block-preformatted'>M30 pre</pre><!-- /wp:preformatted -->\\n<!-- wp:verse --><pre class='wp-block-verse'>M30 verse</pre><!-- /wp:verse -->\\n<!-- wp:pullquote --><figure class='wp-block-pullquote'><blockquote><p>M30 pullquote</p></blockquote></figure><!-- /wp:pullquote -->\\n<!-- wp:audio --><figure class='wp-block-audio'><audio controls src='/sound.mp3'></audio></figure><!-- /wp:audio -->\\n<!-- wp:video --><figure class='wp-block-video'><video controls src='/clip.mp4'></video></figure><!-- /wp:video -->\\n<!-- wp:file --><div class='wp-block-file'><a href='/doc.pdf'>M30 file</a></div><!-- /wp:file -->"
+        let post_id = 0i64
+        {
+            let .Some(db) = open_db(db_path.clone()) else { assert false; return }
+            defer db.close()
+            post_id = create_post_full(mut db, "M30 Blocks", blocks, "m30-blocks", "publish", "2026-12-20 12:00:00", "post", "", "standard", 0i64, 0i64, "default", 1i64, 1i64)?
+            create_post_full(mut db, "M30 Revisions", "Version one", "m30-revisions", "draft", "2026-12-20 12:00:00", "post", "", "standard", 0i64, 0i64, "default", 1i64, 1i64)?
+        }
+        let rev_post_id = post_id + 1i64
+        provide { Web.Live(db_path.clone()) } {
+            let token = m30_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}${m30_crlf()}"
+            let form_hdrs = "${cookie}Content-Type: application/x-www-form-urlencoded${m30_crlf()}"
+
+            // All block types stored in post_content render without block comments.
+            let front = http.call(.Get, "/?p=${post_id}", "")
+            assert front.status == 200
+            let fb = m30_body(front)
+            for t in ["M30 paragraph", "M30 heading", "M30 quote", "M30 item", "M30 alt", "/b.png", "M30 cover", "M30 column", "M30 group", "wp-block-separator", "M30 button", "https://example.test/embed", "M30 code", "M30 cell", "M30 pre", "M30 verse", "M30 pullquote", "/sound.mp3", "/clip.mp4", "M30 file"].to_vec() {
+                assert m30_contains(fb, t)
+            }
+            assert !m30_contains(fb, "<!-- wp:")
+
+            // Revision create: each save records a revision.
+            let upd1 = m30_rest(token.clone(), "PUT", "/wp/v2/posts/${rev_post_id}", "{\"content\":\"Version two\"}")
+            assert upd1.status == 200
+            let upd2 = m30_rest(token.clone(), "PUT", "/wp/v2/posts/${rev_post_id}", "{\"content\":\"Version three\"}")
+            assert upd2.status == 200
+            let .Some(db_r) = open_db(db_path.clone()) else { assert false; return }
+            defer db_r.close()
+            let revs = list_revisions(mut db_r, rev_post_id)?
+            assert revs.len() == 3u64
+            let mut_old_id = 0i64
+            let mut_old_date = ""
+            for i in 0..revs.len() {
+                match revs.get_view(i) {
+                    .Some(r) => {
+                        if r.content == "Version one" {
+                            mut_old_id = r.id
+                            mut_old_date = r.created_at.clone()
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            assert mut_old_id > 0i64
+            // Revisions screen lists author and date and compare/restore actions.
+            let rev_screen = http.call(.Get, "/wp-admin/revision.php?post=${rev_post_id}", cookie.clone())
+            assert rev_screen.status == 200
+            let rb = m30_body(rev_screen)
+            assert m30_contains(rb, "Revisions for “M30 Revisions”")
+            assert m30_contains(rb, "admin")
+            assert m30_contains(rb, mut_old_date)
+            assert m30_contains(rb, "action=diff&amp;from=${mut_old_id}")
+            assert m30_contains(rb, "Restore")
+            // Diff view shows removed and added content and a restore link.
+            let diff = http.call(.Get, "/wp-admin/revision.php?post=${rev_post_id}&action=diff&from=${mut_old_id}", cookie.clone())
+            assert diff.status == 200
+            let db_body = m30_body(diff)
+            assert m30_contains(db_body, "Compare Revisions")
+            assert m30_contains(db_body, "diff-removed") && m30_contains(db_body, "diff-added")
+            assert m30_contains(db_body, "Version one") && m30_contains(db_body, "Version three")
+            assert m30_contains(db_body, "action=restore&amp;revision=${mut_old_id}")
+            // Preview token lets a logged-out visitor see the saved draft.
+            let cur_post = get_post(mut db_r, rev_post_id)?
+            let .Some(cp) = cur_post else { assert false; return }
+            let good_token = preview_token_for(cp)
+            let preview = http.call(.Get, "/?p=${rev_post_id}&preview=true&preview_token=${good_token}", "")
+            assert preview.status == 200
+            assert m30_contains(m30_body(preview), "Version three")
+            let bad_preview = http.call(.Get, "/?p=${rev_post_id}&preview=true&preview_token=bad", "")
+            assert bad_preview.status == 404
+            let plain = http.call(.Get, "/?p=${rev_post_id}", "")
+            assert plain.status == 404
+            // Restore the oldest revision with nonce check.
+            let nv = nonce("restore_revision", 1i64)
+            let bad_restore = http.call(.Get, "/wp-admin/revision.php?action=restore&revision=${mut_old_id}&_wpnonce=bad", cookie.clone())
+            assert bad_restore.status == 403
+            let restore = http.call(.Get, "/wp-admin/revision.php?action=restore&revision=${mut_old_id}&_wpnonce=${nv}", cookie.clone())
+            assert restore.status == 302
+            let restored_post = get_post(mut db_r, rev_post_id)?
+            let .Some(rp) = restored_post else { assert false; return }
+            assert rp.content == "Version one"
+            assert list_revisions(mut db_r, rev_post_id)?.len() == 4u64
+            let _ = form_hdrs
+        }
+    }
+}
+
+test "m30 scheduled post publishes when due" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp30b")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m30_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m30_login()
+            let created = m30_rest(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"M30 Scheduled\",\"content\":\"Scheduled body goes live\",\"status\":\"future\",\"date\":\"2020-01-01T00:00:00\"}")
+            assert created.status == 201
+            let cb = m30_body(created)
+            let pid = m30_int_after(cb, "\"id\":")
+            assert pid > 0i64
+            assert m30_contains(cb, "\"status\":\"future\"")
+            // The next request runs the on-request publish check and the post is live.
+            let front = http.call(.Get, "/?p=${pid}", "")
+            assert front.status == 200
+            assert m30_contains(m30_body(front), "Scheduled body goes live")
+            let .Some(db) = open_db(db_path.clone()) else { assert false; return }
+            defer db.close()
+            let p = get_post(mut db, pid)?
+            let .Some(saved) = p else { assert false; return }
+            assert saved.status == "publish"
+            // A future-dated post does not publish early.
+            let later = m30_rest(token.clone(), "POST", "/wp/v2/posts", "{\"title\":\"M30 Later\",\"content\":\"Not yet live\",\"status\":\"future\",\"date\":\"2099-01-01T00:00:00\"}")
+            assert later.status == 201
+            let lid = m30_int_after(m30_body(later), "\"id\":")
+            assert http.call(.Get, "/?p=${lid}", "").status == 404
+        }
+    }
+}
+
+test "m30 comment admin actions with nonce and capability checks" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp30c")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m30_seed(db_path.clone())?
+        let editor_id = 0i64
+        {
+            let .Some(db) = open_db(db_path.clone()) else { assert false; return }
+            defer db.close()
+            editor_id = create_user(mut db, "m30editor", "m30editor@example.test", "editorpass", "M30 Editor", "editor", "", "", "", "")?
+            let _ = editor_id
+        }
+        provide { Web.Live(db_path.clone()) } {
+            let token = m30_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}${m30_crlf()}"
+            let form_hdrs = "${cookie}Content-Type: application/x-www-form-urlencoded${m30_crlf()}"
+            let nv = nonce("moderate-comment", 1i64)
+            let held = m30_rest(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"M30 comment action text\",\"status\":\"hold\"}")
+            assert held.status == 201
+            let cid = m30_int_after(m30_body(held), "\"id\":")
+            assert cid > 0i64
+            let .Some(db_r) = open_db(db_path.clone()) else { assert false; return }
+            defer db_r.close()
+
+            // Bad nonce rejects each action and changes nothing.
+            for act in ["approve", "unapprove", "spam", "unspam", "trash", "untrash", "restore"].to_vec() {
+                let bad = http.call(.Get, "/wp-admin/edit-comments.php?action=${act}&c=${cid}&_wpnonce=bad", cookie)
+                assert bad.status == 403
+            }
+            let still = get_comment(mut db_r, cid)?
+            let .Some(sc) = still else { assert false; return }
+            assert sc.approved == "0"
+            // Approve.
+            let approve = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert approve.status == 302
+            assert m30_header(approve.headers, "Location").contains("message=approved")
+            let c1 = get_comment(mut db_r, cid)?
+            let .Some(cc1) = c1 else { assert false; return }
+            assert cc1.approved == "1"
+            assert m30_contains(m30_body(http.call(.Get, "/?p=1", "")), "M30 comment action text")
+            // Unapprove.
+            let unapprove = http.call(.Get, "/wp-admin/edit-comments.php?action=unapprove&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert unapprove.status == 302
+            let c2 = get_comment(mut db_r, cid)?
+            let .Some(cc2) = c2 else { assert false; return }
+            assert cc2.approved == "0"
+            assert !m30_contains(m30_body(http.call(.Get, "/?p=1", "")), "M30 comment action text")
+            // Spam and unspam.
+            let spam = http.call(.Get, "/wp-admin/edit-comments.php?action=spam&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert spam.status == 302
+            let c3 = get_comment(mut db_r, cid)?
+            let .Some(cc3) = c3 else { assert false; return }
+            assert cc3.approved == "spam"
+            let spamb = m30_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=spam", cookie.clone()))
+            assert m30_contains(spamb, "M30 comment action text")
+            let unspam = http.call(.Get, "/wp-admin/edit-comments.php?action=unspam&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert unspam.status == 302
+            // Trash and restore (untrash).
+            let trash = http.call(.Get, "/wp-admin/edit-comments.php?action=trash&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert trash.status == 302
+            let c4 = get_comment(mut db_r, cid)?
+            let .Some(cc4) = c4 else { assert false; return }
+            assert cc4.approved == "trash"
+            let trashb = m30_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=trash", cookie.clone()))
+            assert m30_contains(trashb, "M30 comment action text")
+            let restore = http.call(.Get, "/wp-admin/edit-comments.php?action=untrash&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert restore.status == 302
+            let c5 = get_comment(mut db_r, cid)?
+            let .Some(cc5) = c5 else { assert false; return }
+            assert cc5.approved == "1"
+            // Inline reply with nonce, then bad nonce.
+            let reply = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), m30_form([
+                ("action", "replyto"), ("comment_ID", "${cid}"), ("comment_post_ID", "1"), ("_wpnonce", nv.clone()),
+                ("newcomment_author", "admin"), ("newcomment_author_email", "admin@example.test"), ("replycontent", "M30 inline admin reply"),
+            ]))
+            assert reply.status == 302
+            assert m30_header(reply.headers, "Location").contains("message=reply")
+            let all_comments = list_comments_for_post_all(mut db_r, 1i64)?
+            let mut_replies = 0i64
+            for i in 0..all_comments.len() {
+                match all_comments.get_view(i) {
+                    .Some(rc) => {
+                        if rc.content == "M30 inline admin reply" && rc.parent == cid {
+                            mut_replies = mut_replies + 1i64
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            assert mut_replies == 1i64
+            let bad_reply = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), m30_form([
+                ("action", "replyto"), ("comment_ID", "${cid}"), ("comment_post_ID", "1"), ("_wpnonce", "bad"),
+                ("newcomment_author", "admin"), ("newcomment_author_email", "admin@example.test"), ("replycontent", "M30 bad nonce reply"),
+            ]))
+            assert bad_reply.status == 403
+            let after_bad = list_comments_for_post_all(mut db_r, 1i64)?
+            for i in 0..after_bad.len() {
+                match after_bad.get_view(i) {
+                    .Some(rc) => assert rc.content != "M30 bad nonce reply",
+                    .None => {}
+                }
+            }
+            // Capability check: an editor cannot use comment admin actions.
+            let ed_token = m30_login_as("m30editor", "editorpass")
+            let ed_cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${ed_token}${m30_crlf()}"
+            let ed_nv = nonce("moderate-comment", 2i64)
+            let ed_action = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${ed_nv}", ed_cookie.clone())
+            assert ed_action.status == 403
+            let ed_screen = http.call(.Get, "/wp-admin/edit-comments.php", ed_cookie)
+            assert ed_screen.status == 403
+            // Anonymous is sent to login.
+            let anon = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${nv}", "")
+            assert anon.status == 302
+        }
+    }
+}

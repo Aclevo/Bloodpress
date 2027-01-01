@@ -1585,6 +1585,33 @@ pub fn nonce(action: str, user_id: i64) -> str {
     hex[0..12].clone()
 }
 
+pub fn preview_token_for(post: Post) -> str {
+    let data = "preview|${post.id}|${post.modified_utc}|${post.date_utc}|${post.status}|${post.title}|${post.content}|bloodpress-preview-token"
+    let digest = std.crypto.blake2b_512(std.bytes.of_str(data))
+    let hex = std.enc.hex_str(digest)
+    hex[0..24].clone()
+}
+
+pub fn preview_token_valid(post: Post, token: str) -> bool {
+    if token.len() == 0u64 {
+        return false
+    }
+    token == preview_token_for(post)
+}
+
+pub fn publish_due_posts(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let now = now_utc()
+    let rs = db.query_params("SELECT COUNT(*) FROM posts WHERE post_status = 'future' AND post_date <= ?", [pv_text(now.clone())])?
+    let n = match rs.get(0) {
+        .Some(row) => cell_i64(row, 0),
+        .None => 0i64,
+    }
+    if n > 0i64 {
+        let _ = db.exec_params("UPDATE posts SET post_status = 'publish' WHERE post_status = 'future' AND post_date <= ?", [pv_text(now)])?
+    }
+    n
+}
+
 pub fn logout_nonce(user_id: i64) -> str {
     nonce("logout", user_id)
 }
