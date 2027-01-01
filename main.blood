@@ -6339,6 +6339,12 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     if path == "/favicon.ico" && method is .Get {
         return handle_favicon(mut db, db_path)?
     }
+    if path.starts_with("/assets/") {
+        if method is .Get {
+            return serve_brand_asset(path)
+        }
+        return http.Response.text(404, "Not Found")
+    }
     if path.starts_with("/wp-content/uploads/") {
         if method is .Get {
             return serve_upload(path, db_path)
@@ -6605,15 +6611,29 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
 }
 
 fn add_common_headers(move res: http.Response, host: str) -> http.Response {
-    res.with_added_header("X-Powered-By", "Blood/${BLOOD_VERSION}")
+    let has_cache = res.header("Cache-Control").is_some()
+    let out = res.with_added_header("X-Powered-By", "Blood/${BLOOD_VERSION}")
         .with_added_header("X-Pingback", "http://${host}/xmlrpc.php")
         .with_added_header("Expires", "Wed, 11 Jan 1984 05:00:00 GMT")
-        .with_added_header("Cache-Control", "no-cache, must-revalidate, max-age=0, no-store, private")
-        .with_added_header("Link", "<http://${host}/index.php?rest_route=/>; rel=\"https://api.w.org/\"")
+    let out = if has_cache { out } else { out.with_added_header("Cache-Control", "no-cache, must-revalidate, max-age=0, no-store, private") }
+    out.with_added_header("Link", "<http://${host}/index.php?rest_route=/>; rel=\"https://api.w.org/\"")
         .with_added_header("X-Frame-Options", "SAMEORIGIN")
         .with_added_header("Content-Security-Policy", "frame-ancestors 'self'")
         .with_added_header("Referrer-Policy", "strict-origin-when-cross-origin")
         .with_added_header("X-Content-Type-Options", "nosniff")
+}
+
+fn serve_brand_asset(path: str) -> http.Response {
+    let b64 = if path == "/assets/logo.png" { BRAND_LOGO_B64 }
+        else if path == "/assets/icon-32.png" { BRAND_ICON32_B64 }
+        else if path == "/assets/icon-180.png" { BRAND_ICON180_B64 }
+        else { return http.Response.text(404, "Not Found") }
+    match try std.enc.base64_decode_vec(std.bytes.of_str(b64), std.enc.Base64.Standard) {
+        .Ok(bytes) => http.Response.bytes(200u16, bytes)
+            .with_content_type("image/png")
+            .with_added_header("Cache-Control", "public, max-age=86400"),
+        .Err(_) => http.Response.text(404, "Not Found"),
+    }
 }
 
 fn handle_favicon(mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -6646,10 +6666,19 @@ fn site_icon_links_from_db(db_path: str) -> str needs { std.sys.Fs, std.sys.Cloc
     "<link rel=\"icon\" href=\"${base}/wp-content/uploads/site-icon-32.png\" sizes=\"32x32\">\n<link rel=\"icon\" href=\"${base}/wp-content/uploads/site-icon-180.png\" sizes=\"180x180\">\n<link rel=\"apple-touch-icon\" href=\"${base}/wp-content/uploads/site-icon-180.png\">\n"
 }
 
+fn default_favicon_links() -> str {
+    "<link rel=\"icon\" href=\"/assets/icon-32.png\" sizes=\"32x32\">\n<link rel=\"apple-touch-icon\" href=\"/assets/icon-180.png\">\n"
+}
+
 fn apply_site_icon_links(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
     match res.body {
         .Text(t) => {
-            let links = site_icon_links_from_db(db_path)
+            let mut_links = site_icon_links_from_db(db_path)
+            let links = if mut_links.len() == 0u64 && (t.contains("<body class=\"login") || t.contains("<body class=\"wp-admin")) {
+                default_favicon_links()
+            } else {
+                mut_links
+            }
             let pos = match try t.find("</head>") {
                 .Ok(i) => i,
                 .Err(_) => t.len(),
