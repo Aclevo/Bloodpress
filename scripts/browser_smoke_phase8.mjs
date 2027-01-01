@@ -288,6 +288,11 @@ async function main() {
     await waitFor(`document.body.textContent.includes('Confirmation request initiated successfully.')`, 'privacy export notice');
     body = await evaluate('document.body.textContent');
     assert(body.includes('export-smoke@example.test') && body.includes('Pending') && body.includes('Waiting for confirmation') && body.includes('Download personal data') && body.includes('Complete request') && body.includes('Show more details'), 'privacy export row');
+    // Follow the confirmation link shown when mail is unavailable.
+    const confirmHref = await evaluate(`document.querySelector('a.privacy-confirmation-link') ? document.querySelector('a.privacy-confirmation-link').getAttribute('href') : ''`);
+    assert(confirmHref.includes('/wp-login.php?action=confirmaction&request_id='), 'privacy confirmation link shown');
+    await navigate(confirmHref.startsWith('http') ? confirmHref : base + confirmHref);
+    assert((await evaluate('document.body.textContent')).includes('has been confirmed'), 'privacy confirmation page');
     await navigate(`${base}/wp-admin/erase-personal-data.php`);
     assert((await evaluate('document.title')) === 'Erase Personal Data ‹ Bloodpress Lab — Bloodpress', 'privacy erase title');
     body = await evaluate('document.body.textContent');
@@ -319,10 +324,10 @@ async function main() {
     assert(body.includes('Completed'), 'privacy completed status');
     assert(await evaluate(`!!document.querySelector('tr.status-request-completed a[href*="action=download"]')`), 'privacy download link');
     const privDownload = await evaluate(`
-      fetch(document.querySelector('tr.status-request-completed a[href*="action=download"]').getAttribute('href')).then(async r => ({status: r.status, cd: r.headers.get('Content-Disposition'), text: await r.text()}))
+      fetch(document.querySelector('tr.status-request-completed a[href*="action=download"]').getAttribute('href')).then(async r => { const b = new Uint8Array(await r.arrayBuffer()); return {status: r.status, cd: r.headers.get('Content-Disposition'), ct: r.headers.get('Content-Type'), b0: b[0], b1: b[1]}; })
     `);
-    assert(privDownload.status === 200 && privDownload.cd.startsWith('attachment; filename=personal-data-request-') && privDownload.cd.endsWith('.json'), 'privacy download response ' + JSON.stringify(privDownload).slice(0, 200));
-    assert(privDownload.text.includes('export-smoke@example.test'), 'privacy download has requester');
+    assert(privDownload.status === 200 && privDownload.cd.startsWith('attachment; filename=wp-personal-data-export-') && privDownload.cd.endsWith('.zip'), 'privacy download response ' + JSON.stringify(privDownload).slice(0, 200));
+    assert(privDownload.ct === 'application/zip' && privDownload.b0 === 80 && privDownload.b1 === 75, 'privacy download is a zip');
     // Bulk delete removes the completed export row.
     await evaluate(`
       const row = [...document.querySelectorAll('tr')].find(tr => tr.textContent.includes('export-smoke@example.test'));

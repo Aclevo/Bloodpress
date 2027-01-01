@@ -543,7 +543,31 @@ pub fn create_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsql
     let _ = db.exec("CREATE TABLE IF NOT EXISTS revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER NOT NULL, post_title TEXT NOT NULL, post_content TEXT NOT NULL, post_name TEXT NOT NULL, post_status TEXT NOT NULL, post_date TEXT NOT NULL, revision_author INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT '', is_autosave INTEGER NOT NULL DEFAULT 0)")?
     let _ = db.exec("CREATE TABLE IF NOT EXISTS options (name TEXT PRIMARY KEY, value TEXT NOT NULL)")?
     let _ = db.exec("CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL)")?
-    let _ = db.exec("CREATE TABLE IF NOT EXISTS privacy_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL)")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS privacy_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, confirm_key TEXT NOT NULL DEFAULT '', confirmed_at TEXT NOT NULL DEFAULT '', completed_at TEXT NOT NULL DEFAULT '')")?
+    let prcols = db.query_params("PRAGMA table_info(privacy_requests)", [])?
+    let has_key = false
+    let has_confirmed = false
+    let has_completed = false
+    for i in 0..prcols.len() {
+        match prcols.get(i) {
+            .Some(row) => {
+                let n = cell_text(row, 1)
+                if n == "confirm_key" { has_key = true }
+                if n == "confirmed_at" { has_confirmed = true }
+                if n == "completed_at" { has_completed = true }
+            }
+            .None => {}
+        }
+    }
+    if !has_key {
+        let _ = db.exec("ALTER TABLE privacy_requests ADD COLUMN confirm_key TEXT NOT NULL DEFAULT ''")?
+    }
+    if !has_confirmed {
+        let _ = db.exec("ALTER TABLE privacy_requests ADD COLUMN confirmed_at TEXT NOT NULL DEFAULT ''")?
+    }
+    if !has_completed {
+        let _ = db.exec("ALTER TABLE privacy_requests ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''")?
+    }
     ()
 }
 
@@ -2517,10 +2541,21 @@ pub fn count_all_comments(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } 
     }
 }
 
-pub fn create_privacy_request(mut db: bsqlite.Database, email: str, kind: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+pub fn new_privacy_key() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    random_token()?
+}
+
+pub fn send_privacy_confirmation_email(email: str, kind: str, link: str) -> bool {
+    let action_label = if kind == "remove_personal_data" { "erase personal data" } else { "export personal data" }
+    let subject = "[Bloodpress] Confirm action"
+    let body = "Someone has requested to ${action_label} for the email address ${email}.\nTo confirm this request, visit:\n${link}\nIf you did not make this request, ignore this email.\n"
+    send_mail_stub(email, subject, body)
+}
+
+pub fn create_privacy_request(mut db: bsqlite.Database, email: str, kind: str, confirm_key: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let _ = db.exec_params(
-        "INSERT INTO privacy_requests (email, kind, status, created_at) VALUES (?, ?, 'pending', ?)",
-        [pv_text(email), pv_text(kind), pv_text(now_utc())],
+        "INSERT INTO privacy_requests (email, kind, status, created_at, confirm_key) VALUES (?, ?, 'pending', ?, ?)",
+        [pv_text(email), pv_text(kind), pv_text(now_utc()), pv_text(confirm_key)],
     )?
     db.last_insert_rowid()
 }
@@ -2539,14 +2574,30 @@ pub struct PrivacyRequestRow {
     pub kind: str,
     pub status: str,
     pub created_at: str,
+    pub confirm_key: str,
+    pub confirmed_at: str,
+    pub completed_at: str,
+}
+
+priv fn row_to_privacy_request(row: view bsqlite.OutRow) -> PrivacyRequestRow {
+    PrivacyRequestRow {
+        id: cell_i64(row, 0),
+        email: cell_text(row, 1),
+        kind: cell_text(row, 2),
+        status: cell_text(row, 3),
+        created_at: cell_text(row, 4),
+        confirm_key: cell_text(row, 5),
+        confirmed_at: cell_text(row, 6),
+        completed_at: cell_text(row, 7),
+    }
 }
 
 pub fn list_privacy_requests(mut db: bsqlite.Database) -> Vec<PrivacyRequestRow> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rs = db.query_params("SELECT id, email, kind, status, created_at FROM privacy_requests ORDER BY id DESC", [])?
+    let rs = db.query_params("SELECT id, email, kind, status, created_at, confirm_key, confirmed_at, completed_at FROM privacy_requests ORDER BY id DESC", [])?
     let out: Vec<PrivacyRequestRow> = Vec.new()
     for i in 0..rs.len() {
         match rs.get(i) {
-            .Some(row) => out.push(PrivacyRequestRow { id: cell_i64(row, 0), email: cell_text(row, 1), kind: cell_text(row, 2), status: cell_text(row, 3), created_at: cell_text(row, 4) }),
+            .Some(row) => out.push(row_to_privacy_request(row)),
             .None => {}
         }
     }
@@ -2554,9 +2605,9 @@ pub fn list_privacy_requests(mut db: bsqlite.Database) -> Vec<PrivacyRequestRow>
 }
 
 pub fn get_privacy_request(mut db: bsqlite.Database, id: i64) -> Option<PrivacyRequestRow> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rs = db.query_params("SELECT id, email, kind, status, created_at FROM privacy_requests WHERE id = ?", [pv_int(id)])?
+    let rs = db.query_params("SELECT id, email, kind, status, created_at, confirm_key, confirmed_at, completed_at FROM privacy_requests WHERE id = ?", [pv_int(id)])?
     match rs.get(0) {
-        .Some(row) => Option.Some(PrivacyRequestRow { id: cell_i64(row, 0), email: cell_text(row, 1), kind: cell_text(row, 2), status: cell_text(row, 3), created_at: cell_text(row, 4) }),
+        .Some(row) => Option.Some(row_to_privacy_request(row)),
         .None => Option.None,
     }
 }
@@ -2566,6 +2617,45 @@ pub fn update_privacy_request_status(mut db: bsqlite.Database, id: i64, status: 
         .None => false
         .Some(_) => {
             let _ = db.exec_params("UPDATE privacy_requests SET status = ? WHERE id = ?", [pv_text(status), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn confirm_privacy_request(mut db: bsqlite.Database, id: i64, key: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_privacy_request(mut db, id)? {
+        .None => false
+        .Some(r) => {
+            if r.status != "pending" || key.len() == 0u64 || r.confirm_key != key {
+                return false
+            }
+            let _ = db.exec_params("UPDATE privacy_requests SET status = 'confirmed', confirmed_at = ? WHERE id = ?", [pv_text(now_utc()), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn rotate_privacy_request_key(mut db: bsqlite.Database, id: i64, key: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    match get_privacy_request(mut db, id)? {
+        .None => false
+        .Some(r) => {
+            if r.status != "pending" {
+                return false
+            }
+            let _ = db.exec_params("UPDATE privacy_requests SET confirm_key = ? WHERE id = ?", [pv_text(key), pv_int(id)])?
+            true
+        }
+    }
+}
+
+pub fn complete_privacy_request(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    match get_privacy_request(mut db, id)? {
+        .None => false
+        .Some(r) => {
+            if r.status != "confirmed" {
+                return false
+            }
+            let _ = db.exec_params("UPDATE privacy_requests SET status = 'completed', completed_at = ? WHERE id = ?", [pv_text(now_utc()), pv_int(id)])?
             true
         }
     }
@@ -2581,13 +2671,35 @@ pub fn delete_privacy_request(mut db: bsqlite.Database, id: i64) -> bool needs {
     }
 }
 
-// Anonymize the comment personal data known for an e-mail address.
-// WordPress calls registered erasers here; this clone only owns comments.
+// Erase personal data known for an e-mail address: anonymize comments and
+// remove or anonymize matching user accounts and their sessions.
+// The exact WordPress eraser scope is UNKNOWN; see docs/privacy-unknowns.md.
 pub fn erase_personal_data_for_email(mut db: bsqlite.Database, email: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rs = db.query_params("SELECT COUNT(*) FROM comments WHERE lower(comment_author_email) = lower(?)", [pv_text(email)])?
-    let count = match rs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
-    let _ = db.exec_params("UPDATE comments SET comment_author = 'Anonymous', comment_author_email = '', comment_author_url = '' WHERE lower(comment_author_email) = lower(?)", [pv_text(email)])?
-    count
+    let crs = db.query_params("SELECT COUNT(*) FROM comments WHERE lower(comment_author_email) = lower(?) OR user_id IN (SELECT id FROM users WHERE lower(user_email) = lower(?))", [pv_text(email), pv_text(email)])?
+    let comment_count = match crs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
+    let _ = db.exec_params("UPDATE comments SET comment_author = 'Anonymous', comment_author_email = '', comment_author_url = '', comment_author_IP = '', user_id = 0 WHERE lower(comment_author_email) = lower(?) OR user_id IN (SELECT id FROM users WHERE lower(user_email) = lower(?))", [pv_text(email), pv_text(email)])?
+    let matching = list_users(mut db, "")?
+    let user_count = 0i64
+    for i in 0..matching.len() {
+        match matching.get_view(i) {
+            .Some(ur) => {
+                if std.text.eq_ignore_ascii_case(ur.user.email, email) {
+                    if ur.user.role == "administrator" {
+                        let anon_email = "erased-${ur.user.id}@example.invalid"
+                        let _ = db.exec_params("UPDATE users SET user_email = ?, display_name = 'Anonymous', first_name = '', last_name = '', nickname = '', url = '', description = '' WHERE id = ?", [pv_text(anon_email), pv_int(ur.user.id)])?
+                        let _ = db.exec_params("DELETE FROM sessions WHERE user_id = ?", [pv_int(ur.user.id)])?
+                    } else {
+                        let _ = db.exec_params("UPDATE posts SET post_author = 1 WHERE post_author = ?", [pv_int(ur.user.id)])?
+                        let _ = db.exec_params("UPDATE revisions SET revision_author = 1 WHERE revision_author = ?", [pv_int(ur.user.id)])?
+                        let _ = delete_user(mut db, ur.user.id)?
+                    }
+                    user_count += 1i64
+                }
+            }
+            .None => {}
+        }
+    }
+    comment_count + user_count
 }
 
 pub fn list_comments_by_email(mut db: bsqlite.Database, email: str) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {
