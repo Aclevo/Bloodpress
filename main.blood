@@ -116,15 +116,16 @@ fn handle_feed(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Respons
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
     let desc = get_option(mut db, "blogdescription", "")?
     let use_excerpt = get_option(mut db, "rss_use_excerpt", "0")? == "1"
+    let feed_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
     let posts = list_published_limit(mut db, posts_per_rss_opt(mut db)?)?
     if kind == "rss2" {
-        return text_response(200, render_feed_rss(site, home, desc, posts, use_excerpt), "application/rss+xml; charset=UTF-8")
+        return text_response(200, render_feed_rss(site, home, desc, posts, use_excerpt, feed_structure), "application/rss+xml; charset=UTF-8")
     }
     if kind == "atom" {
-        return text_response(200, render_feed_atom(site, home, desc, posts, use_excerpt), "application/atom+xml; charset=UTF-8")
+        return text_response(200, render_feed_atom(site, home, desc, posts, use_excerpt, feed_structure), "application/atom+xml; charset=UTF-8")
     }
     if kind == "rdf" {
-        return text_response(200, render_feed_rdf(site, home, desc, posts, use_excerpt), "application/rdf+xml; charset=UTF-8")
+        return text_response(200, render_feed_rdf(site, home, desc, posts, use_excerpt, feed_structure), "application/rdf+xml; charset=UTF-8")
     }
     if kind == "comments-rss2" {
         let recent = recent_approved_comments(mut db, posts_per_rss_opt(mut db)?)?
@@ -223,7 +224,10 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
         }
     }
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved, pending_html))?
+    let single_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
+    let tag_base_clean = clean_term_base(get_option(mut db, "tag_base", "")?)
+    let tag_base_path = if tag_base_clean.len() == 0u64 { "/tag" } else { "/${tag_base_clean}" }
+    let page = theme_apply(mut db, render_single(site, post, admin_bar, logged, nav, locked, tags, comments_html, form_html, comment_count, unapproved, pending_html, single_structure, tag_base_path))?
     html_response(200, page).with_added_header("Link", "<${home}/index.php?rest_route=/wp/v2/posts/${post.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
 }
 
@@ -320,7 +324,8 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     if s.trim().len() > 0u64 {
         let all = search_published(mut db, s.trim())?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav))?)
+        let home_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
+        return html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, true, s.trim(), nav, home_structure))?)
     }
     let cat_str = form_get(pairs, "cat")
     if cat_str.len() > 0u64 {
@@ -329,7 +334,8 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(c) = cat else { return not_found(req, mut db)? }
         let all = list_posts_by_category(mut db, cat_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav))?)
+        let cat_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
+        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav, cat_structure))?)
     }
     let tag_slug = form_get(pairs, "tag")
     if tag_slug.len() > 0u64 {
@@ -352,7 +358,8 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         }
         let all = list_posts_by_tag(mut db, tag_slug)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav))?)
+        let tag_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
+        return html_response(200, theme_apply(mut db, render_archive(site, "Tag: ${tag_name}", "Tag: ${tag_name} – ${site}", "tag tag-${tag_slug}", posts, admin_bar, logged_bar, nav, tag_structure))?)
     }
     let author_str = form_get(pairs, "author")
     if author_str.len() > 0u64 {
@@ -361,7 +368,8 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(author) = uopt else { return not_found(req, mut db)? }
         let all = list_posts_by_author(mut db, author_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav))?)
+        let author_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
+        return html_response(200, theme_apply(mut db, render_archive(site, "Author: ${author.display_name}", "${author.display_name} – ${site}", "author author-${author.id}", posts, admin_bar, logged_bar, nav, author_structure))?)
     }
     let show_on_front = get_option(mut db, "show_on_front", "posts")?
     if show_on_front == "page" {
@@ -380,7 +388,8 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     }
     let all = list_front(mut db, logged)?
     let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-    html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, false, "", nav))?)
+    let front_structure = get_option(mut db, "permalink_structure", "")?.trim().clone()
+    html_response(200, theme_apply(mut db, render_home(site, posts, admin_bar, logged_bar, false, "", nav, front_structure))?)
 }
 
 fn safe_redirect(target: str) -> str {
@@ -2567,7 +2576,6 @@ fn handle_permalink_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
         permalink_structure: get_option(mut db, "permalink_structure", "")?,
         category_base: get_option(mut db, "category_base", "")?,
         tag_base: get_option(mut db, "tag_base", "")?,
-        wp_random_base: get_option(mut db, "wp_random_base", "")?,
     }
     let notice = if form_get(pairs, "settings-updated") == "true" { "Permalink structure updated." } else { "" }
     let nv = nonce("options-permalink", user.id)
@@ -2588,9 +2596,9 @@ fn handle_permalink_post(req: http.Request, mut db: bsqlite.Database) -> http.Re
     let structure = if selection == "custom" { form_get(pairs, "permalink_structure").trim().clone() } else { selection.trim().clone() }
     let safe_structure = if structure.len() == 0u64 || structure.starts_with("/") { structure } else { "/${structure}" }
     set_option(mut db, "permalink_structure", safe_structure)?
-    set_option(mut db, "category_base", form_get(pairs, "category_base").trim())?
-    set_option(mut db, "tag_base", form_get(pairs, "tag_base").trim())?
-    set_option(mut db, "wp_random_base", form_get(pairs, "wp_random_base").trim())?
+    set_option(mut db, "rewrite_support", if safe_structure.len() > 0u64 { "1" } else { "0" })?
+    set_option(mut db, "category_base", clean_term_base(form_get(pairs, "category_base")))?
+    set_option(mut db, "tag_base", clean_term_base(form_get(pairs, "tag_base")))?
     redirect_absolute(req, "/wp-admin/options-permalink.php?settings-updated=true")
 }
 
@@ -5074,7 +5082,7 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
     }
 
     // Category archives and feeds.
-    let cb = get_option(mut db, "category_base", "category")?.trim().clone()
+    let cb = clean_term_base(get_option(mut db, "category_base", "")?)
     let cat_base = if cb.len() == 0u64 { "/category" } else { normalize_path("/${cb}") }
     let cats = list_categories(mut db)?
     for i in 0..cats.len() {
@@ -5100,7 +5108,7 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
     }
 
     // Tag archives and feeds.
-    let tb = get_option(mut db, "tag_base", "tag")?.trim().clone()
+    let tb = clean_term_base(get_option(mut db, "tag_base", "")?)
     let tag_base = if tb.len() == 0u64 { "/tag" } else { normalize_path("/${tb}") }
     let tags = list_tags(mut db)?
     for i in 0..tags.len() {
@@ -5193,6 +5201,20 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_install_get(req, pairs)
     }
 
+    if path == "/wp-json" || path.starts_with("/wp-json/") {
+        if rewrite_enabled(mut db)? {
+            let route = if path == "/wp-json" || path == "/wp-json/" { "/" } else { path["/wp-json".len()..].clone() }
+            let rp: Vec<(str, str)> = Vec.new()
+            for i in 0..pairs.len() {
+                match pairs.get_view(i) {
+                    .Some(kv) => rp.push((kv.0.clone(), kv.1.clone())),
+                    .None => {}
+                }
+            }
+            rp.push(("rest_route", route))
+            return handle_rest(req, rp, mut db, db_path)?
+        }
+    }
     if path == "/" || path == "/index.php" {
         if form_has(pairs, "rest_route") {
             return handle_rest(req, pairs, mut db, db_path)?

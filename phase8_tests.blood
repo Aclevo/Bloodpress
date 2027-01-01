@@ -132,24 +132,25 @@ test "phase8 settings tools privacy export and import" {
             assert pl.status == 200
             let plb = p8_body(pl)
             assert p8_contains(plb, "<title>Permalink Settings ‹ Bloodpress Lab — Bloodpress</title>")
-            for f in ["Common Settings", "Optional", "name=\"selection\"", "name=\"permalink_structure\"", "name=\"category_base\"", "name=\"tag_base\"", "name=\"wp_random_base\"", "value=\"/%year%/%monthnum%/%day%/%postname%/\"", "value=\"/archives/%post_id%/\"", "value=\"/%postname%/\"", "value=\"custom\""].to_vec() {
+            for f in ["Common Settings", "Optional", "name=\"selection\"", "name=\"permalink_structure\"", "name=\"category_base\"", "name=\"tag_base\"", "value=\"/%year%/%monthnum%/%day%/%postname%/\"", "value=\"/archives/%post_id%/\"", "value=\"/%postname%/\"", "value=\"custom\"", "wp_random_base"] .to_vec() {
                 assert p8_contains(plb, f)
             }
-            let plc = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", "custom"), ("permalink_structure", "/archives/%post_id%"), ("category_base", "cat"), ("tag_base", "tag"), ("wp_random_base", "rnd")].to_vec())
+            assert !p8_contains(plb, "name=\"wp_random_base\"")
+            let plc = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", "custom"), ("permalink_structure", "/archives/%post_id%"), ("category_base", "cat"), ("tag_base", "tag")].to_vec())
             assert plc.status == 302
             assert p8_index(plc.headers, "http://localhost/wp-admin/options-permalink.php?settings-updated=true") >= 0i64
             let pl2 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))
             assert p8_contains(pl2, "Permalink structure updated.")
-            assert p8_contains(pl2, "value=\"/archives/%post_id%\"") && p8_contains(pl2, "value=\"cat\"") && p8_contains(pl2, "value=\"rnd\"")
+            assert p8_contains(pl2, "value=\"/archives/%post_id%\"") && p8_contains(pl2, "value=\"cat\"")
             let rest9 = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/4", "")
             assert rest9.status == 200
             assert p8_contains(p8_body(rest9), "\"link\":\"http://127.0.0.1:8080/archives/4\"")
             let redir = http.call(.Get, "/?p=4", "")
             assert redir.status == 301
             assert p8_header(redir.headers, "Location") == "/archives/4"
-            let pretty404 = http.call(.Get, "/archives/4/", "")
-            assert pretty404.status == 404
-            let plp = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", ""), ("permalink_structure", ""), ("category_base", ""), ("tag_base", ""), ("wp_random_base", "")].to_vec())
+            let pretty = http.call(.Get, "/archives/4/", "")
+            assert pretty.status == 200
+            let plp = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", ""), ("permalink_structure", ""), ("category_base", ""), ("tag_base", "")].to_vec())
             assert plp.status == 302
             assert p8_index(plp.headers, "http://localhost/wp-admin/options-permalink.php?settings-updated=true") >= 0i64
             let pl3 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))

@@ -171,7 +171,8 @@ async function main() {
     await navigate(`${base}/wp-admin/options-permalink.php`);
     assert((await evaluate('document.title')) === 'Permalink Settings ‹ Bloodpress Lab — Bloodpress', 'permalinks title');
     body = await evaluate('document.body.textContent');
-    assert(body.includes('Common Settings') && body.includes('Optional') && await evaluate(`!!document.querySelector('input[name="wp_random_base"]') && !!document.querySelector('input[name="category_base"]') && !!document.querySelector('input[name="tag_base"]')`), 'permalink fields');
+    assert(body.includes('Common Settings') && body.includes('Optional') && await evaluate(`!document.querySelector('input[name="wp_random_base"]') && !!document.querySelector('input[name="category_base"]') && !!document.querySelector('input[name="tag_base"]')`), 'permalink fields');
+    assert(body.includes('wp_random_base'), 'permalink random base note');
     assert(await evaluate(`!!document.querySelector('input[name="selection"][value="/archives/%post_id%/"]') && !!document.querySelector('input[name="selection"][value="custom"]')`), 'permalink radios');
     await evaluate(`
       document.querySelector('input[name="selection"][value="custom"]').checked = true;
@@ -185,7 +186,7 @@ async function main() {
     assert(restPost && typeof restPost.link === 'string' && restPost.link.endsWith('/archives/' + postId), 'REST custom link ' + JSON.stringify(restPost));
     let redirectResult = await evaluate(`fetch('/?p=${postId}').then(r => ({status: r.status, url: r.url}))`);
     assert(redirectResult.url.endsWith('/archives/' + postId), 'canonical redirect URL ' + redirectResult.url);
-    assert(redirectResult.status === 404, 'pretty path returns 404 without rewrites');
+    assert(redirectResult.status === 200, 'pretty path works when rewrite follows structure');
     await navigate(`${base}/wp-admin/options-permalink.php`);
     await evaluate(`
       document.querySelector('input[name="selection"][value=""]').checked = true;

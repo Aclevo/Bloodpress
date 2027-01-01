@@ -187,16 +187,31 @@ fn front_shell(site: str, doc_title: str, body_class: str, admin_bar: str, nav: 
     """
 }
 
-fn post_link(p: Post) -> str {
-    if p.post_type == "page" { "/?page_id=${p.id}" } else { "/?p=${p.id}" }
+fn post_link_with(p: Post, permalink_structure: str) -> str {
+    if p.post_type == "page" { return "/?page_id=${p.id}" }
+    let structure = permalink_structure.trim().clone()
+    if structure.len() == 0u64 { return "/?p=${p.id}" }
+    let y = if p.date_utc.len() >= 4u64 { p.date_utc[0..4].clone() } else { "1970" }
+    let m = if p.date_utc.len() >= 7u64 { p.date_utc[5..7].clone() } else { "01" }
+    let d = if p.date_utc.len() >= 10u64 { p.date_utc[8..10].clone() } else { "01" }
+    let slug = if p.slug.len() > 0u64 { p.slug.clone() } else { "post" }
+    let path = structure.replace("%post_id%", "${p.id}").replace("%postname%", slug).replace("%year%", y).replace("%monthnum%", m).replace("%day%", d)
+    let trimmed = if path.ends_with("/") { path[0..path.len() - 1u64].clone() } else { path }
+    if trimmed.len() == 0u64 || !trimmed.starts_with("/") { "/?p=${p.id}" } else { trimmed }
 }
 
-fn post_card_html(p: Post) -> str {
+fn tag_archive_link(slug: str, permalink_structure: str, tag_base: str) -> str {
+    if permalink_structure.trim().len() == 0u64 { return "/?tag=${slug}" }
+    let trail = if permalink_structure.trim().ends_with("/") { "/" } else { "" }
+    "${tag_base}/${slug}${trail}"
+}
+
+fn post_card_html(p: Post, permalink_structure: str) -> str {
     let title_esc = esc(p.title)
     let prefix = private_prefix(p.status)
     let date = format_date_display(p.date_utc)
     let cat = if p.category_name.len() > 0u64 { " · ${esc(p.category_name)}" } else { "" }
-    let link = post_link(p)
+    let link = post_link_with(p, permalink_structure)
     """
     <article class="post-card">
       <h2 class="post-title"><a href="${link}">${prefix}${title_esc}</a></h2>
@@ -248,6 +263,7 @@ pub fn render_home(
     is_search: bool,
     query: str,
     nav: str,
+    permalink_structure: str,
 ) -> str {
     let content: str = ""
     if is_search {
@@ -267,7 +283,7 @@ pub fn render_home(
                     let title_esc = esc(p.title)
                     let date = format_date_display(p.date_utc)
                     let cat = if p.category_name.len() > 0u64 { " · ${esc(p.category_name)}" } else { "" }
-                    let link = post_link(p)
+                    let link = post_link_with(p.to_owned(), permalink_structure)
                     content.push("""
                     <article class="post-card search-result">
                       <h2 class="post-title"><a href="${link}">${title_esc}</a></h2>
@@ -276,7 +292,7 @@ pub fn render_home(
                     </article>
                     """)
                 } else {
-                    content.push(post_card_html(p.to_owned()))
+                    content.push(post_card_html(p.to_owned(), permalink_structure))
                 }
             }
             .None => {}
@@ -304,6 +320,8 @@ pub fn render_single(
     comment_count: i64,
     unapproved: i64,
     pending_html: str,
+    permalink_structure: str,
+    tag_base: str,
 ) -> str {
     let prefix = if locked { "Protected: " } else { private_prefix(post.status) }
     let title_esc = esc(post.title)
@@ -327,7 +345,8 @@ pub fn render_single(
                 match tags.get_view(i) {
                     .Some(t) => {
                         if i > 0u64 { tag_html.push(", ") }
-                        tag_html.push("<a href=\"/?tag=${esc(t.slug)}\">${esc(t.name)}</a>")
+                        let tlink = tag_archive_link(esc(t.slug), permalink_structure, tag_base)
+                        tag_html.push("<a href=\"${tlink}\">${esc(t.name)}</a>")
                     }
                     .None => {}
                 }
@@ -401,6 +420,7 @@ pub fn render_archive(
     admin_bar: str,
     logged_in: bool,
     nav: str,
+    permalink_structure: str,
 ) -> str {
     let content = "<h1>${esc(heading)}</h1>\n"
     if posts.is_empty() {
@@ -408,7 +428,7 @@ pub fn render_archive(
     }
     for i in 0..posts.len() {
         match posts.get_view(i) {
-            .Some(p) => content.push(post_card_html(p.to_owned())),
+            .Some(p) => content.push(post_card_html(p.to_owned(), permalink_structure)),
             .None => {}
         }
     }
@@ -465,13 +485,13 @@ fn feed_description(p: Post, use_excerpt: bool) -> str {
     }
 }
 
-pub fn render_feed_rss(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool) -> str {
+pub fn render_feed_rss(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool, permalink_structure: str) -> str {
     let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n<channel>\n"
     out.push("<title>${esc(site)}</title>\n<link>${esc(home)}/</link>\n<description>${esc(description)}</description>\n<language>en-US</language>\n")
     for i in 0..posts.len() {
         match posts.get_view(i) {
             .Some(p) => {
-                let link = "${home}/?p=${p.id}"
+                let link = "${home}${post_link_with(p.to_owned(), permalink_structure)}"
                 out.push("<item>\n<title>${esc(p.title)}</title>\n<link>${esc(link)}</link>\n<guid isPermaLink=\"false\">${esc(link)}</guid>\n<pubDate>${esc(p.date_utc)}</pubDate>\n<description>${feed_description(p.to_owned(), use_excerpt)}</description>\n</item>\n")
             }
             .None => {}
@@ -481,13 +501,13 @@ pub fn render_feed_rss(site: str, home: str, description: str, posts: Vec<Post>,
     out
 }
 
-pub fn render_feed_atom(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool) -> str needs { std.sys.Clock } {
+pub fn render_feed_atom(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool, permalink_structure: str) -> str needs { std.sys.Clock } {
     let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n"
     out.push("<title>${esc(site)}</title>\n<subtitle>${esc(description)}</subtitle>\n<link href=\"${esc(home)}/\" rel=\"alternate\"/>\n<id>${esc(home)}/</id>\n<updated>${esc(now_utc())}</updated>\n")
     for i in 0..posts.len() {
         match posts.get_view(i) {
             .Some(p) => {
-                let link = "${home}/?p=${p.id}"
+                let link = "${home}${post_link_with(p.to_owned(), permalink_structure)}"
                 out.push("<entry>\n<title>${esc(p.title)}</title>\n<link href=\"${esc(link)}\" rel=\"alternate\"/>\n<id>${esc(link)}</id>\n<updated>${esc(p.modified_utc)}</updated>\n<summary type=\"html\">${feed_description(p.to_owned(), use_excerpt)}</summary>\n</entry>\n")
             }
             .None => {}
@@ -497,12 +517,12 @@ pub fn render_feed_atom(site: str, home: str, description: str, posts: Vec<Post>
     out
 }
 
-pub fn render_feed_rdf(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool) -> str {
+pub fn render_feed_rdf(site: str, home: str, description: str, posts: Vec<Post>, use_excerpt: bool, permalink_structure: str) -> str {
     let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" xmlns=\"http://purl.org/rss/1.0/\">\n"
     out.push("<channel rdf:about=\"${esc(home)}/\">\n<title>${esc(site)}</title>\n<link>${esc(home)}/</link>\n<description>${esc(description)}</description>\n<items>\n<rdf:Seq>\n")
     for i in 0..posts.len() {
         match posts.get_view(i) {
-            .Some(p) => out.push("<rdf:li rdf:resource=\"${esc(home)}/?p=${p.id}\"/>\n"),
+            .Some(p) => out.push("<rdf:li rdf:resource=\"${esc(home)}${esc(post_link_with(p.to_owned(), permalink_structure))}\"/>\n"),
             .None => {}
         }
     }
@@ -510,7 +530,7 @@ pub fn render_feed_rdf(site: str, home: str, description: str, posts: Vec<Post>,
     for i in 0..posts.len() {
         match posts.get_view(i) {
             .Some(p) => {
-                let link = "${home}/?p=${p.id}"
+                let link = "${home}${post_link_with(p.to_owned(), permalink_structure)}"
                 out.push("<item rdf:about=\"${esc(link)}\">\n<title>${esc(p.title)}</title>\n<link>${esc(link)}</link>\n<description>${feed_description(p.to_owned(), use_excerpt)}</description>\n</item>\n")
             }
             .None => {}
@@ -4395,7 +4415,6 @@ pub struct PermalinkSettings {
     pub permalink_structure: str,
     pub category_base: str,
     pub tag_base: str,
-    pub wp_random_base: str,
 }
 
 pub fn render_permalink_settings(site: str, user: User, nonce_v: str, vals: PermalinkSettings, notice: str) -> str {
@@ -4404,7 +4423,7 @@ pub fn render_permalink_settings(site: str, user: User, nonce_v: str, vals: Perm
         "Plain <code>/?p=123</code>",
         "Day and name <code>/2026/12/31/sample-post/</code>",
         "Month and name <code>/2026/12/sample-post/</code>",
-        "Archives <code>/archives/123</code>",
+        "Numeric <code>/archives/123</code>",
         "Post name <code>/sample-post/</code>",
         "Custom Structure",
     ]
@@ -4431,8 +4450,9 @@ pub fn render_permalink_settings(site: str, user: User, nonce_v: str, vals: Perm
       <table class="form-table">
         <tr><th><label for="category_base">Category base</label></th><td><input type="text" name="category_base" id="category_base" value="${esc(vals.category_base)}"></td></tr>
         <tr><th><label for="tag_base">Tag base</label></th><td><input type="text" name="tag_base" id="tag_base" value="${esc(vals.tag_base)}"></td></tr>
-        <tr><th><label for="wp_random_base">Random base</label></th><td><input type="text" name="wp_random_base" id="wp_random_base" value="${esc(vals.wp_random_base)}"></td></tr>
       </table>
+      <p class="description">The <code>wp_random_base</code> option has no WordPress meaning and does not affect URLs. It is no longer shown here.</p>
+      <p class="description">Pretty URLs (rewrite support) are enabled when a non-plain permalink structure is saved, and disabled for the Plain setting.</p>
       <p><button type="submit" name="submit" class="button">Save Changes</button></p>
     </form>
     """
