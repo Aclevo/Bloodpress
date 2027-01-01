@@ -1988,7 +1988,10 @@ pub fn list_posts_by_status(mut db: bsqlite.Database, post_type: str, status_fil
 
 pub fn open_db(path: str) -> Option<bsqlite.Database> needs { std.sys.Fs } {
     match try bsqlite.Database.open_rw(path) {
-        .Ok(db) => Option.Some(db)
+        .Ok(db) => {
+            db.set_busy_timeout(std.time.Duration { ns: 5_000_000_000i64 })
+            Option.Some(db)
+        }
         .Err(_) => Option.None
     }
 }
