@@ -432,6 +432,29 @@ fn rest_auth(mut db: bsqlite.Database, req: http.Request) -> RestAuth needs { st
     let name = session_cookie_name(site_url)
     let token = http.cookie_str_opt(req.wire(), req.rx.view_of(), name) ?? ""
     if token.len() == 0u64 {
+        let authz = (req.header("Authorization") ?? "").trim().clone()
+        let lower = std.text.ascii_lower_str(authz.clone()).trim().clone()
+        if lower.starts_with("basic ") && request_is_https(req) {
+            let b64 = authz[6..].clone()
+            match try std.enc.base64_decode_vec(std.bytes.of_str(b64), std.enc.Base64.Standard) {
+                .Ok(raw) => {
+                    let decoded = std.text.from_utf8_slice(raw.view_of()) ?? ""
+                    let colon = match try decoded.find(":") {
+                        .Ok(i) => i,
+                        .Err(_) => decoded.len(),
+                    }
+                    if colon < decoded.len() {
+                        let login = decoded[0..colon].clone()
+                        let pw = decoded[colon + 1u64..].clone()
+                        match verify_application_password(mut db, login, pw)? {
+                            .Some(u) => return RestAuth.User { user: u },
+                            .None => return RestAuth.Anon,
+                        }
+                    }
+                }
+                .Err(_) => return RestAuth.Anon,
+            }
+        }
         return RestAuth.Anon
     }
     match user_from_token(mut db, token)? {
@@ -628,6 +651,13 @@ fn base_file_name(p: str) -> str {
         return p[last.to_u64() + 1u64..].clone()
     }
     p.clone()
+}
+
+fn app_password_json(a: AppPassword, password: str) -> str {
+    let pw = if password.len() > 0u64 { "\"password\":\"${json_esc(password.clone())}\"," } else { "" }
+    let last_used = if a.last_used.len() > 0u64 { "\"${json_esc(a.last_used.clone())}\"" } else { "null" }
+    let last_ip = if a.last_ip.len() > 0u64 { "\"${json_esc(a.last_ip.clone())}\"" } else { "null" }
+    "{\"uuid\":\"${a.app_id}\",${pw}\"id\":\"${a.app_id}\",\"name\":\"${json_esc(a.name.clone())}\",\"app_id\":\"${a.app_id}\",\"created\":\"${json_esc(a.created.clone())}\",\"last_used\":${last_used},\"last_ip\":${last_ip}}"
 }
 
 fn attachment_json(mut db: bsqlite.Database, a: Attachment) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -1036,15 +1066,71 @@ fn rest_users(
             .None => return rest_error(401u16, "rest_forbidden", "Sorry, you are not allowed to do that.", ""),
             .Some(_) => {}
         }
-        let _ = target_id
+        let https = request_is_https(req)
+        if segs.len() == 5u64 && method is .Get && !https {
+            return rest_json(200u16, "[]")
+        }
+        if !https {
+            return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
+        }
+        let viewer_id = match viewer { .Some(v) => v.id, .None => 0i64 }
+        let viewer_admin = match viewer { .Some(v) => role_can(v.role, "list_users"), .None => false }
+        if target_id <= 0i64 {
+            return rest_error(404u16, "rest_user_invalid_id", "Invalid user ID.", "")
+        }
+        match find_user(mut db, target_id)? {
+            .Some(_) => {}
+            .None => return rest_error(404u16, "rest_user_invalid_id", "Invalid user ID.", ""),
+        }
+        if target_id != viewer_id && !viewer_admin {
+            return rest_error(403u16, "rest_forbidden", "Sorry, you are not allowed to do that.", "")
+        }
         if segs.len() == 5u64 {
+            if method is .Get {
+                let apps = list_application_passwords(mut db, target_id)?
+                let items: Vec<str> = Vec.new()
+                for i in 0..apps.len() {
+                    match apps.get_view(i) {
+                        .Some(a) => items.push(app_password_json(a.to_owned(), "")),
+                        .None => {}
+                    }
+                }
+                return rest_json(200u16, "[${std.text.join(items, ",")}]")
+            }
             if method is .Post {
-                return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
+                let name_in = param_str(body, pairs, is_json, "name", "")
+                let final_name = if name_in.trim().len() == 0u64 { "Application password".clone() } else { name_in.trim().clone() }
+                let pw = match try random_app_password() {
+                    .Ok(v) => v,
+                    .Err(_) => return rest_error(500u16, "rest_application_password_failed", "Could not create application password.", ""),
+                }
+                let app_pk = create_application_password(mut db, target_id, final_name, pw.clone())?
+                match get_application_password(mut db, target_id, app_pk)? {
+                    .Some(a) => return rest_json(201u16, app_password_json(a, pw.clone())),
+                    .None => return rest_error(500u16, "rest_application_password_failed", "Could not create application password.", ""),
+                }
             }
             if method is .Delete {
-                return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
+                let _ = revoke_all_application_passwords(mut db, target_id)?
+                return rest_json(200u16, "{\"deleted\":true}")
             }
-            return rest_json(200u16, "[]")
+            return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
+        }
+        if segs.len() == 6u64 {
+            let apid = parse_uint(segs[5])
+            match get_application_password(mut db, target_id, apid)? {
+                .None => return rest_error(404u16, "rest_application_password_not_found", "Application password not found.", ""),
+                .Some(a) => {
+                    if method is .Get {
+                        return rest_json(200u16, app_password_json(a, ""))
+                    }
+                    if method is .Delete {
+                        let _ = revoke_application_password(mut db, target_id, apid)?
+                        return rest_json(200u16, "{\"deleted\":true,\"previous\":${app_password_json(a, "")}}")
+                    }
+                }
+            }
+            return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
         }
         return rest_error(501u16, "application_passwords_disabled", "Application passwords are not available.", "")
     }

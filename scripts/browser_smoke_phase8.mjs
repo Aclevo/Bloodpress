@@ -234,9 +234,12 @@ async function main() {
     body = await evaluate('document.body.textContent');
     for (const imp of ['Blogger', 'Categories and Tags Converter', 'LiveJournal', 'Movable Type and TypePad', 'RSS', 'Tumblr', 'Bloodpress']) assert(body.includes(imp), 'importer ' + imp);
     assert(body.includes('Install Now') && body.includes('Details'), 'importer links');
-    await evaluate(`document.querySelector('a[href*="plugin-install.php?tab=search"]').click(); true;`);
-    await waitFor(`location.pathname === '/wp-admin/plugin-install.php' && document.readyState === 'complete'`, 'import install link');
-    assert(!(await evaluate('document.body.textContent')).includes('Successfully installed'), 'importer link does not fake installation');
+    await navigate(`${base}/wp-admin/import.php?importer=bloodpress`);
+    assert((await evaluate('document.title')) === 'Import ‹ Bloodpress Lab — Bloodpress', 'importer page title');
+    body = await evaluate('document.body.textContent');
+    assert(body.includes('Upload file and import') && (await evaluate('!!document.querySelector(\'input[name="import_file"]\')')), 'WXR upload form');
+    await navigate(`${base}/wp-admin/plugin-install.php?tab=search&s=WordPress`);
+    assert(!(await evaluate('document.body.textContent')).includes('Successfully installed'), 'plugin install page does not fake installation');
 
     // 6. Export form and WXR downloads.
     await navigate(`${base}/wp-admin/export.php`);

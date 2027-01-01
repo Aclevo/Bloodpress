@@ -58,6 +58,15 @@ fn request_user(mut db: bsqlite.Database, req: http.Request) -> Option<User> nee
     user_from_token(mut db, token)?
 }
 
+fn request_is_https(req: http.Request) -> bool {
+    let proto = std.text.ascii_lower_str((req.header("X-Forwarded-Proto") ?? "").trim().clone())
+    if proto == "https" {
+        return true
+    }
+    let ssl = std.text.ascii_lower_str((req.header("X-Forwarded-Ssl") ?? "").trim().clone())
+    ssl == "on"
+}
+
 fn request_origin(req: http.Request) -> str {
     let host = req.header("Host") ?? "127.0.0.1:8080"
     let proto = req.header("X-Forwarded-Proto") ?? ""
@@ -1147,9 +1156,11 @@ fn handle_profile_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
     }
     let site = site_title(mut db)?
     let success = if form_get(pairs, "updated") == "true" { "Profile updated." } else { "" }
+    if form_get(pairs, "app-password-revoked") == "true" { success = "Application password revoked." }
     let nv = nonce("update_user", user.id)
     let errors: Vec<str> = Vec.new()
-    html_response(200, render_profile(site, user, nv, success, errors))
+    let apps = list_application_passwords(mut db, user.id)?
+    html_response(200, render_profile(site, user, nv, success, errors, apps, "", ""))
 }
 
 fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
@@ -1161,6 +1172,32 @@ fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     let site = site_title(mut db)?
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
     let pairs = http.Form.parse(body)
+    let paction = form_get(pairs, "profile_action")
+    if paction == "create_application_password" {
+        if form_get(pairs, "_wpnonce") != nonce("create_application_password", user.id) {
+            return forbidden()
+        }
+        let name_in = form_get(pairs, "app_password_name").trim().clone()
+        let final_name = if name_in.len() == 0u64 { "Application password".clone() } else { name_in }
+        let pw = random_app_password()?
+        let _ = create_application_password(mut db, user.id, final_name, pw.clone())?
+        let apps = list_application_passwords(mut db, user.id)?
+        let nv = nonce("update_user", user.id)
+        return html_response(200, render_profile(site, user, nv, "", Vec.new(), apps, pw, ""))
+    }
+    if paction == "revoke_application_password" {
+        if form_get(pairs, "_wpnonce") != nonce("revoke_application_password", user.id) {
+            return forbidden()
+        }
+        let apid = parse_uint(form_get(pairs, "app_password_id"))
+        let ok = revoke_application_password(mut db, user.id, apid)?
+        if !ok {
+            let apps = list_application_passwords(mut db, user.id)?
+            let nv = nonce("update_user", user.id)
+            return html_response(200, render_profile(site, user, nv, "", Vec.new(), apps, "", "Application password not found."))
+        }
+        return redirect_response("/wp-admin/profile.php?app-password-revoked=true")
+    }
     if form_get(pairs, "_wpnonce") != nonce("update_user", user.id) {
         return forbidden()
     }
@@ -1183,7 +1220,8 @@ fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
     }
     if errors.len() > 0u64 {
         let nv = nonce("update_user", user.id)
-        return html_response(200, render_profile(site, user, nv, "", errors))
+        let apps = list_application_passwords(mut db, user.id)?
+        return html_response(200, render_profile(site, user, nv, "", errors, apps, "", ""))
     }
     let _ = update_profile(mut db, user.id, first_name, last_name, nickname, display_name, email, website, description)?
     if pass1.len() > 0u64 {
@@ -1206,6 +1244,7 @@ fn general_cfg(mut db: bsqlite.Database) -> GeneralSettings needs { std.sys.Fs }
         date_format: get_option(mut db, "date_format", "")?,
         time_format: get_option(mut db, "time_format", "")?,
         start_of_week: get_option(mut db, "start_of_week", "0")?,
+        site_icon: get_option(mut db, "site_icon", "0")?,
     }
 }
 
@@ -1221,6 +1260,102 @@ fn handle_general_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
     let errors = take_flash_notices(mut db)?
     let nv = nonce("options-general", user.id)
     html_response(200, render_general_settings(site, user, nv, cfg, success, errors))
+}
+
+fn handle_general_post(req: http.Request, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_options") {
+        return forbidden()
+    }
+    let ct = req.header("Content-Type") ?? ""
+    let body_bytes = http.Request.body_bytes(req)
+    let body_str = std.text.from_utf8_slice(body_bytes) ?? ""
+    let form_pairs = http.Form.parse(body_str)
+    let action = form_get(form_pairs.clone(), "action")
+    let nonce_in = form_get(form_pairs.clone(), "_wpnonce")
+    let file_part: Option<UploadPart> = Option.None
+    if std.text.ascii_lower_str(ct.clone()).contains("multipart/form-data") {
+        let body_vec: Vec<u8> = Vec.new()
+        for i in 0..body_bytes.len() {
+            body_vec.push(body_bytes[i])
+        }
+        let parts = parse_multipart(body_vec.view_of(), ct)
+        for i in 0..parts.len() {
+            match parts.get_view(i) {
+                .Some(p) => {
+                    if p.name == "action" {
+                        action = std.text.from_utf8_slice(p.data.view_of()) ?? ""
+                    }
+                    if p.name == "_wpnonce" {
+                        nonce_in = std.text.from_utf8_slice(p.data.view_of()) ?? ""
+                    }
+                    if p.name == "site_icon_file" && p.filename.len() > 0u64 {
+                        file_part = Option.Some(UploadPart { name: p.name.clone(), filename: p.filename.clone(), content_type: p.content_type.clone(), data: p.data.clone() })
+                    }
+                }
+                .None => {}
+            }
+        }
+    }
+    if action == "upload_site_icon" {
+        if nonce_in != nonce("upload_site_icon", user.id) {
+            return forbidden()
+        }
+        let part = match file_part {
+            .Some(p) => p,
+            .None => {
+                push_flash_notice(mut db, "No Site Icon file was uploaded.")?
+                return redirect_response("/wp-admin/options-general.php")
+            }
+        }
+        let data = part.data.clone()
+        let (w, h) = png_dimensions(data.view_of())
+        if w <= 0i64 || h <= 0i64 {
+            push_flash_notice(mut db, "The Site Icon must be a valid PNG image.")?
+            return redirect_response("/wp-admin/options-general.php")
+        }
+        let up = upload_file(mut db, db_path.clone(), part.filename.clone(), data.clone(), user.id, 0i64, "Site Icon".clone())?
+        match up {
+            UploadResult.Ok { id } => {
+                let base_dir = uploads_base(db_path)
+                std.sys.Fs.make_dir_all(base_dir.clone())?
+                let icon32: Vec<u8> = match png_resize(data.view_of(), 32i64, 32i64) {
+                    .Some(resized) => resized,
+                    .None => data.clone(),
+                }
+                let icon180: Vec<u8> = match png_resize(data.view_of(), 180i64, 180i64) {
+                    .Some(resized) => resized,
+                    .None => data.clone(),
+                }
+                std.sys.Fs.write(std.path.join(base_dir.clone(), "site-icon-32.png".clone()), icon32)?
+                std.sys.Fs.write(std.path.join(base_dir.clone(), "site-icon-180.png".clone()), icon180)?
+                set_option(mut db, "site_icon", "${id}")?
+                return redirect_response("/wp-admin/options-general.php?settings-updated=true")
+            }
+            UploadResult.BadType => {
+                push_flash_notice(mut db, "Sorry, you are not allowed to upload this file type.")?
+            }
+            UploadResult.TooBig => {
+                push_flash_notice(mut db, "The uploaded file exceeds the maximum upload size of 2 MB.")?
+            }
+            UploadResult.BadName => {
+                push_flash_notice(mut db, "The file name is not valid.")?
+            }
+            UploadResult.WriteFail { message } => {
+                push_flash_notice(mut db, message)?
+            }
+        }
+        return redirect_response("/wp-admin/options-general.php")
+    }
+    if action == "remove_site_icon" {
+        if nonce_in != nonce("remove_site_icon", user.id) {
+            return forbidden()
+        }
+        set_option(mut db, "site_icon", "0")?
+        return redirect_response("/wp-admin/options-general.php?settings-updated=true")
+    }
+    redirect_response("/wp-admin/options-general.php")
 }
 
 fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -2158,7 +2293,31 @@ fn handle_fonts(req: http.Request, mut db: bsqlite.Database) -> http.Response ne
         return forbidden()
     }
     let site = site_title(mut db)?
-    html_response(200, render_fonts(site, user))
+    let families = installed_font_families()
+    let notice = ""
+    let error = ""
+    if http.Request.method(req) is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bp = http.Form.parse(body)
+        let slug = form_get(bp.clone(), "font_family").trim().clone()
+        let action = form_get(bp.clone(), "action")
+        if form_get(bp.clone(), "_wpnonce") != nonce("font_family_${slug}", user.id) {
+            return forbidden()
+        }
+        if !font_family_exists(slug.clone()) {
+            error = "Font family not found."
+        } else if action == "activate_font" {
+            let _ = set_font_family_active(mut db, slug.clone(), true)?
+            notice = "Font family activated."
+        } else if action == "deactivate_font" {
+            let _ = set_font_family_active(mut db, slug.clone(), false)?
+            notice = "Font family deactivated."
+        } else {
+            error = "Unknown font family action."
+        }
+    }
+    let active = active_font_families(mut db)?
+    html_response(200, render_fonts(site, user, families, active, notice, error))
 }
 
 fn handle_legacy_widgets(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -2339,12 +2498,51 @@ fn form_get_pairs_query(req: http.Request, key: str) -> str {
     form_get(pairs, key)
 }
 
+fn connector_name_for(slug: str) -> str {
+    match slug {
+        "akismet" => "Akismet Anti-spam"
+        "anthropic" => "Anthropic"
+        "google" => "Google"
+        "openai" => "OpenAI"
+        _ => ""
+    }
+}
+
 fn handle_connectors(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "manage_options") { return forbidden() }
     let site = site_title(mut db)?
-    html_response(200, render_connectors(site, user))
+    let notice = ""
+    let error = ""
+    if http.Request.method(req) is .Post {
+        let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
+        let bp = http.Form.parse(body)
+        let slug = form_get(bp.clone(), "connector").trim().clone()
+        let action = form_get(bp.clone(), "action")
+        if form_get(bp.clone(), "_wpnonce") != nonce("connector_${slug}", user.id) {
+            return forbidden()
+        }
+        if connector_name_for(slug.clone()).len() == 0u64 {
+            error = "Unknown connector."
+        } else if action == "connect_connector" {
+            set_option(mut db, "bp_connector_${slug}", "1")?
+            notice = "Connector connected."
+        } else if action == "disconnect_connector" {
+            set_option(mut db, "bp_connector_${slug}", "0")?
+            notice = "Connector disconnected."
+        } else {
+            error = "Unknown connector action."
+        }
+    }
+    let slugs = ["akismet", "anthropic", "google", "openai"]
+    let providers: Vec<(str, str, bool)> = Vec.new()
+    for i in 0..slugs.len() {
+        let slug = slugs[i]
+        let connected = get_option(mut db, "bp_connector_${slug}", "0")? == "1"
+        providers.push((slug.clone(), connector_name_for(slug.clone()), connected))
+    }
+    html_response(200, render_connectors(site, user, providers, notice, error))
 }
 
 fn handle_tools(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -2355,12 +2553,289 @@ fn handle_tools(req: http.Request, mut db: bsqlite.Database) -> http.Response ne
     html_response(200, render_tools(site, user))
 }
 
-fn handle_import(req: http.Request, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_import(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let user_opt = guard_admin(req, mut db)?
     let .Some(user) = user_opt else { return login_redirect() }
     if !role_can(user.role, "import") { return forbidden() }
     let site = site_title(mut db)?
-    html_response(200, render_import(site, user))
+    let importer = form_get(pairs.clone(), "importer")
+    if importer == "bloodpress" && http.Request.method(req) is .Post {
+        let ct = req.header("Content-Type") ?? ""
+        let body_bytes = http.Request.body_bytes(req)
+        let body_vec: Vec<u8> = Vec.new()
+        for i in 0..body_bytes.len() {
+            body_vec.push(body_bytes[i])
+        }
+        let parts = parse_multipart(body_vec.view_of(), ct)
+        let nonce_in = ""
+        let file_data: Option<Vec<u8>> = Option.None
+        for i in 0..parts.len() {
+            match parts.get_view(i) {
+                .Some(p) => {
+                    if p.name == "_wpnonce" {
+                        nonce_in = std.text.from_utf8_slice(p.data.view_of()) ?? ""
+                    }
+                    if p.name == "import_file" && p.filename.len() > 0u64 {
+                        file_data = Option.Some(p.data.clone())
+                    }
+                }
+                .None => {}
+            }
+        }
+        if nonce_in != nonce("import", user.id) {
+            return forbidden()
+        }
+        let data = match file_data {
+            .Some(d) => d,
+            .None => return html_response(200, render_import(site, user, "bloodpress", "", "No WXR file was uploaded. Please select a file."))
+        }
+        let xml = std.text.from_utf8_slice(data.view_of()) ?? ""
+        if !xml.contains("<rss") && !xml.contains("<channel") {
+            return html_response(200, render_import(site, user, "bloodpress", "", "The uploaded file is not a valid WXR file."))
+        }
+        let (imported, skipped) = wxr_import(mut db, xml, user.id)?
+        return redirect_response("/wp-admin/import.php?importer=bloodpress&imported=${imported}&skipped=${skipped}")
+    }
+    if importer == "bloodpress" {
+        let notice = ""
+        if form_has(pairs.clone(), "imported") {
+            let imp = parse_uint(form_get(pairs.clone(), "imported"))
+            let skip = parse_uint(form_get(pairs.clone(), "skipped"))
+            notice = "Import complete. Imported ${imp} items. Skipped ${skip} existing items."
+        }
+        return html_response(200, render_import(site, user, "bloodpress", notice, ""))
+    }
+    html_response(200, render_import(site, user, "", "", ""))
+}
+
+fn wxr_unescape(s: str) -> str {
+    let out = s.trim().clone()
+    out = out.replace("&#039;", "'").clone()
+    out = out.replace("&#39;", "'").clone()
+    out = out.replace("&apos;", "'").clone()
+    out = out.replace("&quot;", "\"").clone()
+    out = out.replace("&lt;", "<").clone()
+    out = out.replace("&gt;", ">").clone()
+    out = out.replace("&amp;", "&").clone()
+    out
+}
+
+fn wxr_tag(block: str, tag: str) -> str {
+    let open = "<${tag}>"
+    let close = "</${tag}>"
+    let start = match try block.find(open.clone()) {
+        .Ok(i) => i,
+        .Err(_) => return "",
+    }
+    let rest = block[start + open.len()..]
+    let end = match try rest.find(close.clone()) {
+        .Ok(i) => i,
+        .Err(_) => return "",
+    }
+    let raw = rest[0..end].clone()
+    if raw.starts_with("<![CDATA[") && raw.ends_with("]]>") && raw.len() >= 12u64 {
+        return raw[9..raw.len() - 3u64].clone()
+    }
+    wxr_unescape(raw)
+}
+
+fn wxr_attr(tag: str, name: str) -> str {
+    let marker = "${name}=\""
+    match try tag.find(marker.clone()) {
+        .Ok(i) => {
+            let rest = tag[i + marker.len()..]
+            match try rest.find("\"") {
+                .Ok(e) => rest[0..e].clone(),
+                .Err(_) => "",
+            }
+        }
+        .Err(_) => "",
+    }
+}
+
+fn wxr_import_category(mut db: bsqlite.Database, item: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let marker = "<category domain=\"category\""
+    let start = match try item.find(marker.clone()) {
+        .Ok(i) => i,
+        .Err(_) => return 1i64,
+    }
+    let rem = item[start..]
+    let gt = match try rem.find(">") {
+        .Ok(i) => i,
+        .Err(_) => return 1i64,
+    }
+    let open_tag = rem[0..gt].clone()
+    let rest = rem[gt + 1u64..]
+    let end = match try rest.find("</category>") {
+        .Ok(i) => i,
+        .Err(_) => return 1i64,
+    }
+    let name = wxr_unescape(rest[0..end].clone())
+    let slug = wxr_attr(open_tag, "nicename")
+    let cats = list_categories(mut db)?
+    for i in 0..cats.len() {
+        if (slug.len() > 0u64 && cats[i].slug == slug) || (name.len() > 0u64 && cats[i].name == name) {
+            return cats[i].id
+        }
+    }
+    let final_name = if name.len() > 0u64 { name } else if slug.len() > 0u64 { slug.clone() } else { "Uncategorized".clone() }
+    create_category(mut db, final_name, slug, "", 0i64)?
+}
+
+fn wxr_item_tags(item: str) -> str {
+    let out: str = ""
+    let pos = 0u64
+    let marker = "<category domain=\"post_tag\""
+    loop {
+        let rem = item[pos..]
+        let si = match try rem.find(marker.clone()) {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let at = pos + si
+        let rem2 = item[at..]
+        let gt = match try rem2.find(">") {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let rest = rem2[gt + 1u64..]
+        let end = match try rest.find("</category>") {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let name = wxr_unescape(rest[0..end].clone())
+        if name.len() > 0u64 {
+            if out.len() > 0u64 {
+                out.push(",")
+            }
+            out.push(name)
+        }
+        pos = at + gt + 1u64 + end + 11u64
+    }
+    out
+}
+
+fn wxr_post_format(item: str) -> str {
+    let start = match try item.find("<category domain=\"post_format\"".clone()) {
+        .Ok(i) => i,
+        .Err(_) => return "standard",
+    }
+    let rem = item[start..]
+    let gt = match try rem.find(">") {
+        .Ok(i) => i,
+        .Err(_) => return "standard",
+    }
+    let tag = rem[0..gt].clone()
+    let nice = wxr_attr(tag, "nicename")
+    if nice.starts_with("post-format-") {
+        return nice["post-format-".len()..].clone()
+    }
+    let rest = rem[gt + 1u64..]
+    let end = match try rest.find("</category>") {
+        .Ok(i) => i,
+        .Err(_) => return "standard",
+    }
+    let name = wxr_unescape(rest[0..end].clone())
+    if is_valid_post_format(name.clone()) { name } else { "standard" }
+}
+
+fn wxr_import_comments(mut db: bsqlite.Database, item: str, post_id: i64, fallback_user: i64) -> () needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let pos = 0u64
+    loop {
+        let rem = item[pos..]
+        let si = match try rem.find("<wp:comment>".clone()) {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let at = pos + si + 12u64
+        let rem2 = item[at..]
+        let ei = match try rem2.find("</wp:comment>".clone()) {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let block = rem2[0..ei].clone()
+        pos = at + ei + 13u64
+        let author = wxr_tag(block.clone(), "wp:comment_author")
+        let email = wxr_tag(block.clone(), "wp:comment_author_email")
+        let url = wxr_tag(block.clone(), "wp:comment_author_url")
+        let content = wxr_tag(block.clone(), "wp:comment_content")
+        let date = wxr_tag(block.clone(), "wp:comment_date")
+        let approved = wxr_tag(block.clone(), "wp:comment_approved")
+        let ctype = wxr_tag(block.clone(), "wp:comment_type")
+        let uid = parse_uint(wxr_tag(block.clone(), "wp:comment_user_id"))
+        let final_author = if author.len() == 0u64 { "Anonymous".clone() } else { author }
+        let final_date = if date.len() == 0u64 { now_utc() } else { date }
+        let final_approved = if approved == "0" || approved == "1" || approved == "spam" || approved == "trash" { approved } else { "1".clone() }
+        let final_type = if ctype.len() == 0u64 { "comment".clone() } else { ctype }
+        let final_uid = if uid > 0i64 { uid } else { fallback_user }
+        let _ = create_comment(mut db, post_id, 0i64, final_author, email, url, "127.0.0.1", content, final_approved, final_date, final_uid, final_type)?
+    }
+    ()
+}
+
+fn wxr_import(mut db: bsqlite.Database, xml: str, current_user: i64) -> (i64, i64) needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let imported = 0i64
+    let skipped = 0i64
+    let pos = 0u64
+    loop {
+        let rem = xml[pos..]
+        let si = match try rem.find("<item>".clone()) {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let item_start = pos + si + 6u64
+        let rem2 = xml[item_start..]
+        let ei = match try rem2.find("</item>".clone()) {
+            .Ok(i) => i,
+            .Err(_) => break,
+        }
+        let item = rem2[0..ei].clone()
+        pos = item_start + ei + 7u64
+        let ptype = wxr_tag(item.clone(), "wp:post_type")
+        if ptype == "attachment" || ptype == "revision" {
+            skipped = skipped + 1
+        } else {
+            let slug = wxr_tag(item.clone(), "wp:post_name").trim().clone()
+            if slug.len() > 0u64 && post_slug_exists(mut db, slug.clone())? {
+                skipped = skipped + 1
+            } else {
+                let title = wxr_tag(item.clone(), "title")
+                let content = wxr_tag(item.clone(), "content:encoded")
+                let excerpt = wxr_tag(item.clone(), "excerpt:encoded")
+                let status_in = wxr_tag(item.clone(), "wp:status").trim().clone()
+                let status = if is_valid_post_status(status_in.clone()) && status_in != "trash" { status_in.clone() } else { "publish".clone() }
+                let post_type = if ptype == "page" { "page".clone() } else { "post".clone() }
+                let date_in = wxr_tag(item.clone(), "wp:post_date").trim().clone()
+                let date = if date_in.len() > 0u64 { date_in } else { now_utc() }
+                let author_login = wxr_tag(item.clone(), "dc:creator").trim().clone()
+                let author_id = current_user
+                match find_user_by_login(mut db, author_login)? {
+                    .Some(u) => { author_id = u.id }
+                    .None => {}
+                }
+                let cat_id = wxr_import_category(mut db, item.clone())?
+                let final_cat = if cat_id > 0i64 { cat_id } else { 1i64 }
+                let fmt = wxr_post_format(item.clone())
+                let password = wxr_tag(item.clone(), "wp:post_password")
+                let menu_order = parse_uint(wxr_tag(item.clone(), "wp:menu_order"))
+                let cstatus = wxr_tag(item.clone(), "wp:comment_status")
+                let pstatus = wxr_tag(item.clone(), "wp:ping_status")
+                let _ = cstatus
+                let _ = pstatus
+                let new_id = create_post_full(mut db, title, content, slug, status, date, post_type, password, fmt, 0i64, menu_order, "default", final_cat, author_id)?
+                if excerpt.len() > 0u64 {
+                    set_post_excerpt(mut db, new_id, excerpt)?
+                }
+                let tags = wxr_item_tags(item.clone())
+                if tags.len() > 0u64 {
+                    set_post_tags(mut db, new_id, tags)?
+                }
+                wxr_import_comments(mut db, item.clone(), new_id, author_id)?
+                imported = imported + 1
+            }
+        }
+    }
+    (imported, skipped)
 }
 
 fn export_months(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -4714,6 +5189,9 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         }
         return not_found(req, mut db)?
     }
+    if path == "/favicon.ico" && method is .Get {
+        return handle_favicon(mut db, db_path)?
+    }
     if path.starts_with("/wp-content/uploads/") {
         if method is .Get {
             return serve_upload(path, db_path)
@@ -4810,6 +5288,9 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_profile_get(req, pairs, mut db)?
     }
     if path == "/wp-admin/options-general.php" {
+        if method is .Post {
+            return handle_general_post(req, mut db, db_path.clone())?
+        }
         return handle_general_get(req, pairs, mut db)?
     }
     if path == "/wp-admin/options-reading.php" {
@@ -4834,7 +5315,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_tools(req, mut db)?
     }
     if path == "/wp-admin/import.php" {
-        return handle_import(req, mut db)?
+        return handle_import(req, pairs, mut db)?
     }
     if path == "/wp-admin/export.php" {
         return handle_export(req, pairs, mut db)?
@@ -4947,6 +5428,58 @@ fn add_common_headers(move res: http.Response, host: str) -> http.Response {
         .with_added_header("X-Content-Type-Options", "nosniff")
 }
 
+fn handle_favicon(mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let raw = get_option(mut db, "site_icon", "0")?
+    if raw.len() == 0u64 || raw == "0" {
+        return http.Response.text(404, "Not Found")
+    }
+    let abs = std.path.join(uploads_base(db_path), "site-icon-32.png".clone())
+    match try std.sys.Fs.read(abs) {
+        .Ok(bytes) => http.Response.bytes(200u16, bytes).with_content_type("image/png"),
+        .Err(_) => http.Response.text(404, "Not Found"),
+    }
+}
+
+fn site_icon_links_from_db(db_path: str) -> str needs { std.sys.Fs } {
+    let .Some(db) = open_db(db_path) else { return "" }
+    defer db.close()
+    let raw = match try get_option(mut db, "site_icon", "0") {
+        .Ok(v) => v,
+        .Err(_) => return "",
+    }
+    if raw.len() == 0u64 || raw == "0" {
+        return ""
+    }
+    let home = match try get_option(mut db, "home", DEFAULT_SITEURL) {
+        .Ok(v) => v,
+        .Err(_) => return "",
+    }
+    let base = if home.ends_with("/") { home[0..home.len() - 1u64].clone() } else { home }
+    "<link rel=\"icon\" href=\"${base}/wp-content/uploads/site-icon-32.png\" sizes=\"32x32\">\n<link rel=\"icon\" href=\"${base}/wp-content/uploads/site-icon-180.png\" sizes=\"180x180\">\n<link rel=\"apple-touch-icon\" href=\"${base}/wp-content/uploads/site-icon-180.png\">\n"
+}
+
+fn apply_site_icon_links(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs } {
+    match res.body {
+        .Text(t) => {
+            let links = site_icon_links_from_db(db_path)
+            let pos = match try t.find("</head>") {
+                .Ok(i) => i,
+                .Err(_) => t.len(),
+            }
+            let use_links = links.len() > 0u64 && t.contains("<head>") && !t.contains("rel=\"icon\"")
+            let out_body = if use_links { "${t[0..pos].clone()}${links}${t[pos..].clone()}" } else { t.clone() }
+            let status = res.status
+            let ct = res.content_type.clone()
+            let hdrs = res.headers.clone()
+            let out = http.Response.text(status, out_body)
+            out.content_type = ct
+            out.headers = hdrs
+            out
+        }
+        _ => res,
+    }
+}
+
 fn apply_site_health_badge(res: http.Response, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let marker = "<!--site-health-badge-->"
     let hidden = "<span class=\"awaiting-mod site-health-count\" style=\"display:none\"></span>"
@@ -4994,7 +5527,8 @@ layer Web.Live(move db_path: str): http.App needs { std.sys.Fs, std.sys.Clock, s
             .None => http.Response.text(500, "Internal Server Error"),
         }
         let with_badge = apply_site_health_badge(r, db_path.clone())
-        add_common_headers(with_badge, host)
+        let with_icon = apply_site_icon_links(with_badge, db_path.clone())
+        add_common_headers(with_icon, host)
     }
 }
 
