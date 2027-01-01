@@ -2680,7 +2680,7 @@ pub fn new_privacy_key() -> str needs { std.sys.Random } fails { std.os.Errno } 
     random_token()?
 }
 
-pub fn send_privacy_confirmation_email(mut db: bsqlite.Database, email: str, kind: str, link: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net } {
+pub fn send_privacy_confirmation_email(mut db: bsqlite.Database, email: str, kind: str, link: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net } {
     let action_label = if kind == "remove_personal_data" { "erase personal data" } else { "export personal data" }
     let subject = "[Bloodpress] Confirm action"
     let body = "Someone has requested to ${action_label} for the email address ${email}.\nTo confirm this request, visit:\n${link}\nIf you did not make this request, ignore this email.\n"

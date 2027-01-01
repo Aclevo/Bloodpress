@@ -142,6 +142,8 @@ fn m23_login(ident: str, pwd: str) -> (http.Response, str) needs { http.App } {
 
 test "m23 mail transport sink sendmail and safe default" {
     provide { std.sys.Host } {
+        let env = std.sys.Env.snapshot()
+        provide { AppEnv.Fixed(env) } {
         let tmp = std.test.TempDir.with_prefix("bp23")?
         defer std.test.TempDir.close_quiet(move tmp)
         let db_path = std.path.join(tmp.path(), "site.db")
@@ -175,6 +177,7 @@ test "m23 mail transport sink sendmail and safe default" {
         assert m23_contains(cap, "To: sendmail@example.test")
         assert m23_contains(cap, "Subject: Sendmail Subject")
         assert m23_contains(cap, "Sendmail body")
+        }
     }
 }
 

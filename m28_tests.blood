@@ -1,0 +1,241 @@
+namespace bloodpress
+
+// M28: Site Health real network probes and admin-ajax action handling.
+
+test "m28 loopback and page-cache probes succeed against a local stub and fail against a closed port" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("bp28a")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m28_seed(db_path.clone())?
+
+        let (listener, port) = m28_stub_listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let stop: std.sync.Atomic<u32> = std.sync.Atomic.new<u32>(0u32)
+        scope {
+            let srv = fork { m28_stub_serve(listener, stop) }
+            defer {
+                stop.store(1u32, std.sync.Ordering.Release)
+                let _ = std.tasks.Task.join<(), std.tasks.NoError>(move srv)
+            }
+            m28_set_option(db_path.clone(), "home", "http://127.0.0.1:${port}")?
+            provide { Web.Live(db_path.clone()) } {
+                let token = m28_login()
+                let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+                let rn = nonce("wp_rest", 1i64)
+                let rh = "${cookie}X-WP-Nonce: ${rn}\r\n"
+
+                // Direct probe sees the stub.
+                let .Some(db) = open_db(db_path.clone()) else { assert false }
+                defer db.close()
+                let probe = self_request_probe(mut db, db_path.clone())?
+                let rprobe = rest_self_request_probe(mut db, db_path.clone())?
+                assert probe.ok && probe.status == 200u16
+                assert rprobe.ok && rprobe.status == 200u16
+
+                let checks = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", rh.clone()))
+                assert !m28_contains(checks, "\"status\":\"critical\"")
+                assert m28_contains(checks, "Your site can perform loopback requests")
+                assert m28_contains(checks, "The REST API is reachable")
+                let lp = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/loopback-requests", rh.clone()))
+                assert m28_contains(lp, "\"status\":\"good\"") && m28_contains(lp, "\"label\":\"Your site can perform loopback requests\"")
+                let pc = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/page-cache", rh.clone()))
+                assert m28_contains(pc, "\"status\":\"recommended\"") && !m28_contains(pc, "loopback request problem")
+
+                // Point the site at a closed port: both probes must report failure.
+                let closed = m28_closed_port()
+                m28_set_option(db_path.clone(), "home", "http://127.0.0.1:${closed}")?
+                let .Some(db2) = open_db(db_path.clone()) else { assert false }
+                defer db2.close()
+                let failed = self_request_probe(mut db2, db_path.clone())?
+                assert !failed.ok && failed.status == 0u16 && failed.error.len() > 0u64
+
+                let lpf = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/loopback-requests", rh.clone()))
+                assert m28_contains(lpf, "\"status\":\"critical\"") && m28_contains(lpf, "\"label\":\"Your site could not complete a loopback request\"") && m28_contains(lpf, "http_request_failed")
+                let pcf = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/page-cache", rh.clone()))
+                assert m28_contains(pcf, "Unable to detect page cache due to possible loopback request problem") && m28_contains(pcf, "Code: http_request_failed")
+                let checksf = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/checks", rh.clone()))
+                assert m28_contains(checksf, "\"status\":\"critical\"") && m28_contains(checksf, "Your site could not complete a loopback request")
+            }
+        }
+    }
+}
+
+test "m28 dotorg communication probes HTTPS stub reports failure and skips without network" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("bp28b")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m28_seed(db_path.clone())?
+        let ca_cert_path = std.path.join(tmp.path(), "ca.pem")
+        let ca_key_path = std.path.join(tmp.path(), "ca.key")
+        let cert_path = std.path.join(tmp.path(), "cert.pem")
+        let key_path = std.path.join(tmp.path(), "key.pem")
+        let csr_path = std.path.join(tmp.path(), "server.csr")
+
+        let cmd = std.sys.command("openssl")
+        std.sys.arg(mut cmd, "req")
+        std.sys.arg(mut cmd, "-x509")
+        std.sys.arg(mut cmd, "-newkey")
+        std.sys.arg(mut cmd, "rsa:2048")
+        std.sys.arg(mut cmd, "-nodes")
+        std.sys.arg(mut cmd, "-keyout")
+        std.sys.arg(mut cmd, ca_key_path.clone())
+        std.sys.arg(mut cmd, "-out")
+        std.sys.arg(mut cmd, ca_cert_path.clone())
+        std.sys.arg(mut cmd, "-days")
+        std.sys.arg(mut cmd, "1")
+        std.sys.arg(mut cmd, "-subj")
+        std.sys.arg(mut cmd, "/CN=M28 Test CA")
+        std.sys.arg(mut cmd, "-addext")
+        std.sys.arg(mut cmd, "basicConstraints=critical,CA:TRUE")
+        let _ = std.sys.Process.run(cmd)?
+
+        let csr_cmd = std.sys.command("openssl")
+        std.sys.arg(mut csr_cmd, "req")
+        std.sys.arg(mut csr_cmd, "-newkey")
+        std.sys.arg(mut csr_cmd, "rsa:2048")
+        std.sys.arg(mut csr_cmd, "-nodes")
+        std.sys.arg(mut csr_cmd, "-keyout")
+        std.sys.arg(mut csr_cmd, key_path.clone())
+        std.sys.arg(mut csr_cmd, "-out")
+        std.sys.arg(mut csr_cmd, csr_path.clone())
+        std.sys.arg(mut csr_cmd, "-subj")
+        std.sys.arg(mut csr_cmd, "/CN=127.0.0.1")
+        std.sys.arg(mut csr_cmd, "-addext")
+        std.sys.arg(mut csr_cmd, "subjectAltName=IP:127.0.0.1")
+        let _ = std.sys.Process.run(csr_cmd)?
+
+        let sign_cmd = std.sys.command("openssl")
+        std.sys.arg(mut sign_cmd, "x509")
+        std.sys.arg(mut sign_cmd, "-req")
+        std.sys.arg(mut sign_cmd, "-in")
+        std.sys.arg(mut sign_cmd, csr_path)
+        std.sys.arg(mut sign_cmd, "-CA")
+        std.sys.arg(mut sign_cmd, ca_cert_path.clone())
+        std.sys.arg(mut sign_cmd, "-CAkey")
+        std.sys.arg(mut sign_cmd, ca_key_path)
+        std.sys.arg(mut sign_cmd, "-CAcreateserial")
+        std.sys.arg(mut sign_cmd, "-out")
+        std.sys.arg(mut sign_cmd, cert_path.clone())
+        std.sys.arg(mut sign_cmd, "-days")
+        std.sys.arg(mut sign_cmd, "1")
+        std.sys.arg(mut sign_cmd, "-copy_extensions")
+        std.sys.arg(mut sign_cmd, "copy")
+        let _ = std.sys.Process.run(sign_cmd)?
+
+        let cert_bytes: [u8] = std.sys.Fs.read(ca_cert_path.clone())?
+        let (listener, port) = m28_stub_listen()?
+        std.sys.Net.close_quiet(move listener)
+
+        let srv_cmd = std.sys.command("openssl")
+        std.sys.arg(mut srv_cmd, "s_server")
+        std.sys.arg(mut srv_cmd, "-accept")
+        std.sys.arg(mut srv_cmd, "127.0.0.1:${port}")
+        std.sys.arg(mut srv_cmd, "-cert")
+        std.sys.arg(mut srv_cmd, cert_path.clone())
+        std.sys.arg(mut srv_cmd, "-key")
+        std.sys.arg(mut srv_cmd, key_path.clone())
+        std.sys.arg(mut srv_cmd, "-www")
+        let child = std.sys.spawn_io(srv_cmd, std.sys.SpawnOptions {
+            stdin: std.sys.StdinMode.Null,
+            stdout: std.sys.Stream.Null,
+            stderr: std.sys.Stream.Null,
+            own_group: true,
+            reset_sigpipe: false,
+            detached: false,
+        })?
+        defer child.abort()
+
+        // Wait for the TLS listener to accept connections.
+        let ready = false
+        for _ in 0u64..50u64 {
+            match try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(2130706433u32), port), Option.Some(std.os.Timespec { sec: 0i64, nsec: 100_000_000i64 })) {
+                .Ok(fd) => {
+                    std.sys.Net.close_quiet(move fd)
+                    ready = true
+                    break
+                }
+                .Err(_) => {
+                    let f = std.sync.WaitFlag.new()
+                    let _ = f.wait_timeout(50_000_000u64)
+                }
+            }
+        }
+        assert ready
+
+        provide { std.sys.TlsRoots.Test } {
+            std.sys.TlsRoots.Test.set_pem(cert_bytes)
+            m28_set_option(db_path.clone(), "bloodpress_update_url", "https://127.0.0.1:${port}/")?
+            let .Some(db) = open_db(db_path.clone()) else { assert false }
+            defer db.close()
+            let good = dotorg_probe(mut db)?
+            assert good.configured && good.ok && !good.skipped && good.status == 200u16
+
+            provide { Web.Live(db_path.clone()) } {
+                let token = m28_login()
+                let rn = nonce("wp_rest", 1i64)
+                let rh = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nX-WP-Nonce: ${rn}\r\n"
+                let dc = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/dotorg-communication", rh.clone()))
+                assert m28_contains(dc, "\"status\":\"good\"") && m28_contains(dc, "Can communicate with the Bloodpress servers")
+
+                let closed = m28_closed_port()
+                m28_set_option(db_path.clone(), "bloodpress_update_url", "https://127.0.0.1:${closed}/")?
+                let .Some(db2) = open_db(db_path.clone()) else { assert false }
+                defer db2.close()
+                let bad = dotorg_probe(mut db2)?
+                assert bad.configured && !bad.ok && !bad.skipped && bad.error.len() > 0u64
+                let dcb = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/dotorg-communication", rh.clone()))
+                assert m28_contains(dcb, "\"status\":\"recommended\"") && m28_contains(dcb, "Could not communicate with the Bloodpress servers") && m28_contains(dcb, "http_request_failed")
+
+                // An unresolvable host is treated as no network: skipped, not failed.
+                m28_set_option(db_path.clone(), "bloodpress_update_url", "https://m28-no-network.invalid/")?
+                let .Some(db3) = open_db(db_path.clone()) else { assert false }
+                defer db3.close()
+                let skip = dotorg_probe(mut db3)?
+                assert skip.configured && skip.ok && skip.skipped
+                let dcs = m28_body(http.call(.Get, "/index.php?rest_route=/wp-site-health/v1/tests/dotorg-communication", rh.clone()))
+                assert m28_contains(dcs, "\"status\":\"good\"") && m28_contains(dcs, "skipped")
+            }
+        }
+    }
+}
+
+test "m28 admin-ajax returns real heartbeat data and refuses bad nonces" {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.with_prefix("bp28c")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m28_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = m28_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let hn = nonce("heartbeat", 1i64)
+
+            let good = http.call(.Post, "/wp-admin/admin-ajax.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", "action=heartbeat&_nonce=${hn}")
+            assert good.status == 200
+                        let gb = m28_body(good)
+            assert gb != "0" && m28_contains(gb, "\"response\"") && m28_contains(gb, "\"user_login\":\"admin\"") && m28_contains(gb, "\"nonce\":\"${hn}\"")
+
+            let bad = http.call(.Post, "/wp-admin/admin-ajax.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", "action=heartbeat&_nonce=bad")
+            assert bad.status == 403 && m28_body(bad) == "-1"
+
+            let missing = http.call(.Post, "/wp-admin/admin-ajax.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", "action=heartbeat")
+            assert missing.status == 403 && m28_body(missing) == "-1"
+
+            let anon = http.call(.Post, "/wp-admin/admin-ajax.php", "Content-Type: application/x-www-form-urlencoded\r\n", "action=heartbeat")
+            assert anon.status == 200 && m28_body(anon) == "0"
+
+            let unknown = http.call(.Post, "/wp-admin/admin-ajax.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", "action=unknown")
+            assert unknown.status == 200 && m28_body(unknown) == "0"
+
+            let hsn = nonce("health-check-site-status-result", 1i64)
+            let hc = http.call(.Post, "/wp-admin/admin-ajax.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", "action=health-check-site-status-result&_wpnonce=${hsn}")
+            assert hc.status == 200
+            let hcb = m28_body(hc)
+            assert m28_contains(hcb, "\"critical\"") && m28_contains(hcb, "\"recommended\"") && m28_contains(hcb, "\"passed\"")
+            let hcbad = http.call(.Post, "/wp-admin/admin-ajax.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", "action=health-check-site-status-result&_wpnonce=bad")
+            assert hcbad.status == 403 && m28_body(hcbad) == "-1"
+        }
+    }
+}

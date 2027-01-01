@@ -1,5 +1,15 @@
 namespace bloodpress
 
+// Shareable environment view for mail. Workers cannot read std.sys.Env, so the
+// server captures a snapshot at startup and passes it through this service.
+pub shareable service AppEnv {
+    fn var(name: str) -> Option<str>;
+}
+
+pub layer AppEnv.Fixed(env: std.sys.EnvMap): AppEnv {
+    fn var(name: str) -> Option<str> { env.get(name) }
+}
+
 // Mail layer for Bloodpress.
 //
 // Transports are selected by option `mail_transport` or env
@@ -16,14 +26,14 @@ namespace bloodpress
 // A From address can be set with option `mail_from` or env
 // BLOODPRESS_MAIL_FROM.
 
-fn mail_env(name: str) -> str needs { std.sys.Env } {
-    match std.sys.Env.var(name) {
+fn mail_env(name: str) -> str needs { AppEnv } {
+    match AppEnv.var(name) {
         .Some(v) => v.clone(),
         .None => "",
     }
 }
 
-fn mail_setting(mut db: bsqlite.Database, option_name: str, env_name: str, fallback: str) -> str needs { std.sys.Fs, std.sys.Env } fails { bsqlite.Error } {
+fn mail_setting(mut db: bsqlite.Database, option_name: str, env_name: str, fallback: str) -> str needs { std.sys.Fs, AppEnv } fails { bsqlite.Error } {
     let e = mail_env(env_name)
     if e.trim().len() > 0u64 {
         return e.trim().clone()
@@ -50,7 +60,7 @@ pub fn compose_mail(from: str, to: str, subject: str, body: str) -> str {
     out
 }
 
-fn transport_default_from(mut db: bsqlite.Database) -> str needs { std.sys.Fs, std.sys.Env } fails { bsqlite.Error } {
+fn transport_default_from(mut db: bsqlite.Database) -> str needs { std.sys.Fs, AppEnv } fails { bsqlite.Error } {
     let configured = mail_setting(mut db, "mail_from", "BLOODPRESS_MAIL_FROM", "")?
     if configured.len() > 0u64 {
         return configured
@@ -186,7 +196,7 @@ fn smtp_send_message(host: str, port_raw: str, from: str, to: str, message: str)
     ok
 }
 
-pub fn send_mail(mut db: bsqlite.Database, to: str, subject: str, body: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net } fails { bsqlite.Error } {
+pub fn send_mail(mut db: bsqlite.Database, to: str, subject: str, body: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net } fails { bsqlite.Error } {
     let recipient = to.trim().clone()
     if recipient.len() == 0u64 {
         return false

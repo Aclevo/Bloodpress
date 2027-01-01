@@ -791,6 +791,7 @@ fn admin_shell_opts(
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${doc_title}</title>
     <meta name="wp-api-nonce" content="${nonce("wp_rest", user.id)}">
+    <meta name="heartbeat-nonce" content="${nonce("heartbeat", user.id)}">
     <style>${ADMIN_CSS}</style>
     </head>
     <body class="wp-admin wp-core-ui">
