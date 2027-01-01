@@ -95,6 +95,7 @@ fn p8_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails 
     let _ = create_post_full(mut db, "Other Month Post", "<p>Other month.</p>", "other-month-post", "publish", "2027-01-05 09:00:00", "post", "", "standard", 0i64, 0i64, "default", 1i64, 1i64)?
     let _ = create_post_full(mut db, "Draft Probe Post", "<p>Draft.</p>", "draft-probe-post", "draft", "2026-12-16 11:00:00", "post", "", "standard", 0i64, 0i64, "default", 1i64, 1i64)?
     let _ = create_attachment(mut db, "spec-pixel", "spec-pixel", "image/png", "2026/12/spec-pixel.png", 10i64, 10i64, 123i64, "pixel", "pixel caption", pid, "{\"width\":10}", 1i64)?
+    let _ = db.exec_params("UPDATE posts SET post_date = '2026-12-15 10:00:00' WHERE post_type = 'attachment'", [])?
     let _ = pid
 }
 
@@ -136,7 +137,7 @@ test "phase8 settings tools privacy export and import" {
             }
             let plc = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", "custom"), ("permalink_structure", "/archives/%post_id%"), ("category_base", "cat"), ("tag_base", "tag"), ("wp_random_base", "rnd")].to_vec())
             assert plc.status == 302
-            assert p8_index(plc.headers, "/wp-admin/options-permalink.php?settings-updated=true") >= 0i64
+            assert p8_index(plc.headers, "http://localhost/wp-admin/options-permalink.php?settings-updated=true") >= 0i64
             let pl2 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))
             assert p8_contains(pl2, "Permalink structure updated.")
             assert p8_contains(pl2, "value=\"/archives/%post_id%\"") && p8_contains(pl2, "value=\"cat\"") && p8_contains(pl2, "value=\"rnd\"")
@@ -150,6 +151,7 @@ test "phase8 settings tools privacy export and import" {
             assert pretty404.status == 404
             let plp = p8_admin_post(token.clone(), "/wp-admin/options-permalink.php", [("_wpnonce", nonce("options-permalink", 1i64)), ("selection", ""), ("permalink_structure", ""), ("category_base", ""), ("tag_base", ""), ("wp_random_base", "")].to_vec())
             assert plp.status == 302
+            assert p8_index(plp.headers, "http://localhost/wp-admin/options-permalink.php?settings-updated=true") >= 0i64
             let pl3 = p8_body(http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", cookie.clone()))
             assert p8_contains(pl3, "Permalink structure updated.")
             assert p8_contains(p8_body(http.call(.Get, "/index.php?rest_route=/wp/v2/posts/4", "")), "\"link\":\"http://127.0.0.1:8080/?p=4\"")
@@ -211,7 +213,8 @@ test "phase8 settings tools privacy export and import" {
             assert p8_index(exb, "<option value=\"12\"") < 0i64
             let allex = http.call(.Get, "/wp-admin/export.php?download=true&content=all", cookie.clone())
             assert allex.status == 200
-            assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.Bloodpress.2026-12-31.xml"
+            let today = now_utc()[0..10].clone()
+            assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.Bloodpress.${today}.xml"
             assert p8_header(allex.headers, "Content-Description") == "File Transfer"
             let ax = p8_body(allex)
             for el in ["<rss version=\"2.0\"", "<wp:wxr_version>1.2</wp:wxr_version>", "<wp:base_site_url>", "<wp:base_blog_url>", "<generator>Bloodpress/7.2</generator>", "<wp:author>", "<wp:author_login>admin</wp:author_login>", "<wp:category>", "<wp:tag>", "Spec Probe Post", "Sample Page", "Privacy Policy", "spec-pixel", "<wp:post_type>attachment</wp:post_type>", "<wp:status>inherit</wp:status>", "<wp:comment>", "<dc:creator>", "<content:encoded>", "<excerpt:encoded>", "<wp:postmeta>", "domain=\"category\"", "domain=\"post_tag\"", "domain=\"post_format\""].to_vec() {

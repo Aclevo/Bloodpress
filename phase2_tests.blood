@@ -273,6 +273,10 @@ test "phase2 install stores request origin and default visibility" {
             assert origin.starts_with("http://")
             let login = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", p2_body_form([("log", "originadmin"), ("pwd", "originpass")]))
             assert login.status == 302
+            match login.header("Location") {
+                .Some(loc) => assert loc == "${origin}/wp-admin/",
+                .None => assert false,
+            }
             let token = p2_extract_cookie(login.headers, session_cookie_name(origin.clone()))
             assert token.len() > 10u64
             let cookie = "Cookie: ${session_cookie_name(origin.clone())}=${token}\r\n"
@@ -412,7 +416,7 @@ test "phase2 auth matrix, cookies, logout nonce, lost password" {
             let good = http.call(.Get, "/wp-login.php?action=logout&_wpnonce=${good_nonce}", cookie.clone())
             assert good.status == 302
             match good.header("Location") {
-                .Some(loc) => assert loc == "/wp-login.php?loggedout=true&wp_lang=en_US"
+                .Some(loc) => assert loc == "http://localhost/wp-login.php?loggedout=true&wp_lang=en_US"
                 .None => assert false
             }
             assert p2_index(good.headers, "${session_cookie_name(DEFAULT_SITEURL)}=;") >= 0i64
@@ -434,7 +438,7 @@ test "phase2 registration toggle and general settings save protocol" {
             let reg = http.call(.Get, "/wp-login.php?action=register")
             assert reg.status == 302
             match reg.header("Location") {
-                .Some(loc) => assert loc == "/wp-login.php?registration=disabled"
+                .Some(loc) => assert loc == "http://localhost/wp-login.php?registration=disabled"
                 .None => assert false
             }
             let reg_disabled = http.call(.Get, "/wp-login.php?registration=disabled")
@@ -659,7 +663,7 @@ test "phase2 users, roles, profile and subscriber access matrix" {
             let (sub_ok, sub_token) = p2_login("sub1", "subpass1", false)
             assert sub_ok.status == 302
             match sub_ok.header("Location") {
-                .Some(loc) => assert loc == "/wp-admin/profile.php"
+                .Some(loc) => assert loc == "http://localhost/wp-admin/profile.php"
                 .None => assert false
             }
             let sub_cookie = p2_cookie(sub_token)

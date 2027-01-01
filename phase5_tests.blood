@@ -160,7 +160,7 @@ test "phase5 anonymous comment moderation flow and forms" {
             let sub = http.call(.Post, "/wp-comments-post.php", post_hdrs, anon_body.clone())
             assert sub.status == 302
             let loc = p5_header(sub.headers, "Location")
-            assert p5_index(loc, "/?p=1&unapproved=") >= 0i64
+            assert loc.starts_with("http://localhost/?p=1&unapproved=")
             assert p5_index(loc, "&moderation-hash=") >= 0i64
             assert p5_index(loc, "#comment-") >= 0i64
             let cid = p5_int_after(loc, "unapproved=")
@@ -391,7 +391,7 @@ test "phase5 flood ignores admin comments and pending detail shows comment text"
             ]))
             assert first.status == 302
             let loc = p5_header(first.headers, "Location")
-            assert p5_index(loc, "/?p=1&unapproved=") >= 0i64
+            assert loc.starts_with("http://localhost/?p=1&unapproved=")
             assert p5_index(loc, "&moderation-hash=") >= 0i64
             let cid = p5_int_after(loc, "unapproved=")
             assert cid > 0i64
@@ -624,7 +624,7 @@ test "phase5 discussion settings defaults save and effects" {
             ]))
             assert held.status == 302
             let hloc = p5_header(held.headers, "Location")
-            assert p5_index(hloc, "unapproved=") >= 0i64
+            assert hloc.starts_with("http://localhost/?p=1&unapproved=")
             assert p5_index(hloc, "moderation-hash=") >= 0i64
             // front form appears again for anonymous visitors
             let anon2 = p5_body(http.call(.Get, "/?p=1", ""))

@@ -168,7 +168,7 @@ test "phase1 login, cookie, admin guard and logout" {
             let ok = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", ok_body)
             assert ok.status == 302
             match ok.header("Location") {
-                .Some(loc) => assert loc == "/wp-admin/"
+                .Some(loc) => assert loc == "http://localhost/wp-admin/"
                 .None => assert false
             }
             match ok.header("Set-Cookie") {
@@ -200,7 +200,7 @@ test "phase1 login, cookie, admin guard and logout" {
             let logout = http.call(.Get, "/wp-login.php?action=logout&_wpnonce=${logout_nonce(1i64)}", cookie_header(token.clone()))
             assert logout.status == 302
             match logout.header("Location") {
-                .Some(loc) => assert loc == "/wp-login.php?loggedout=true&wp_lang=en_US"
+                .Some(loc) => assert loc == "http://localhost/wp-login.php?loggedout=true&wp_lang=en_US"
                 .None => assert false
             }
             match logout.header("Set-Cookie") {

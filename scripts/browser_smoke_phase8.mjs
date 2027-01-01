@@ -253,7 +253,8 @@ async function main() {
     `);
     assert(download.status === 200, 'export status');
     assert(download.ct === 'text/xml; charset=UTF-8', 'export content type ' + download.ct);
-    assert(download.cd === 'attachment; filename=bloodpresslab.Bloodpress.2026-12-31.xml', 'export disposition ' + download.cd);
+    const today = new Date().toISOString().slice(0, 10);
+    assert(download.cd === `attachment; filename=bloodpresslab.Bloodpress.${today}.xml`, 'export disposition ' + download.cd);
     assert(download.cdesc === 'File Transfer', 'export content description ' + download.cdesc);
     assert(!download.bad, 'export XML parses');
     for (const el of ['wxr_version', 'wp:base_site_url', 'wp:base_blog_url', 'wp:author', 'wp:category', 'wp:comment', 'Phase Eight Smoke Post', 'Hello world!', 'Sample Page', 'Privacy Policy']) {

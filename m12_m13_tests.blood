@@ -215,14 +215,14 @@ test "m13 REST trash lifecycle, plugin ids and template slugs" {
             assert p4_index(plugins_html, "hello-dolly/hello") < 0i64
             let act = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
             assert act.status == 302
-            assert p4_index(act.headers, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=") >= 0i64
+            assert p4_index(act.headers, "http://localhost/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=") >= 0i64
             let plist_on = p4_body(p4_rest_get(token.clone(), "/wp/v2/plugins"))
             assert p4_index(plist_on, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"active\"") >= 0i64
             let pe_hello = p4_body(http.call(.Get, "/wp-admin/plugin-editor.php?plugin=hello", cookie.clone()))
             assert p4_index(pe_hello, "Editing Hello Dolly (active)") >= 0i64
             let deact = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
             assert deact.status == 302
-            assert p4_index(deact.headers, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=") >= 0i64
+            assert p4_index(deact.headers, "http://localhost/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=") >= 0i64
             let plist_off = p4_body(p4_rest_get(token.clone(), "/wp/v2/plugins"))
             assert p4_index(plist_off, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"") >= 0i64
             // Bad nonce on activation still rejected.

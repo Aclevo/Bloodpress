@@ -147,7 +147,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             // Switch to Twenty Twenty-Five and back via admin links.
             let act = http.call(.Get, "/wp-admin/themes.php?action=activate&stylesheet=twentytwentyfive&_wpnonce=${nonce("switch-theme_twentytwentyfive", 1i64)}", cookie.clone())
             assert act.status == 302
-            assert p7_index(act.headers, "/wp-admin/themes.php?activated=true") >= 0i64
+            assert p7_index(act.headers, "http://localhost/wp-admin/themes.php?activated=true") >= 0i64
             let front_tt5 = http.call(.Get, "/", "")
             assert front_tt5.status == 200
             let f5 = p7_body(front_tt5)
@@ -160,7 +160,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(rest5, "{\"stylesheet\":\"twentytwentyfive\",\"template\":\"twentytwentyfive\",\"name\":{\"rendered\":\"Twenty Twenty-Five\"},\"status\":\"active\"}")
             let back = http.call(.Get, "/wp-admin/themes.php?action=activate&stylesheet=ipsum&_wpnonce=${nonce("switch-theme_ipsum", 1i64)}", cookie.clone())
             assert back.status == 302
-            assert p7_index(back.headers, "/wp-admin/themes.php?activated=true") >= 0i64
+            assert p7_index(back.headers, "http://localhost/wp-admin/themes.php?activated=true") >= 0i64
             let front_ipsum = p7_body(http.call(.Get, "/", ""))
             assert p7_contains(front_ipsum, "wp-theme-ipsum")
             assert p7_contains(p7_body(http.call(.Get, "/wp-admin/themes.php", cookie.clone())), "Active: Ipsum")
@@ -212,7 +212,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_contains(plugins0, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")
             let act_h = http.call(.Get, "/wp-admin/plugins.php?action=activate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
             assert act_h.status == 302
-            assert p7_index(act_h.headers, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=") >= 0i64
+            assert p7_index(act_h.headers, "http://localhost/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=") >= 0i64
             let plist_on = p7_body(http.call(.Get, "/wp-admin/plugins.php?activate=true&plugin_status=all&paged=1&s=", cookie.clone()))
             assert p7_contains(plist_on, "Plugin activated.")
             assert p7_contains(plist_on, "Active (1)")
@@ -228,7 +228,7 @@ test "phase7 themes plugins appearance editors fonts and legacy routes" {
             assert p7_index(inactive_filter, "Hello Dolly") < 0i64
             let deact_h = http.call(.Get, "/wp-admin/plugins.php?action=deactivate&plugin=hello&plugin_status=all&paged=1&s=&_wpnonce=${nonce("plugin_action_hello", 1i64)}", cookie.clone())
             assert deact_h.status == 302
-            assert p7_index(deact_h.headers, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=") >= 0i64
+            assert p7_index(deact_h.headers, "http://localhost/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=") >= 0i64
             assert p7_contains(p7_body(http.call(.Get, "/wp-admin/plugins.php?deactivate=true&plugin_status=all&paged=1&s=", cookie.clone())), "Plugin deactivated.")
             let plugins_off = p7_body(p7_rest(token.clone(), "GET", "/wp/v2/plugins", ""))
             assert p7_contains(plugins_off, "\"plugin\":\"hello\",\"name\":\"Hello Dolly\",\"status\":\"inactive\"")

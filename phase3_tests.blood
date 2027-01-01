@@ -256,7 +256,7 @@ test "phase3 post lifecycle and visibility rules" {
             let wrong = http.call(.Post, "/wp-login.php?action=postpass", "Content-Type: application/x-www-form-urlencoded", wrong_body)
             assert wrong.status == 302
             match wrong.header("Location") {
-                .Some(loc) => assert loc == "/?p=${protected_id}"
+                .Some(loc) => assert loc == "http://localhost/?p=${protected_id}"
                 .None => assert false
             }
             let wh = wrong.headers
@@ -273,6 +273,10 @@ test "phase3 post lifecycle and visibility rules" {
             let right_body = p3_form([("post_password", "open-sesame"), ("redirect_to", "/?p=${protected_id}")])
             let right = http.call(.Post, "/wp-login.php?action=postpass", "Content-Type: application/x-www-form-urlencoded", right_body)
             assert right.status == 302
+            match right.header("Location") {
+                .Some(loc) => assert loc == "http://localhost/?p=${protected_id}"
+                .None => assert false
+            }
             let right_cookie = p3_extract_cookie(right.headers, postpass_cookie_name(DEFAULT_SITEURL))
             let unlocked = http.call(.Get, "/?p=${protected_id}", "Cookie: ${postpass_cookie_name(DEFAULT_SITEURL)}=${right_cookie}\r\n")
             assert unlocked.status == 200

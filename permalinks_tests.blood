@@ -117,7 +117,7 @@ test "m20 permalinks canonical redirect rewrite routing and plain restore" {
                 ("wp_random_base", ""),
             ].to_vec())
             assert saved.status == 302
-            assert m20_header(saved.headers, "Location") == "/wp-admin/options-permalink.php?settings-updated=true"
+            assert m20_header(saved.headers, "Location") == "http://localhost/wp-admin/options-permalink.php?settings-updated=true"
             let settings = http.call(.Get, "/wp-admin/options-permalink.php?settings-updated=true", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n")
             assert settings.status == 200
             let sh = m20_body(settings)
@@ -184,6 +184,7 @@ test "m20 permalinks canonical redirect rewrite routing and plain restore" {
                 ("wp_random_base", ""),
             ].to_vec())
             assert restored.status == 302
+            assert m20_header(restored.headers, "Location") == "http://localhost/wp-admin/options-permalink.php?settings-updated=true"
             let plain = http.call(.Get, "/?p=1", "")
             assert plain.status == 200 && m20_has(m20_body(plain), "Hello world!")
             let plain_rest = http.call(.Get, "/index.php?rest_route=/wp/v2/posts/1", "")
