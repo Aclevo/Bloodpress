@@ -3,6 +3,7 @@
 *.db-wal
 *.db-shm
 data/
+.blood/
 node_modules/
 test-results/
 
