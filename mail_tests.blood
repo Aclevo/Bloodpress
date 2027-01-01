@@ -1,0 +1,414 @@
+namespace bloodpress
+
+// Mail tests: SMTP plain, AUTH PLAIN/LOGIN, STARTTLS and implicit TLS with a
+// local fake SMTP listener, plus the lost-password reset path over SMTP.
+
+fn mt_contains(hay: str, needle: str) -> bool {
+    match try hay.find(needle) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn mt_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn mt_set_option(path: str, name: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    set_option(mut db, name, value)?
+    ()
+}
+
+fn mt_read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+fn mt_free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+    match try std.sys.Net.local_port(listener) {
+        .Ok(port) => {
+            std.sys.Net.close_quiet(move listener)
+            port
+        }
+        .Err(e) => {
+            std.sys.Net.close_quiet(move listener)
+            fail e
+        }
+    }
+}
+
+fn mt_start(
+    dir: str,
+    name: str,
+    mode: str,
+    auth: str,
+    user: str,
+    pass: str,
+    cert: str,
+    key: str,
+) -> (std.sys.IoChild, u16, str) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let port = mt_free_port()?
+    let out = std.path.join(dir.clone(), "${name}.json")
+    let ready = std.path.join(dir.clone(), "${name}.ready")
+    let cmd = std.sys.command("python3")
+    std.sys.arg(mut cmd, "scripts/fake_smtp.py")
+    std.sys.arg(mut cmd, "--port")
+    std.sys.arg(mut cmd, "${port}")
+    std.sys.arg(mut cmd, "--mode")
+    std.sys.arg(mut cmd, mode)
+    std.sys.arg(mut cmd, "--auth")
+    std.sys.arg(mut cmd, auth)
+    std.sys.arg(mut cmd, "--user")
+    std.sys.arg(mut cmd, user)
+    std.sys.arg(mut cmd, "--pass")
+    std.sys.arg(mut cmd, pass)
+    if cert.len() > 0u64 {
+        std.sys.arg(mut cmd, "--cert")
+        std.sys.arg(mut cmd, cert)
+        std.sys.arg(mut cmd, "--key")
+        std.sys.arg(mut cmd, key)
+    }
+    std.sys.arg(mut cmd, "--out")
+    std.sys.arg(mut cmd, out.clone())
+    std.sys.arg(mut cmd, "--ready")
+    std.sys.arg(mut cmd, ready.clone())
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        own_group: true,
+        reset_sigpipe: false,
+        detached: false,
+    })?
+    for _ in 0..200u64 {
+        if std.sys.Fs.exists(ready.clone()) ?? false {
+            break
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    (child, port, out)
+}
+
+fn mt_wait_out(path: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..200u64 {
+        let text = mt_read(path.clone())
+        if text.len() > 0u64 {
+            return text
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    mt_read(path)
+}
+
+fn mt_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(kv.0)
+                out.push("=")
+                out.push(kv.1)
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn mt_configure_smtp(path: str, port: u16, enc: str, user: str, pass: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    mt_set_option(path.clone(), "mail_transport", "smtp")?
+    mt_set_option(path.clone(), "mail_smtp_host", "127.0.0.1")?
+    mt_set_option(path.clone(), "mail_smtp_port", "${port}")?
+    mt_set_option(path.clone(), "mail_smtp_encryption", enc)?
+    mt_set_option(path.clone(), "mail_smtp_username", user)?
+    mt_set_option(path.clone(), "mail_smtp_password", pass)?
+    mt_set_option(path.clone(), "mail_from", "wordpress@example.test")?
+}
+
+test "mail smtp plain auth plain and login report the real result" {
+    provide { std.sys.Host } {
+        let env = std.sys.Env.snapshot()
+        provide { AppEnv.Fixed(env) } {
+            let tmp = std.test.TempDir.with_prefix("bp-mail1")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let db_path = std.path.join(dir.clone(), "site.db")
+            mt_seed(db_path.clone())?
+            let db = bsqlite.Database.open_rw(db_path.clone())?
+            defer db.close()
+
+            // Not configured: clear setup hint, not a dead end.
+            let off = send_mail_result(mut db, "to@example.test", "Hello", "Body")?
+            assert !off.ok && mt_contains(off.error, "Mail is not configured") && mt_contains(off.error, "Settings > General")
+
+            // AUTH PLAIN success.
+            let user = "user@example.test"
+            let pass = "s3cret-pass"
+            let (c1, p1, out1) = mt_start(dir.clone(), "plain", "plain", "plain", user, pass, "", "")?
+            defer c1.abort()
+            mt_configure_smtp(db_path.clone(), p1, "none", user, pass)?
+            let ok1 = send_mail_result(mut db, "to@example.test", "Plain Subject", "First line\nSecond line")?
+            assert ok1.ok
+            let tr1 = mt_wait_out(out1)
+            assert mt_contains(tr1, "\"user\": \"user@example.test\"")
+            assert mt_contains(tr1, "\"pass\": \"s3cret-pass\"")
+            assert mt_contains(tr1, "Plain Subject")
+            assert mt_contains(tr1, "First line\\r\\nSecond line")
+
+            // AUTH LOGIN success.
+            let (c2, p2, out2) = mt_start(dir.clone(), "login", "plain", "login", user, pass, "", "")?
+            defer c2.abort()
+            mt_configure_smtp(db_path.clone(), p2, "none", user, pass)?
+            let ok2 = send_mail_result(mut db, "to@example.test", "Login Subject", "Login body")?
+            assert ok2.ok
+            let tr2 = mt_wait_out(out2)
+            assert mt_contains(tr2, "\"auth\": \"login\"")
+            assert mt_contains(tr2, "\"user\": \"user@example.test\"")
+            assert mt_contains(tr2, "Login Subject")
+
+            // Wrong password: reports the SMTP auth failure.
+            let (c3, p3, out3) = mt_start(dir.clone(), "badpass", "plain", "plain", user, "right-pass", "", "")?
+            defer c3.abort()
+            mt_configure_smtp(db_path.clone(), p3, "none", user, "wrong-pass")?
+            let bad = send_mail_result(mut db, "to@example.test", "Bad", "Body")?
+            assert !bad.ok && mt_contains(bad.error, "AUTH PLAIN failed: 535")
+            let _ = mt_wait_out(out3)
+
+            // Closed port: reports the connection failure.
+            let closed = mt_free_port()?
+            mt_configure_smtp(db_path.clone(), closed, "none", "", "")?
+            let refused = send_mail_result(mut db, "to@example.test", "No server", "Body")?
+            assert !refused.ok && mt_contains(refused.error, "Could not connect to SMTP server")
+        }
+    }
+}
+
+fn mt_make_cert(dir: str) -> (str, str, str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.os.Errno } {
+    let ca_cert = std.path.join(dir.clone(), "ca.pem")
+    let ca_key = std.path.join(dir.clone(), "ca.key")
+    let csr = std.path.join(dir.clone(), "server.csr")
+    let cert = std.path.join(dir.clone(), "cert.pem")
+    let key = std.path.join(dir.clone(), "key.pem")
+
+    let cmd = std.sys.command("openssl")
+    std.sys.arg(mut cmd, "req")
+    std.sys.arg(mut cmd, "-x509")
+    std.sys.arg(mut cmd, "-newkey")
+    std.sys.arg(mut cmd, "rsa:2048")
+    std.sys.arg(mut cmd, "-nodes")
+    std.sys.arg(mut cmd, "-keyout")
+    std.sys.arg(mut cmd, ca_key.clone())
+    std.sys.arg(mut cmd, "-out")
+    std.sys.arg(mut cmd, ca_cert.clone())
+    std.sys.arg(mut cmd, "-days")
+    std.sys.arg(mut cmd, "1")
+    std.sys.arg(mut cmd, "-subj")
+    std.sys.arg(mut cmd, "/CN=Bloodpress Mail Test CA")
+    std.sys.arg(mut cmd, "-addext")
+    std.sys.arg(mut cmd, "basicConstraints=critical,CA:TRUE")
+    let _ = std.sys.Process.run(cmd)?
+
+    let csr_cmd = std.sys.command("openssl")
+    std.sys.arg(mut csr_cmd, "req")
+    std.sys.arg(mut csr_cmd, "-newkey")
+    std.sys.arg(mut csr_cmd, "rsa:2048")
+    std.sys.arg(mut csr_cmd, "-nodes")
+    std.sys.arg(mut csr_cmd, "-keyout")
+    std.sys.arg(mut csr_cmd, key.clone())
+    std.sys.arg(mut csr_cmd, "-out")
+    std.sys.arg(mut csr_cmd, csr.clone())
+    std.sys.arg(mut csr_cmd, "-subj")
+    std.sys.arg(mut csr_cmd, "/CN=127.0.0.1")
+    std.sys.arg(mut csr_cmd, "-addext")
+    std.sys.arg(mut csr_cmd, "subjectAltName=IP:127.0.0.1")
+    let _ = std.sys.Process.run(csr_cmd)?
+
+    let sign = std.sys.command("openssl")
+    std.sys.arg(mut sign, "x509")
+    std.sys.arg(mut sign, "-req")
+    std.sys.arg(mut sign, "-in")
+    std.sys.arg(mut sign, csr)
+    std.sys.arg(mut sign, "-CA")
+    std.sys.arg(mut sign, ca_cert.clone())
+    std.sys.arg(mut sign, "-CAkey")
+    std.sys.arg(mut sign, ca_key)
+    std.sys.arg(mut sign, "-CAcreateserial")
+    std.sys.arg(mut sign, "-out")
+    std.sys.arg(mut sign, cert.clone())
+    std.sys.arg(mut sign, "-days")
+    std.sys.arg(mut sign, "1")
+    std.sys.arg(mut sign, "-copy_extensions")
+    std.sys.arg(mut sign, "copy")
+    let _ = std.sys.Process.run(sign)?
+    (ca_cert, cert, key)
+}
+
+test "mail smtp starttls and implicit tls send over a local tls listener" {
+    provide { std.sys.Host } {
+        let env = std.sys.Env.snapshot()
+        provide { AppEnv.Fixed(env) } {
+            let tmp = std.test.TempDir.with_prefix("bp-mail2")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let db_path = std.path.join(dir.clone(), "site.db")
+            mt_seed(db_path.clone())?
+            let db = bsqlite.Database.open_rw(db_path.clone())?
+            defer db.close()
+            let (ca_path, cert_path, key_path) = mt_make_cert(dir.clone())?
+            let ca_bytes = std.sys.Fs.read(ca_path.clone())?
+
+            provide { std.sys.TlsRoots.Test } {
+                std.sys.TlsRoots.Test.set_pem(ca_bytes.view_of())
+
+                // STARTTLS with AUTH PLAIN after the handshake.
+                let (c1, p1, out1) = mt_start(dir.clone(), "starttls", "starttls", "plain", "tlsuser", "tlspass", cert_path.clone(), key_path.clone())?
+                defer c1.abort()
+                mt_configure_smtp(db_path.clone(), p1, "starttls", "tlsuser", "tlspass")?
+                let ok1 = send_mail_result(mut db, "to@example.test", "StartTLS Subject", "StartTLS body")?
+                assert ok1.ok
+                let tr1 = mt_wait_out(out1)
+                assert mt_contains(tr1, "\"starttls\": true")
+                assert mt_contains(tr1, "\"user\": \"tlsuser\"")
+                assert mt_contains(tr1, "StartTLS Subject")
+
+                // Implicit TLS (SMTPS).
+                let (c2, p2, out2) = mt_start(dir.clone(), "implicit", "tls", "login", "tlsuser", "tlspass", cert_path.clone(), key_path.clone())?
+                defer c2.abort()
+                mt_configure_smtp(db_path.clone(), p2, "tls", "tlsuser", "tlspass")?
+                let ok2 = send_mail_result(mut db, "to@example.test", "SMTPS Subject", "SMTPS body")?
+                assert ok2.ok
+                let tr2 = mt_wait_out(out2)
+                assert mt_contains(tr2, "\"auth\": \"login\"")
+                assert mt_contains(tr2, "SMTPS Subject")
+
+                // STARTTLS against a plain server that does not advertise it.
+                let (c3, p3, out3) = mt_start(dir.clone(), "nostarttls", "plain", "none", "", "", "", "")?
+                defer c3.abort()
+                mt_configure_smtp(db_path.clone(), p3, "starttls", "", "")?
+                let no = send_mail_result(mut db, "to@example.test", "No", "Body")?
+                assert !no.ok && mt_contains(no.error, "does not advertise STARTTLS")
+                let _ = mt_wait_out(out3)
+            }
+        }
+    }
+}
+
+test "mail lost password reset sends through configured smtp" {
+    provide { std.sys.Host } {
+        let env = std.sys.Env.snapshot()
+        provide { AppEnv.Fixed(env) } {
+            let tmp = std.test.TempDir.with_prefix("bp-mail3")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let db_path = std.path.join(dir.clone(), "site.db")
+            mt_seed(db_path.clone())?
+            let (child, port, out) = mt_start(dir.clone(), "reset", "plain", "plain", "smtpuser", "smtppass", "", "")?
+            defer child.abort()
+            mt_configure_smtp(db_path.clone(), port, "none", "smtpuser", "smtppass")?
+            provide { Web.Live(db_path.clone()) } {
+                let body = mt_form([("user_login", "admin")].to_vec())
+                let lost = http.call(.Post, "/wp-login.php?action=lostpassword", "Content-Type: application/x-www-form-urlencoded", body)
+                assert lost.status == 302
+                match lost.header("Location") {
+                    .Some(loc) => assert loc == "/wp-login.php?checkemail=confirm"
+                    .None => assert false,
+                }
+                let tr = mt_wait_out(out)
+                assert mt_contains(tr, "To: admin@example.test")
+                assert mt_contains(tr, "Subject: [Bloodpress Lab] Password Reset")
+                assert mt_contains(tr, "login=admin&key=")
+                assert mt_contains(tr, "action=rp&wp_lang=en_US")
+            }
+        }
+    }
+}
+
+test "mail settings save masked password and test mail reports result" {
+    provide { std.sys.Host } {
+        let env = std.sys.Env.snapshot()
+        provide { AppEnv.Fixed(env) } {
+            let tmp = std.test.TempDir.with_prefix("bp-mail4")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let dir = tmp.path()
+            let db_path = std.path.join(dir.clone(), "site.db")
+            mt_seed(db_path.clone())?
+            let (child, port, out) = mt_start(dir.clone(), "testmail", "plain", "plain", "mailuser", "mailpass", "", "")?
+            defer child.abort()
+            provide { Web.Live(db_path.clone()) } {
+                let cookie = mt_login_cookie()
+                let save_body = mt_form([
+                    ("option_page", "general"), ("action", "update"),
+                    ("_wpnonce", nonce("options-general", 1i64)),
+                    ("_wp_http_referer", "/wp-admin/options-general.php"),
+                    ("blogname", "Bloodpress Lab"), ("blogdescription", ""),
+                    ("siteurl", "http://127.0.0.1:8080"), ("home", "http://127.0.0.1:8080"),
+                    ("new_admin_email", "admin@example.test"),
+                    ("mail_enabled", "1"), ("mail_smtp_host", "127.0.0.1"),
+                    ("mail_smtp_port", "${port}"), ("mail_smtp_encryption", "none"),
+                    ("mail_smtp_username", "mailuser"), ("mail_smtp_password", "mailpass"),
+                    ("mail_from", "sender@example.test"),
+                ].to_vec())
+                let save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", save_body)
+                assert save.status == 302
+                let html = mt_body(http.call(.Get, "/wp-admin/options-general.php", cookie.clone()))
+                assert mt_contains(html, "id=\"mail\"") && mt_contains(html, "Send test mail")
+                assert mt_contains(html, "A password is saved and hidden")
+                assert !mt_contains(html, "mailpass")
+                // Save again with an empty password: the saved password stays.
+                let save2_body = mt_form([
+                    ("option_page", "general"), ("action", "update"),
+                    ("_wpnonce", nonce("options-general", 1i64)),
+                    ("_wp_http_referer", "/wp-admin/options-general.php"),
+                    ("blogname", "Bloodpress Lab"), ("blogdescription", ""),
+                    ("siteurl", "http://127.0.0.1:8080"), ("home", "http://127.0.0.1:8080"),
+                    ("new_admin_email", "admin@example.test"),
+                    ("mail_enabled", "1"), ("mail_smtp_host", "127.0.0.1"),
+                    ("mail_smtp_port", "${port}"), ("mail_smtp_encryption", "none"),
+                    ("mail_smtp_username", "mailuser"), ("mail_smtp_password", ""),
+                    ("mail_from", "sender@example.test"),
+                ].to_vec())
+                let save2 = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", save2_body)
+                assert save2.status == 302
+                let db2 = bsqlite.Database.open_rw(db_path.clone())?
+                defer db2.close()
+                assert get_option(mut db2, "mail_smtp_password", "")? == "mailpass"
+                // Test mail button reports the real result.
+                let test_body = mt_form([("action", "send_test_mail"), ("_wpnonce", nonce("mail_test", 1i64)), ("test_email", "admin@example.test")].to_vec())
+                let test_res = http.call(.Post, "/wp-admin/options-general.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", test_body)
+                assert test_res.status == 302
+                let after = mt_body(http.call(.Get, "/wp-admin/options-general.php", cookie))
+                assert mt_contains(after, "Test email sent to admin@example.test.")
+                let tr = mt_wait_out(out)
+                assert mt_contains(tr, "Subject: [Bloodpress Lab] Test email")
+            }
+        }
+    }
+}
+
+fn mt_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+        .SizedEmpty(_) => ""
+    }
+}
+
+fn mt_login_cookie() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded", "log=admin&pwd=admin123")
+    let token = ""
+    for line in r.headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") && l.contains("${session_cookie_name(DEFAULT_SITEURL)}=") {
+            let rest = l["Set-Cookie:".len()..].trim()
+            let end = match try rest.find(";") { .Ok(i) => i, .Err(_) => rest.len() }
+            token = rest[0..end].clone()
+        }
+    }
+    "Cookie: ${token}\r\n"
+}

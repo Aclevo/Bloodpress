@@ -2934,7 +2934,7 @@ pub fn new_privacy_key() -> str needs { std.sys.Random } fails { std.os.Errno } 
     random_alnum(20u64)?
 }
 
-pub fn send_privacy_confirmation_email(mut db: bsqlite.Database, email: str, kind: str, link: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net } {
+pub fn send_privacy_confirmation_email(mut db: bsqlite.Database, email: str, kind: str, link: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let action_label = if kind == "remove_personal_data" { "Erase Personal Data" } else { "Export Personal Data" }
     let site = match try get_option(mut db, "blogname", "") { .Ok(v) => v, .Err(_) => "" }
     let home = match try get_option(mut db, "home", "") { .Ok(v) => v, .Err(_) => "" }
@@ -2946,7 +2946,7 @@ pub fn send_privacy_confirmation_email(mut db: bsqlite.Database, email: str, kin
     }
 }
 
-pub fn send_privacy_erasure_fulfilled_email(mut db: bsqlite.Database, email: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net } {
+pub fn send_privacy_erasure_fulfilled_email(mut db: bsqlite.Database, email: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let site = match try get_option(mut db, "blogname", "") { .Ok(v) => v, .Err(_) => "" }
     let home = match try get_option(mut db, "home", "") { .Ok(v) => v, .Err(_) => "" }
     let subject = "[${site}] Erasure Request Fulfilled"

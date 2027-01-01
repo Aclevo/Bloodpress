@@ -2260,6 +2260,17 @@ priv fn render_install_details(language: str, title: str, user_name: str, email:
         <tr><th scope="row"><label for="admin_email">Your Email</label></th><td><input name="admin_email" type="email" id="admin_email" size="25" aria-describedby="admin-email-desc" value="${esc(email)}"><p id="admin-email-desc">Double-check your email address before continuing.</p></td></tr>
         <tr><th scope="row">Search engine visibility</th><td><fieldset><legend class="screen-reader-text">Search engine visibility</legend><input name="blog_public" type="checkbox" id="blog_public" aria-describedby="options-site-visibility-description" value="0"><label for="blog_public">Discourage search engines from indexing this site</label><p id="options-site-visibility-description" class="description">It is up to search engines to honor this request.</p></fieldset></td></tr>
         </table>
+        <h2>Email (optional)</h2>
+        <p>Turn on mail now so password resets, registration mail and other notices can send. You can change this later in Settings > General, Mail section.</p>
+        <table class="form-table" role="presentation">
+        <tr><th scope="row">Enable mail</th><td><label><input type="checkbox" name="mail_enabled" id="mail_enabled" value="1"> Send email with SMTP</label></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_host">SMTP host</label></th><td><input type="text" name="mail_smtp_host" id="mail_smtp_host" value=""></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_port">SMTP port</label></th><td><input type="text" name="mail_smtp_port" id="mail_smtp_port" value="" style="width:80px;"><p class="description">Leave blank for the default: 25 (none), 587 (STARTTLS) or 465 (TLS).</p></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_encryption">Encryption</label></th><td><select name="mail_smtp_encryption" id="mail_smtp_encryption"><option value="none">None</option><option value="starttls">STARTTLS (usually port 587)</option><option value="tls">TLS / SMTPS (usually port 465)</option></select></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_username">SMTP username</label></th><td><input type="text" name="mail_smtp_username" id="mail_smtp_username" value="" autocomplete="off"></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_password">SMTP password</label></th><td><input type="password" name="mail_smtp_password" id="mail_smtp_password" value="" autocomplete="new-password" spellcheck="false"></td></tr>
+        <tr><th scope="row"><label for="mail_from">From address</label></th><td><input type="email" name="mail_from" id="mail_from" value=""></td></tr>
+        </table>
         <p class="step"><button type="submit" name="submit" id="submit" value="Install Bloodpress" class="button button-large">Install Bloodpress</button></p>
       </form>
     </div>
@@ -2622,6 +2633,14 @@ pub struct GeneralSettings {
     pub time_format: str,
     pub start_of_week: str,
     pub site_icon: str,
+    pub mail_transport: str,
+    pub mail_smtp_host: str,
+    pub mail_smtp_port: str,
+    pub mail_smtp_encryption: str,
+    pub mail_smtp_username: str,
+    pub mail_smtp_password_set: str,
+    pub mail_from: str,
+    pub mail_configured: str,
 }
 
 fn date_format_radios(cur: str) -> str {
@@ -2690,6 +2709,25 @@ pub fn render_general_settings(
         "<p><img src=\"/wp-content/uploads/site-icon-32.png\" alt=\"Site Icon\" width=\"32\" height=\"32\"> <img src=\"/wp-content/uploads/site-icon-180.png\" alt=\"Site Icon\" width=\"180\" height=\"180\"></p>"
     } else { "" }
     let remove_icon_nv = nonce("remove_site_icon", user.id)
+    let mail_on = cfg.mail_transport != "none" && cfg.mail_transport.len() > 0u64
+    let mail_chk = if mail_on { " checked" } else { "" }
+    let mail_status = if cfg.mail_configured == "1" {
+        "<div id=\"mail-status\" class=\"notice notice-success inline\"><p>Mail delivery is on and configured.</p></div>"
+    } else if mail_on {
+        "<div id=\"mail-status\" class=\"notice notice-warning inline\"><p>Mail delivery is on but not configured. Set the SMTP host and save.</p></div>"
+    } else {
+        "<div id=\"mail-status\" class=\"notice notice-warning inline\"><p>Mail is off. Password reset, registration mail, admin e-mail change, privacy confirmations and comment notices will not send until you turn on mail delivery.</p></div>"
+    }
+    let enc_none = if cfg.mail_smtp_encryption == "none" || cfg.mail_smtp_encryption.len() == 0u64 { " selected" } else { "" }
+    let enc_starttls = if cfg.mail_smtp_encryption == "starttls" { " selected" } else { "" }
+    let enc_tls = if cfg.mail_smtp_encryption == "tls" { " selected" } else { "" }
+    let pass_hint = if cfg.mail_smtp_password_set == "1" {
+        "<p style=\"color:#50575e;font-size:12px;\">A password is saved and hidden. Leave this blank to keep the saved password.</p>"
+    } else {
+        "<p style=\"color:#50575e;font-size:12px;\">No password is saved. Enter the SMTP password.</p>"
+    }
+    let mail_test_nv = nonce("mail_test", user.id)
+    let remove_icon_nv = nonce("remove_site_icon", user.id)
     let site_icon_remove_html = if has_icon {
         "<form method=\"post\" action=\"/wp-admin/options-general.php\"><input type=\"hidden\" name=\"action\" value=\"remove_site_icon\"><input type=\"hidden\" name=\"_wpnonce\" value=\"${esc(remove_icon_nv)}\"><p><button type=\"submit\" name=\"submit\" class=\"button\">Remove Site Icon</button></p></form>"
     } else { "" }
@@ -2717,8 +2755,30 @@ pub fn render_general_settings(
         <tr><th>Time Format</th><td>${time_format_radios(cfg.time_format)}</td></tr>
         <tr><th><label for="start_of_week">Week Starts On</label></th><td><select name="start_of_week" id="start_of_week">${week_options(cfg.start_of_week)}</select></td></tr>
       </table>
+      <h2 id="mail">Mail</h2>
+      <p>Turn on mail to send password resets, registration mail, admin e-mail change confirmations, privacy confirmations and comment notices.</p>
+      ${mail_status}
+      <table class="form-table">
+        <tr><th scope="row">Enable mail</th><td><label><input type="checkbox" name="mail_enabled" id="mail_enabled" value="1"${mail_chk}> Send email with SMTP</label></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_host">SMTP host</label></th><td><input type="text" name="mail_smtp_host" id="mail_smtp_host" value="${esc(cfg.mail_smtp_host)}"><p style="color:#50575e;font-size:12px;">For example smtp.example.com.</p></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_port">SMTP port</label></th><td><input type="text" name="mail_smtp_port" id="mail_smtp_port" value="${esc(cfg.mail_smtp_port)}" style="width:80px;"><p style="color:#50575e;font-size:12px;">Leave blank for the default: 25 (none), 587 (STARTTLS) or 465 (TLS).</p></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_encryption">Encryption</label></th><td><select name="mail_smtp_encryption" id="mail_smtp_encryption"><option value="none"${enc_none}>None</option><option value="starttls"${enc_starttls}>STARTTLS (usually port 587)</option><option value="tls"${enc_tls}>TLS / SMTPS (usually port 465)</option></select></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_username">SMTP username</label></th><td><input type="text" name="mail_smtp_username" id="mail_smtp_username" value="${esc(cfg.mail_smtp_username)}" autocomplete="off"><p style="color:#50575e;font-size:12px;">Leave blank if the SMTP server does not require login.</p></td></tr>
+        <tr><th scope="row"><label for="mail_smtp_password">SMTP password</label></th><td><input type="password" name="mail_smtp_password" id="mail_smtp_password" value="" autocomplete="new-password" spellcheck="false">${pass_hint}</td></tr>
+        <tr><th scope="row"><label for="mail_from">From address</label></th><td><input type="email" name="mail_from" id="mail_from" value="${esc(cfg.mail_from)}"><p style="color:#50575e;font-size:12px;">Leave blank to use wordpress@ plus the site host.</p></td></tr>
+      </table>
       <p><button type="submit" name="submit" class="button">Save Changes</button></p>
     </form>
+    <div class="card" id="mail-test">
+      <h2>Send test mail</h2>
+      <p>Send a test message with the saved mail settings and show the real result.</p>
+      <form method="post" action="/wp-admin/options-general.php">
+        <input type="hidden" name="action" value="send_test_mail">
+        <input type="hidden" name="_wpnonce" value="${esc(mail_test_nv)}">
+        <p><label for="mail_test_to">Send test mail to</label> <input type="email" name="test_email" id="mail_test_to" value="${esc(cfg.new_admin_email)}"></p>
+        <p><button type="submit" name="submit" class="button">Send test mail</button></p>
+      </form>
+    </div>
     <div class="card" id="site-icon">
       <h2>Site Icon</h2>
       <p>Site Icons are square images (PNG). The Site Icon is used as a browser and app icon for your site, and as the favicon.</p>
@@ -5275,7 +5335,7 @@ pub fn render_privacy_export(site: str, user: User, rows: Vec<PrivacyRequestRow>
     let content = """
     <h1>Export Personal Data</h1>
     ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p><strong>${esc(notice)}</strong></p></div>" } else { "" }}
-    ${if action_link.len() > 0u64 { "<div class=\"notice notice-info\"><p>Mail delivery is not available. <a class=\"privacy-confirmation-link\" href=\"${esc(action_link)}\">Confirm this request</a></p></div>" } else { "" }}
+    ${if action_link.len() > 0u64 { "<div class=\"notice notice-info\"><p>The confirmation email could not be sent. Go to <a href=\"/wp-admin/options-general.php#mail\">Settings > General, Mail section</a> to set up mail delivery. <a class=\"privacy-confirmation-link\" href=\"${esc(action_link)}\">Confirm this request</a></p></div>" } else { "" }}
     ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
     <p>This tool helps site owners comply with local laws and regulations by exporting known data for a given user in a .zip file.</p>
     <form method="post" action="/wp-admin/export-personal-data.php" class="wp-privacy-request-form card">
@@ -5302,7 +5362,7 @@ pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>,
     let content = """
     <h1>Erase Personal Data</h1>
     ${if notice.len() > 0u64 { "<div class=\"notice notice-success\"><p><strong>${esc(notice)}</strong></p></div>" } else { "" }}
-    ${if action_link.len() > 0u64 { "<div class=\"notice notice-info\"><p>Mail delivery is not available. <a class=\"privacy-confirmation-link\" href=\"${esc(action_link)}\">Confirm this request</a></p></div>" } else { "" }}
+    ${if action_link.len() > 0u64 { "<div class=\"notice notice-info\"><p>The confirmation email could not be sent. Go to <a href=\"/wp-admin/options-general.php#mail\">Settings > General, Mail section</a> to set up mail delivery. <a class=\"privacy-confirmation-link\" href=\"${esc(action_link)}\">Confirm this request</a></p></div>" } else { "" }}
     ${if error.len() > 0u64 { "<div class=\"notice notice-error\"><p>${esc(error)}</p></div>" } else { "" }}
     <p>This tool helps site owners comply with local laws and regulations by deleting or anonymizing known data for a given user.</p>
     <form method="post" action="/wp-admin/erase-personal-data.php" class="wp-privacy-request-form card">
