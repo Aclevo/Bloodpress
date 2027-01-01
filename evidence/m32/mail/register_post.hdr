@@ -1,0 +1,3 @@
+POST /wp-login.php?action=register user_login=m32reg1798770137 user_email=m32reg1798770137@example.test -> 302
+Location: /wp-login.php?checkemail=registered
+Set-Cookie: wordpress_test_cookie=WP%20Cookie%20check; path=/; HttpOnly

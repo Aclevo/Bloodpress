@@ -1,0 +1,9 @@
+db_status=0
+row=Select comment M32 C6 m32c&#054;&#049;&#055;&#057;87&#055;0&#055;&#056;8&#064;e&#120;&#097;&#109;ple&#046;&#116;&#101;st 10.0.0.8 M32 C6 m3&#050;c&#054;&#049;&#055;9&#056;7&#055;0&#055;88&#064;&#101;xamp&#108;&#101;.t&#101;&#115;t 10.0.0.8 M32 comment admin action 1798770788 M32 comment admin action 1798770788 m32c61798770788@example.test M32 C6 0 Approve Unapprove | Reply | Quick&nbsp;Edit | Edit | Spam | Trash Show more details 2027/01/01 at 12:00 am
+links=[
+ "comment.php?action=approvecomment&c=14&_wpnonce=a55cab466d",
+ "comment.php?action=unapprovecomment&c=14&_wpnonce=a55cab466d",
+ "comment.php?action=editcomment&amp;c=14",
+ "comment.php?action=spamcomment&c=14&_wpnonce=dc0b21fede",
+ "comment.php?action=trashcomment&c=14&_wpnonce=dc0b21fede"
+]

@@ -1,0 +1,17 @@
+{
+  "status_label": "Confirmed 1 second ago",
+  "next_steps": "Send export link Sending email... Email sent. Email could not be sent. Retry",
+  "nonces": [
+    "15905afb4a",
+    "15905afb4a"
+  ],
+  "exporters_count": [
+    "3",
+    "3"
+  ],
+  "erasers_count": [],
+  "links": [
+    "http://127.0.0.1:8088/wp-admin/export-personal-data.php?action=complete&request_id%5B0%5D=31&_wpnonce=b0c0d71eb7"
+  ],
+  "text": "Select m32p21798770525@example.test m32p21798770525@example.test Download personal data Downloading data... Download personal data again Download failed. Retry | Complete request Show more details Show more details Confirmed 1 second ago 1 second ago Send export link Sending email... Email sent. Email could not be sent. Retry"
+}

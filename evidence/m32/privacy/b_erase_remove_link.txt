@@ -1,0 +1,3 @@
+[
+ "http://127.0.0.1:8088/wp-admin/erase-personal-data.php?action=delete&request_id%5B0%5D=32&_wpnonce=b0c0d71eb7"
+]

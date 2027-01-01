@@ -1,0 +1,2 @@
+POST /wp-admin/admin-ajax.php replyto-comment -> 200
+Content-Type: text/xml; charset=UTF-8

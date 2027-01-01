@@ -285,7 +285,7 @@ test "m30 comment admin actions with nonce and capability checks" {
             // Approve.
             let approve = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${nv}", cookie.clone())
             assert approve.status == 302
-            assert m30_header(approve.headers, "Location").contains("message=approved")
+            assert m30_header(approve.headers, "Location").contains("approved=1")
             let c1 = get_comment(mut db_r, cid)?
             let .Some(cc1) = c1 else { assert false; return }
             assert cc1.approved == "1"
@@ -319,7 +319,8 @@ test "m30 comment admin actions with nonce and capability checks" {
             assert restore.status == 302
             let c5 = get_comment(mut db_r, cid)?
             let .Some(cc5) = c5 else { assert false; return }
-            assert cc5.approved == "1"
+            // WordPress 7.2 capture restores a trashed comment to unapproved (status 0).
+            assert cc5.approved == "0"
             // Inline reply with nonce, then bad nonce.
             let reply = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), m30_form([
                 ("action", "replyto"), ("comment_ID", "${cid}"), ("comment_post_ID", "1"), ("_wpnonce", nv.clone()),

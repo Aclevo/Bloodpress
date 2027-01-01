@@ -472,6 +472,8 @@ fn handle_login_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
         "Error: User registration is currently not allowed."
     } else if form_get(pairs, "checkemail") == "registered" {
         "Registration complete. Please check your email."
+    } else if form_get(pairs, "checkemail") == "confirm" {
+        "Check your email for the confirmation link."
     } else {
         ""
     }
@@ -596,24 +598,25 @@ fn url_encode_component(s: str) -> str {
 }
 
 fn reset_link_for(mut db: bsqlite.Database, user_id: i64, login: str) -> (str, str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
-    let key = random_token()?
+    let key = random_alnum(20u64)?
     let expires = now_secs() + 172800i64
     set_password_reset_token(mut db, user_id, key.clone(), expires)?
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-    let link = "${home}/wp-login.php?action=rp&key=${key}&login=${url_encode_component(login.clone())}"
+    let link = "${home}/wp-login.php?login=${url_encode_component(login.clone())}&key=${key}&action=rp"
     (key, link)
 }
 
-fn request_admin_email_change(mut db: bsqlite.Database, new_email: str, site: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
-    let key = random_token()?
+fn request_admin_email_change(mut db: bsqlite.Database, login: str, new_email: str, site: str) -> bool needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let raw_key = random_token()?
+    let key = raw_key[0..32].clone()
     let expires = now_secs() + 172800i64
-    set_option(mut db, "bp_pending_admin_email", new_email)?
+    set_option(mut db, "bp_pending_admin_email", new_email.clone())?
     set_option(mut db, "bp_admin_email_key", key.clone())?
     set_option(mut db, "bp_admin_email_key_expiry", "${expires}")?
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-    let link = "${home}/wp-admin/options-general.php?action=confirm_admin_email&key=${key}"
-    let subject = "[${site}] New Administration Email Address"
-    let body = "A request was made to change the administration email address of ${site} to ${new_email}.\n\nTo confirm this change, visit the following address:\n\n${link}\n\nIf this was a mistake, ignore this email and the address will stay the same.\n"
+    let link = "${home}/wp-admin/options.php?adminhash=${key}"
+    let subject = "[${site}] New Admin Email Address"
+    let body = "Howdy,\n\nA site administrator (${login}) recently requested to have the\nadministration email address changed on this site:\n${home}\n\nTo confirm this change, please click on the following link:\n${link}\n\nYou can safely ignore and delete this email if you do not want to\ntake this action.\n\nThis email has been sent to ${new_email}\n\nRegards,\nAll at ${site}\n${home}"
     let sent = send_mail(mut db, new_email, subject, body)?
     if !sent {
         delete_option(mut db, "bp_pending_admin_email")?
@@ -635,17 +638,18 @@ fn notify_comment_mail(mut db: bsqlite.Database, post: Post, cid: i64, author: s
     let admin_email = get_option(mut db, "new_admin_email", ADMIN_EMAIL)?
     let site = site_title(mut db)?
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let hbase = if home.ends_with("/") { home[0..home.len() - 1u64].clone() } else { home.clone() }
     let subject = if approved {
         "[${site}] New comment on ${post.title}"
     } else {
-        "[${site}] Comment awaiting moderation on ${post.title}"
+        "[${site}] Please moderate: \"${post.title}\""
     }
-    let intro = if approved {
-        "A new comment on \"${post.title}\" has been posted."
+    let body = if approved {
+        "A new comment on \"${post.title}\" has been posted.\n\nAuthor: ${author}\nEmail: ${email}\nComment:\n${content}\n\nView: ${hbase}/?p=${post.id}#comment-${cid}\n"
     } else {
-        "A new comment on \"${post.title}\" is awaiting moderation."
+        let pending = count_comments_filter(mut db, "moderated", 0i64)?
+        "A new comment on the post \"${post.title}\" is waiting for your approval\n${hbase}/?p=${post.id}\n\nAuthor: ${author} (IP address: 127.0.0.1, local)\nEmail: ${email}\nURL: \nComment: \n${content}\n\nApprove it: ${hbase}/wp-admin/comment.php?action=approve&c=${cid}#wpbody-content\nTrash it: ${hbase}/wp-admin/comment.php?action=trash&c=${cid}#wpbody-content\nSpam it: ${hbase}/wp-admin/comment.php?action=spam&c=${cid}#wpbody-content\nCurrently ${pending} comments are waiting for approval. Please visit the moderation panel:\n${hbase}/wp-admin/edit-comments.php?comment_status=moderated#wpbody-content\n"
     }
-    let body = "${intro}\n\nAuthor: ${author}\nEmail: ${email}\nComment:\n${content}\n\nView: ${home}/?p=${post.id}#comment-${cid}\n"
     let _ = send_mail(mut db, admin_email, subject, body)?
     ()
 }
@@ -677,7 +681,8 @@ fn handle_reset_password(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
     if is_post {
         let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
         let bpairs = http.Form.parse(body)
-        mut_login = form_get(bpairs, "rp_login").trim().clone()
+        mut_login = form_get(bpairs, "user_login").trim().clone()
+        if mut_login.len() == 0u64 { mut_login = form_get(bpairs, "rp_login").trim().clone() }
         mut_key = form_get(bpairs, "rp_key").trim().clone()
         let user_opt = reset_token_user(mut db, mut_login.clone(), mut_key.clone())?
         match user_opt {
@@ -716,9 +721,9 @@ fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http
             let (key, link) = reset_link_for(mut db, acc.user.id, acc.user.login.clone())?
             let _ = key
             let subject = "[${site}] Password Reset"
-            let body = "Someone has requested a password reset for the following account:\n\nSite Name: ${site}\nUsername: ${acc.user.login}\n\nIf this was a mistake, ignore this email and nothing will happen.\n\nTo reset your password, visit the following address:\n\n${link}\n"
+            let body = "Someone has requested a password reset for the following account:\n\nSite Name: ${site}\n\nUsername: ${acc.user.login}\n\nIf this was a mistake, ignore this email and nothing will happen.\n\nTo reset your password, visit the following address:\n\n${link}&wp_lang=en_US\n\nThis password reset request originated from the IP address 127.0.0.1.\n"
             if send_mail(mut db, acc.user.email.clone(), subject, body)? {
-                html_response(200, render_lost_password(site, "", "Check your email for the password reset link."))
+                redirect_response("/wp-login.php?checkemail=confirm")
             } else {
                 let err = "Error: The email could not be sent. Your site may not be correctly configured to send emails. Get support for resetting your password."
                 html_response(200, render_lost_password(site, err, ""))
@@ -761,9 +766,13 @@ fn handle_register(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
         let uid = create_user(mut db, login.clone(), email.clone(), password, login.clone(), final_role, "", "", "", "")?
         let (key, link) = reset_link_for(mut db, uid, login.clone())?
         let _ = key
-        let subject = "[${site}] Registration Confirmation"
-        let body = "Welcome to ${site}.\n\nUsername: ${login}\n\nTo set your password, visit the following address:\n\n${link}\n"
-        let _ = send_mail(mut db, email.clone(), subject, body)?
+        let admin_to = get_option(mut db, "new_admin_email", ADMIN_EMAIL)?
+        let admin_subject = "[${site}] New User Registration"
+        let admin_body = "New user registration on your site ${site}:\n\nUsername: ${login}\n\nEmail: ${email}\n"
+        let _ = send_mail(mut db, admin_to, admin_subject, admin_body)?
+        let user_subject = "[${site}] Login Details"
+        let user_body = "To set your password, visit the following address:\n\n${link}\n"
+        let _ = send_mail(mut db, email.clone(), user_subject, user_body)?
         let c = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
         return redirect_response("/wp-login.php?checkemail=registered").with_added_header("Set-Cookie", c)
     }
@@ -1520,10 +1529,16 @@ fn handle_user_new_post(req: http.Request, mut db: bsqlite.Database) -> http.Res
     }
     let display = "${first_name} ${last_name}".trim().clone()
     let final_display = if display.len() > 0u64 { display } else { login.clone() }
-    let _ = create_user(mut db, login.clone(), email.clone(), pass1, final_display, norm, first_name, last_name, website, "")?
+    let uid = create_user(mut db, login.clone(), email.clone(), pass1, final_display, norm, first_name, last_name, website, "")?
     if form_get(pairs, "send_user_notification") == "1" {
-        let subject = "[${site}] New User Registration"
-        let body = "Username: ${login}\nPassword: ${pass1}\n\nLog in at: ${get_option(mut db, "home", DEFAULT_SITEURL)?}/wp-login.php\n"
+        let (key, link) = reset_link_for(mut db, uid, login.clone())?
+        let _ = key
+        let admin_to = get_option(mut db, "new_admin_email", ADMIN_EMAIL)?
+        let admin_subject = "[${site}] New User Registration"
+        let admin_body = "New user registration on your site ${site}:\n\nUsername: ${login}\n\nEmail: ${email}\n"
+        let _ = send_mail(mut db, admin_to, admin_subject, admin_body)?
+        let subject = "[${site}] Login Details"
+        let body = "To set your password, visit the following address:\n\n${link}\n"
         let _ = send_mail(mut db, email.clone(), subject, body)?
     }
     redirect_response("/wp-admin/users.php?user-created=true")
@@ -1637,7 +1652,11 @@ fn handle_general_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
         return forbidden()
     }
     let site = site_title(mut db)?
-    let mut_success = if form_get(pairs, "settings-updated") == "true" { "Settings saved." } else { "" }
+    let mut_success = if form_get(pairs, "updated") == "true" && form_get(pairs, "admin_email_updated") == "true" {
+        "Administration email updated."
+    } else if form_get(pairs, "settings-updated") == "true" {
+        "Settings saved."
+    } else { "" }
     let errors = take_flash_notices(mut db)?
     if form_get(pairs, "action") == "confirm_admin_email" {
         let key = form_get(pairs, "key")
@@ -1649,7 +1668,7 @@ fn handle_general_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite
             delete_option(mut db, "bp_pending_admin_email")?
             delete_option(mut db, "bp_admin_email_key")?
             delete_option(mut db, "bp_admin_email_key_expiry")?
-            mut_success = "Administration email address updated."
+            mut_success = "Administration email updated."
         } else {
             errors.push("The confirmation link is invalid or has expired.")
         }
@@ -1795,9 +1814,9 @@ fn handle_options_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
         let current_email = get_option(mut db, "new_admin_email", ADMIN_EMAIL)?
         if email_in != current_email {
             let site = site_title(mut db)?
-            let sent = request_admin_email_change(mut db, email_in.clone(), site)?
+            let sent = request_admin_email_change(mut db, user.login.clone(), email_in.clone(), site)?
             if sent {
-                push_flash_notice(mut db, "Confirmation email sent to ${email_in}. Please check that address to confirm the change.")?
+                push_flash_notice(mut db, "The administration email address has not been updated yet. Please check the inbox at ${email_in} for a confirmation email. Cancel request")?
             } else {
                 push_flash_notice(mut db, "The email could not be sent. Your site may not be correctly configured to send emails.")?
             }
@@ -2243,29 +2262,33 @@ fn comment_notice(message: str) -> str {
     ""
 }
 
+fn is_comment_action(action: str) -> bool {
+    action == "approve" || action == "approvecomment" || action == "unapprove" || action == "unapprovecomment" || action == "spam" || action == "spamcomment" || action == "unspam" || action == "unspamcomment" || action == "trash" || action == "trashcomment" || action == "untrash" || action == "untrashcomment" || action == "restore" || action == "delete"
+}
+
 fn apply_comment_action(mut db: bsqlite.Database, action: str, id: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
-    if action == "approve" {
+    if action == "approve" || action == "approvecomment" {
         let _ = set_comment_status(mut db, id, "1")?
         return "approved"
     }
-    if action == "unapprove" {
+    if action == "unapprove" || action == "unapprovecomment" {
         let _ = set_comment_status(mut db, id, "0")?
         return "unapproved"
     }
-    if action == "spam" {
+    if action == "spam" || action == "spamcomment" {
         let _ = set_comment_status(mut db, id, "spam")?
         return "spammed"
     }
-    if action == "unspam" {
-        let _ = set_comment_status(mut db, id, "1")?
-        return "unspammed"
+    if action == "unspam" || action == "unspamcomment" {
+        let _ = set_comment_status(mut db, id, "0")?
+        return "unspammmed"
     }
-    if action == "trash" {
+    if action == "trash" || action == "trashcomment" {
         let _ = set_comment_status(mut db, id, "trash")?
         return "trashed"
     }
-    if action == "untrash" || action == "restore" {
-        let _ = set_comment_status(mut db, id, "1")?
+    if action == "untrash" || action == "untrashcomment" || action == "restore" {
+        let _ = set_comment_status(mut db, id, "0")?
         return "untrashed"
     }
     if action == "delete" {
@@ -2273,6 +2296,51 @@ fn apply_comment_action(mut db: bsqlite.Database, action: str, id: i64) -> str n
         return "deleted"
     }
     ""
+}
+
+fn comment_admin_redirect(action: str, id: i64, post_id: i64) -> str {
+    if action == "approve" || action == "approvecomment" { return "/wp-admin/edit-comments.php?p=${post_id}&approved=1" }
+    if action == "unapprove" || action == "unapprovecomment" { return "/wp-admin/edit-comments.php?p=${post_id}&unapproved=1" }
+    if action == "spam" || action == "spamcomment" { return "/wp-admin/edit-comments.php?spammed=1&ids=${id}" }
+    if action == "unspam" || action == "unspamcomment" { return "/wp-admin/edit-comments.php?unspammed=1" }
+    if action == "trash" || action == "trashcomment" { return "/wp-admin/edit-comments.php?trashed=1&ids=${id}" }
+    if action == "untrash" || action == "untrashcomment" || action == "restore" { return "/wp-admin/edit-comments.php?untrashed=1" }
+    if action == "delete" { return "/wp-admin/edit-comments.php?deleted=1&ids=${id}" }
+    "/wp-admin/edit-comments.php"
+}
+
+fn comment_notice_query(pairs: Vec<(str, str)>) -> str {
+    let ids = form_get(pairs, "ids")
+    let n = 1i64
+    if ids.len() > 0u64 {
+        n = 1i64
+        for i in 0..ids.len() {
+            if ids.byte(i) == 44u8 { n += 1i64 }
+        }
+    }
+    let label = if n == 1i64 { "1 comment" } else { "${n} comments" }
+    if form_get(pairs, "approved") == "1" { return "${label} approved." }
+    if form_get(pairs, "unapproved") == "1" { return "" }
+    if form_get(pairs, "spammed") == "1" { return "${label} marked as spam. Undo" }
+    if form_get(pairs, "unspammed") == "1" { return "${label} restored from the spam." }
+    if form_get(pairs, "trashed") == "1" { return "${label} moved to the Trash. Undo" }
+    if form_get(pairs, "untrashed") == "1" { return "${label} restored from the Trash." }
+    if form_get(pairs, "deleted") == "1" { return "${label} permanently deleted." }
+    ""
+}
+
+fn handle_comment_action(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let _ = req
+    let user_opt = guard_admin(req, mut db)?
+    let .Some(user) = user_opt else { return login_redirect() }
+    if !role_can(user.role, "manage_comments") { return forbidden() }
+    let action = form_get(pairs, "action")
+    if !is_comment_action(action.clone()) { return redirect_response("/wp-admin/edit-comments.php") }
+    if form_get(pairs, "_wpnonce") != nonce("moderate-comment", user.id) { return forbidden() }
+    let id = parse_uint(form_get(pairs, "c"))
+    let post_id = match get_comment(mut db, id)? { .Some(c) => c.post_id, .None => 0i64 }
+    let _ = apply_comment_action(mut db, action.clone(), id)?
+    redirect_response(comment_admin_redirect(action, id, post_id))
 }
 
 fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, AppEnv, std.sys.Process, std.sys.Net, std.sys.Clock } fails { bsqlite.Error } {
@@ -2352,14 +2420,18 @@ fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
         return render_comments_page(req, bpairs, mut db, user, "")?
     }
     let action = form_get(pairs, "action")
-    if action == "approve" || action == "unapprove" || action == "spam" || action == "unspam" || action == "trash" || action == "untrash" || action == "restore" || action == "delete" {
+    if is_comment_action(action.clone()) {
         if form_get(pairs, "_wpnonce") != nv {
             return forbidden()
         }
-        let msg = apply_comment_action(mut db, action, parse_uint(form_get(pairs, "c")))?
-        return redirect_response("/wp-admin/edit-comments.php?message=${msg}")
+        let id = parse_uint(form_get(pairs, "c"))
+        let post_id = match get_comment(mut db, id)? { .Some(c) => c.post_id, .None => 0i64 }
+        let _ = apply_comment_action(mut db, action.clone(), id)?
+        return redirect_response(comment_admin_redirect(action, id, post_id))
     }
-    render_comments_page(req, pairs, mut db, user, comment_notice(form_get(pairs, "message")))?
+    let notice = comment_notice(form_get(pairs, "message"))
+    if notice.len() == 0u64 { notice = comment_notice_query(pairs) }
+    render_comments_page(req, pairs, mut db, user, notice)?
 }
 
 fn render_comments_page(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, user: User, notice: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -3566,26 +3638,55 @@ fn export_months(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs, std.s
     out
 }
 
-fn wxr_month_ok(date: str, ym: str) -> bool {
-    if ym.len() == 0u64 || ym == "0" { return true }
-    date.starts_with(ym)
+fn wxr_all_digits(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
 }
 
-fn wxr_month_valid(ym: str) -> bool {
-    let t = ym.trim()
-    if t.len() == 0u64 || t == "0" { return true }
-    if t.len() != 7u64 { return false }
-    for i in 0..7u64 {
-        let b = t.byte(i)
-        if i == 4u64 {
-            if b != 45u8 { return false }
-        } else if b < 48u8 || b > 57u8 {
-            return false
+// WordPress 7.2 passes the raw month field to strtotime(); invalid values
+// become the epoch or 1970-02-01 instead of a validation error.
+fn wxr_start_bound(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() == 0u64 { return "" }
+    let parts = t.split("-")
+    if parts.len() >= 2u64 {
+        let ys = (parts.get_view(0) ?? "").to_owned()
+        let ms = (parts.get_view(1) ?? "").to_owned()
+        if ys.len() == 4u64 && ms.len() >= 1u64 && ms.len() <= 2u64 && wxr_all_digits(ys.clone()) && wxr_all_digits(ms.clone()) {
+            let y = parse_uint(ys)
+            let m = parse_uint(ms)
+            if y > 0i64 && m >= 1i64 && m <= 12i64 {
+                let mm = if m < 10i64 { "0${m}" } else { "${m}" }
+                return "${y}-${mm}-01"
+            }
         }
     }
-    let m = parse_uint(t[5..7])
-    let y = parse_uint(t[0..4])
-    y > 0i64 && m >= 1i64 && m <= 12i64
+    "1970-01-01"
+}
+
+fn wxr_end_bound(raw: str) -> str {
+    let t = raw.trim()
+    if t.len() == 0u64 { return "" }
+    let parts = t.split("-")
+    if parts.len() >= 2u64 {
+        let ys = (parts.get_view(0) ?? "").to_owned()
+        let ms = (parts.get_view(1) ?? "").to_owned()
+        if ys.len() == 4u64 && ms.len() >= 1u64 && ms.len() <= 2u64 && wxr_all_digits(ys.clone()) && wxr_all_digits(ms.clone()) {
+            let y = parse_uint(ys)
+            let m = parse_uint(ms)
+            if y > 0i64 && m >= 1i64 && m <= 12i64 {
+                let ny = if m >= 12i64 { y + 1i64 } else { y }
+                let nm = if m >= 12i64 { 1i64 } else { m + 1i64 }
+                let nms = if nm < 10i64 { "0${nm}" } else { "${nm}" }
+                return "${ny}-${nms}-01"
+            }
+        }
+    }
+    "1970-02-01"
 }
 
 fn wxr_comment_xml(c: Comment) -> str {
@@ -3637,6 +3738,12 @@ fn build_wxr(mut db: bsqlite.Database, content: str, cat_f: i64, post_author: i6
     let h = get_option(mut db, "home", DEFAULT_SITEURL)?
     let home = if h.ends_with("/") { h[0..h.len() - 1u64].clone() } else { h }
     let now = now_utc()
+    let pstart = wxr_start_bound(post_start.clone())
+    let pend = wxr_end_bound(post_end.clone())
+    let gstart = wxr_start_bound(page_start.clone())
+    let gend = wxr_end_bound(page_end.clone())
+    let astart = wxr_start_bound(att_start.clone())
+    let aend = wxr_end_bound(att_end.clone())
     let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"\n\txmlns:excerpt=\"http://wordpress.org/export/1.2/excerpt/\"\n\txmlns:content=\"http://purl.org/rss/1.0/modules/content/\"\n\txmlns:wfw=\"http://wellformedweb.org/CommentAPI/\"\n\txmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n\txmlns:wp=\"http://wordpress.org/export/1.2/\"\n>\n<channel>\n  <title>${esc(site)}</title>\n  <link>${esc(home)}</link>\n  <description>${esc(home)}</description>\n  <pubDate>${esc(now)}</pubDate>\n  <language>en-US</language>\n  <wp:wxr_version>1.2</wp:wxr_version>\n  <wp:base_site_url>${esc(home)}</wp:base_site_url>\n  <wp:base_blog_url>${esc(home)}</wp:base_blog_url>\n  <generator>Bloodpress/7.2</generator>\n"
     let users = list_users(mut db, "")?
     for i in 0..users.len() {
@@ -3684,8 +3791,8 @@ fn build_wxr(mut db: bsqlite.Database, content: str, cat_f: i64, post_author: i6
                     let mut_ok = true
                     if cat_f > 0i64 && p.category_id != cat_f { mut_ok = false }
                     if post_author > 0i64 && p.author_id != post_author { mut_ok = false }
-                    if !wxr_month_ok(p.date_utc, post_start) { mut_ok = false }
-                    if !wxr_month_ok(p.date_utc, post_end) { mut_ok = false }
+                    if pstart.len() > 0u64 && p.date_utc < pstart { mut_ok = false }
+                    if pend.len() > 0u64 && p.date_utc >= pend { mut_ok = false }
                     if post_status.len() > 0u64 && post_status != "0" && p.status != post_status { mut_ok = false }
                     if mut_ok {
                         matched_ids.push(p.id)
@@ -3706,7 +3813,7 @@ fn build_wxr(mut db: bsqlite.Database, content: str, cat_f: i64, post_author: i6
                         if !mut_found { mut_inc = false }
                     }
                     for j in 0..att_ids.len() { if att_ids[j] == a.id { mut_inc = true } }
-                    if mut_inc && wxr_month_ok(a.date_utc, post_start) && wxr_month_ok(a.date_utc, post_end) {
+                    if mut_inc && (pstart.len() == 0u64 || a.date_utc >= pstart) && (pend.len() == 0u64 || a.date_utc < pend) {
                         out.push(wxr_item_attachment(mut db, a.to_owned())?)
                     }
                 }
@@ -3720,8 +3827,8 @@ fn build_wxr(mut db: bsqlite.Database, content: str, cat_f: i64, post_author: i6
                 .Some(p) => {
                     let mut_ok = true
                     if page_author > 0i64 && p.author_id != page_author { mut_ok = false }
-                    if !wxr_month_ok(p.date_utc, page_start) { mut_ok = false }
-                    if !wxr_month_ok(p.date_utc, page_end) { mut_ok = false }
+                    if gstart.len() > 0u64 && p.date_utc < gstart { mut_ok = false }
+                    if gend.len() > 0u64 && p.date_utc >= gend { mut_ok = false }
                     if page_status.len() > 0u64 && page_status != "0" && p.status != page_status { mut_ok = false }
                     if mut_ok { out.push(wxr_item_post(mut db, p.to_owned())?) }
                 }
@@ -3732,7 +3839,7 @@ fn build_wxr(mut db: bsqlite.Database, content: str, cat_f: i64, post_author: i6
         for i in 0..atts.len() {
             match atts.get_view(i) {
                 .Some(a) => {
-                    if wxr_month_ok(a.date_utc, att_start) && wxr_month_ok(a.date_utc, att_end) {
+                    if (astart.len() == 0u64 || a.date_utc >= astart) && (aend.len() == 0u64 || a.date_utc < aend) {
                         out.push(wxr_item_attachment(mut db, a.to_owned())?)
                     }
                 }
@@ -3763,13 +3870,6 @@ fn handle_export(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Data
         let pgstatus = form_get(pairs, "page_status")
         let ats = form_get(pairs, "attachment_start_date")
         let ate = form_get(pairs, "attachment_end_date")
-        let months_ok = wxr_month_valid(pst.clone()) && wxr_month_valid(pen.clone()) && wxr_month_valid(pgs.clone()) && wxr_month_valid(pge.clone()) && wxr_month_valid(ats.clone()) && wxr_month_valid(ate.clone())
-        if !months_ok {
-            let months = export_months(mut db)?
-            let cats = list_categories(mut db)?
-            let users = list_users(mut db, "")?
-            return html_response(400, render_export(site, user, months, cats, users, "Invalid date filter. Use the YYYY-MM format."))
-        }
         let xml = build_wxr(mut db, mode, cat_f, pa, pst, pen, pstatus, pga, pgs, pge, pgstatus, ats, ate)?
         let now = now_utc()
         let day = if now.len() >= 10u64 { now[0..10].clone() } else { "2026-01-01" }
@@ -3782,7 +3882,7 @@ fn handle_export(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Data
             }
         }
         let base = if slug.len() > 0u64 { slug } else { "site" }
-        let filename = "${base}.Bloodpress.${day}.xml"
+        let filename = "${base}.WordPress.${day}.xml"
         return http.Response.text(200, xml).with_content_type("text/xml; charset=UTF-8").with_added_header("Content-Description", "File Transfer").with_added_header("Content-Disposition", "attachment; filename=${filename}")
     }
     let months = export_months(mut db)?
@@ -3823,13 +3923,14 @@ fn privacy_confirmation_link(origin: str, id: i64, key: str) -> str {
 
 // Complete one confirmed privacy request. An export request becomes downloadable;
 // an erasure request runs the erasers and then becomes completed.
-fn privacy_finish_request(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn privacy_finish_request(mut db: bsqlite.Database, id: i64) -> bool needs { std.sys.Fs, std.sys.Clock, AppEnv, std.sys.Process, std.sys.Net } fails { bsqlite.Error } {
     match get_privacy_request(mut db, id)? {
         .None => false
         .Some(r) => {
-            if r.status != "confirmed" { return false }
+            if r.status == "completed" { return false }
             if r.kind == "remove_personal_data" {
                 let _ = erase_personal_data_for_email(mut db, r.email.clone())?
+                let _ = send_privacy_erasure_fulfilled_email(mut db, r.email.clone())
             }
             complete_privacy_request(mut db, id)?
         }
@@ -3840,7 +3941,7 @@ fn privacy_resend_one(mut db: bsqlite.Database, id: i64, origin: str) -> (bool, 
     match get_privacy_request(mut db, id)? {
         .None => (false, "")
         .Some(r) => {
-            if r.status != "pending" {
+            if r.status == "completed" {
                 return (false, "")
             }
             let key = new_privacy_key()?
@@ -3856,16 +3957,19 @@ fn privacy_json_escape(s: str) -> str {
     s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
 }
 
-fn privacy_export_json(mut db: bsqlite.Database, r: PrivacyRequestRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+fn privacy_export_json(mut db: bsqlite.Database, r: PrivacyRequestRow) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let site = site_title(mut db)?
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let now = now_utc()
+    let about = "{\"group_label\":\"About\",\"group_description\":\"Overview of export report.\",\"items\":{\"about-1\":[{\"name\":\"Report generated for\",\"value\":\"${privacy_json_escape(r.email.clone())}\"},{\"name\":\"For site\",\"value\":\"${privacy_json_escape(site.clone())}\"},{\"name\":\"At URL\",\"value\":\"${privacy_json_escape(home.clone())}\"},{\"name\":\"On\",\"value\":\"${privacy_json_escape(now.clone())}\"}]}}"
+    let user_group = ""
     let users = list_users(mut db, "")?
-    let profile = ""
-    let found = false
     for i in 0..users.len() {
         match users.get_view(i) {
             .Some(ur) => {
-                if !found && std.text.eq_ignore_ascii_case(ur.user.email, r.email) {
-                    found = true
-                    profile = "{\"group_id\":\"user\",\"group_label\":\"User Profile\",\"items\":[{\"item_id\":\"user-${ur.user.id}\",\"data\":[{\"name\":\"user_login\",\"value\":\"${privacy_json_escape(ur.user.login)}\"},{\"name\":\"user_email\",\"value\":\"${privacy_json_escape(ur.user.email)}\"},{\"name\":\"display_name\",\"value\":\"${privacy_json_escape(ur.user.display_name)}\"},{\"name\":\"first_name\",\"value\":\"${privacy_json_escape(ur.user.first_name)}\"},{\"name\":\"last_name\",\"value\":\"${privacy_json_escape(ur.user.last_name)}\"},{\"name\":\"nickname\",\"value\":\"${privacy_json_escape(ur.user.nickname)}\"},{\"name\":\"url\",\"value\":\"${privacy_json_escape(ur.user.url)}\"},{\"name\":\"description\",\"value\":\"${privacy_json_escape(ur.user.description)}\"},{\"name\":\"roles\",\"value\":\"${privacy_json_escape(ur.user.role)}\"}]}]}"
+                if user_group.len() == 0u64 && std.text.eq_ignore_ascii_case(ur.user.email, r.email) {
+                    let vals = "[{\"name\":\"User ID\",\"value\":\"${ur.user.id}\"},{\"name\":\"User Login Name\",\"value\":\"${privacy_json_escape(ur.user.login.clone())}\"},{\"name\":\"User Nice Name\",\"value\":\"${privacy_json_escape(ur.user.login.clone())}\"},{\"name\":\"User Email\",\"value\":\"${privacy_json_escape(ur.user.email.clone())}\"},{\"name\":\"User URL\",\"value\":\"${privacy_json_escape(ur.user.url.clone())}\"},{\"name\":\"User Registration Date\",\"value\":\"\"},{\"name\":\"User Display Name\",\"value\":\"${privacy_json_escape(ur.user.display_name.clone())}\"},{\"name\":\"User Nickname\",\"value\":\"${privacy_json_escape(ur.user.nickname.clone())}\"},{\"name\":\"User First Name\",\"value\":\"${privacy_json_escape(ur.user.first_name.clone())}\"},{\"name\":\"User Last Name\",\"value\":\"${privacy_json_escape(ur.user.last_name.clone())}\"},{\"name\":\"User Description\",\"value\":\"${privacy_json_escape(ur.user.description.clone())}\"}]"
+                    user_group = "\"user\":{\"group_label\":\"User\",\"group_description\":\"User&#8217;s profile data.\",\"items\":{\"user-${ur.user.id}\":${vals}}}"
                 }
             }
             .None => {}
@@ -3877,129 +3981,102 @@ fn privacy_export_json(mut db: bsqlite.Database, r: PrivacyRequestRow) -> str ne
         match comments.get_view(i) {
             .Some(c) => {
                 if citems.len() > 0u64 { citems.push(",") }
-                citems.push("{\"item_id\":\"comment-${c.id}\",\"data\":[{\"name\":\"comment_author\",\"value\":\"${privacy_json_escape(c.author)}\"},{\"name\":\"comment_author_email\",\"value\":\"${privacy_json_escape(c.email)}\"},{\"name\":\"comment_author_url\",\"value\":\"${privacy_json_escape(c.url)}\"},{\"name\":\"comment_date\",\"value\":\"${privacy_json_escape(c.date_utc)}\"},{\"name\":\"comment_content\",\"value\":\"${privacy_json_escape(c.content)}\"}]}")
+                let base = "${home}/?p=${c.post_id}#comment-${c.id}"
+                let link_html = "<a href=\"${base}\" target=\"_blank\">${base}</a>"
+                citems.push("\"comment-${c.id}\":[{\"name\":\"Comment Author\",\"value\":\"${privacy_json_escape(c.author.clone())}\"},{\"name\":\"Comment Author Email\",\"value\":\"${privacy_json_escape(c.email.clone())}\"},{\"name\":\"Comment Author URL\",\"value\":\"${privacy_json_escape(c.url.clone())}\"},{\"name\":\"Comment Author IP\",\"value\":\"\"},{\"name\":\"Comment Date\",\"value\":\"${privacy_json_escape(c.date_utc.clone())}\"},{\"name\":\"Comment Content\",\"value\":\"${privacy_json_escape(c.content.clone())}\"},{\"name\":\"Comment URL\",\"value\":\"${privacy_json_escape(link_html)}\"}]")
             }
             .None => {}
         }
     }
-    let groups = ""
-    if profile.len() > 0u64 { groups.push(profile) }
+    let groups = "\"about\":${about}"
+    if user_group.len() > 0u64 { groups.push(","); groups.push(user_group) }
     if citems.len() > 0u64 {
-        if groups.len() > 0u64 { groups.push(",") }
-        groups.push("{\"group_id\":\"comments\",\"group_label\":\"Comments\",\"items\":[${citems}]}")
+        groups.push(",\"comments\":{\"group_label\":\"Comments\",\"group_description\":\"User&#8217;s comment data.\",\"items\":{${citems}}}")
     }
-    "{\"export_request_id\":${r.id},\"groups\":[${groups}]}"
+    "{\"Personal Data Export for ${privacy_json_escape(r.email.clone())}\":{${groups}}}"
 }
 
-fn privacy_export_html(mut db: bsqlite.Database, r: PrivacyRequestRow) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+fn privacy_export_html(mut db: bsqlite.Database, r: PrivacyRequestRow) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let site = site_title(mut db)?
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let now = now_utc()
     let title = "Personal Data Export for ${esc(r.email.clone())}"
-    let out = "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n<meta charset=\"utf-8\">\n<title>${title}</title>\n<style>body{font-family:sans-serif;margin:2rem;}table{border-collapse:collapse;}th,td{border:1px solid #ccc;padding:.35rem .6rem;text-align:left;}</style>\n</head>\n<body>\n<h1>${title}</h1>\n<p>Request ID: ${r.id}</p>\n<div id=\"table_of_contents\"><h2>Table of Contents</h2><ul>"
     let users = list_users(mut db, "")?
-    let has_user = false
+    let found_user = false
+    let user_html = ""
     for i in 0..users.len() {
         match users.get_view(i) {
             .Some(ur) => {
-                if !has_user && std.text.eq_ignore_ascii_case(ur.user.email, r.email) {
-                    has_user = true
-                    out.push("<li><a href=\"#group-user\">User Profile</a></li>")
+                if !found_user && std.text.eq_ignore_ascii_case(ur.user.email, r.email) {
+                    found_user = true
+                    user_html = "<tr><th>User ID</th><td>${ur.user.id}</td></tr><tr><th>User Login Name</th><td>${esc(ur.user.login.clone())}</td></tr><tr><th>User Nice Name</th><td>${esc(ur.user.login.clone())}</td></tr><tr><th>User Email</th><td>${esc(ur.user.email.clone())}</td></tr><tr><th>User URL</th><td>${if ur.user.url.len() > 0u64 { "<a href=\"${esc(ur.user.url.clone())}\">${esc(ur.user.url.clone())}</a>" } else { "" }}</td></tr><tr><th>User Registration Date</th><td></td></tr><tr><th>User Display Name</th><td>${esc(ur.user.display_name.clone())}</td></tr><tr><th>User Nickname</th><td>${esc(ur.user.nickname.clone())}</td></tr><tr><th>User First Name</th><td>${esc(ur.user.first_name.clone())}</td></tr><tr><th>User Last Name</th><td>${esc(ur.user.last_name.clone())}</td></tr><tr><th>User Description</th><td>${esc(ur.user.description.clone())}</td></tr>"
                 }
             }
             .None => {}
         }
     }
     let comments = list_comments_by_email(mut db, r.email.clone())?
-    if comments.len() > 0u64 { out.push("<li><a href=\"#group-comments\">Comments</a></li>") }
-    out.push("</ul></div>\n")
-    if has_user {
-        out.push("<div id=\"group-user\"><h2>User Profile</h2>")
-        for i in 0..users.len() {
-            match users.get_view(i) {
-                .Some(ur) => {
-                    if std.text.eq_ignore_ascii_case(ur.user.email, r.email) {
-                        out.push("<h3>User ${ur.user.id}</h3><table><tbody>")
-                        out.push("<tr><th>user_login</th><td>${esc(ur.user.login)}</td></tr>")
-                        out.push("<tr><th>user_email</th><td>${esc(ur.user.email)}</td></tr>")
-                        out.push("<tr><th>display_name</th><td>${esc(ur.user.display_name)}</td></tr>")
-                        out.push("<tr><th>first_name</th><td>${esc(ur.user.first_name)}</td></tr>")
-                        out.push("<tr><th>last_name</th><td>${esc(ur.user.last_name)}</td></tr>")
-                        out.push("<tr><th>nickname</th><td>${esc(ur.user.nickname)}</td></tr>")
-                        out.push("<tr><th>url</th><td>${esc(ur.user.url)}</td></tr>")
-                        out.push("<tr><th>description</th><td>${esc(ur.user.description)}</td></tr>")
-                        out.push("<tr><th>roles</th><td>${esc(ur.user.role)}</td></tr>")
-                        out.push("</tbody></table>")
-                    }
-                }
-                .None => {}
+    let comments_html = ""
+    for i in 0..comments.len() {
+        match comments.get_view(i) {
+            .Some(c) => {
+                let link = "${home}/?p=${c.post_id}#comment-${c.id}"
+                comments_html.push("<tr><th>Comment Author</th><td>${esc(c.author.clone())}</td></tr><tr><th>Comment Author Email</th><td>${esc(c.email.clone())}</td></tr><tr><th>Comment Author URL</th><td>${if c.url.len() > 0u64 { "<a href=\"${esc(c.url.clone())}\">${esc(c.url.clone())}</a>" } else { "" }}</td></tr><tr><th>Comment Author IP</th><td></td></tr><tr><th>Comment Date</th><td>${esc(c.date_utc.clone())}</td></tr><tr><th>Comment Content</th><td>${esc(c.content.clone())}</td></tr><tr><th>Comment URL</th><td><a href=\"${esc(link.clone())}\">${esc(link.clone())}</a></td></tr>")
             }
+            .None => {}
         }
-        out.push("</div>\n")
     }
-    if comments.len() > 0u64 {
-        out.push("<div id=\"group-comments\"><h2>Comments</h2>")
-        for i in 0..comments.len() {
-            match comments.get_view(i) {
-                .Some(c) => {
-                    out.push("<h3>Comment ${c.id}</h3><table><tbody>")
-                    out.push("<tr><th>comment_author</th><td>${esc(c.author)}</td></tr>")
-                    out.push("<tr><th>comment_author_email</th><td>${esc(c.email)}</td></tr>")
-                    out.push("<tr><th>comment_author_url</th><td>${esc(c.url)}</td></tr>")
-                    out.push("<tr><th>comment_date</th><td>${esc(c.date_utc)}</td></tr>")
-                    out.push("<tr><th>comment_content</th><td>${esc(c.content)}</td></tr>")
-                    out.push("</tbody></table>")
-                }
-                .None => {}
-            }
-        }
-        out.push("</div>\n")
-    }
-    out.push("</body>\n</html>\n")
-    out
+    let toc = "<li><a href=\"#about-about\">About</a></li>"
+    if found_user { toc.push("<li><a href=\"#user-user\">User</a></li>") }
+    if comments_html.len() > 0u64 { toc.push("<li><a href=\"#comments-comments\">Comments</a></li>") }
+    let body = "<h2 id=\"about-about\">About</h2><p>Overview of export report.</p><div><table><tbody><tr><th>Report generated for</th><td>${esc(r.email.clone())}</td></tr><tr><th>For site</th><td>${esc(site)}</td></tr><tr><th>At URL</th><td><a href=\"${esc(home.clone())}\">${esc(home.clone())}</a></td></tr><tr><th>On</th><td>${esc(now)}</td></tr></tbody></table></div>"
+    if found_user { body.push("<h2 id=\"user-user\">User</h2><p>User&#8217;s profile data.</p><div><table><tbody>${user_html}</tbody></table></div>") }
+    if comments_html.len() > 0u64 { body.push("<h2 id=\"comments-comments\">Comments</h2><p>User&#8217;s comment data.</p><div><table><tbody>${comments_html}</tbody></table></div>") }
+    "<!DOCTYPE html>\n<html>\n<head>\n<meta http-equiv='Content-Type' content='text/html; charset=UTF-8' />\n<title>${title}</title></head>\n<body>\n<h1 id=\"top\">Personal Data Export</h1><div id=\"table_of_contents\"><h2>Table of Contents</h2><ul>${toc}</ul></div>${body}</body>\n</html>\n"
 }
 
-// Download the personal data known for an export request as a WordPress-style
-// ZIP holding index.html and export.json. Exact ZIP layout is UNKNOWN in the
-// spec; see docs/privacy-unknowns.md.
-fn privacy_export_response(mut db: bsqlite.Database, r: PrivacyRequestRow) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn privacy_export_response(mut db: bsqlite.Database, r: PrivacyRequestRow) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let html = privacy_export_html(mut db, r.clone())?
     let json = privacy_export_json(mut db, r.clone())?
     let archive = zip.Archive.new()
-    match try archive.put("index.html", std.bytes.of_str(html), zip.Method.Deflated) {
-        .Ok(_) => {}
-        .Err(_) => {}
-    }
     match try archive.put("export.json", std.bytes.of_str(json), zip.Method.Deflated) {
         .Ok(_) => {}
         .Err(_) => {}
     }
+    match try archive.put("index.html", std.bytes.of_str(html), zip.Method.Deflated) {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
     let bytes = zip.Archive.to_bytes(archive)
+    let fname = "wp-personal-data-file-${random_alnum(32u64)?}.zip"
     http.Response.bytes(200, bytes)
         .with_content_type("application/zip")
-        .with_added_header("Content-Disposition", "attachment; filename=wp-personal-data-export-${r.id}.zip")
+        .with_added_header("Content-Disposition", "attachment; filename=${fname}")
 }
 
 fn handle_privacy_confirmation(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let site = site_title(mut db)?
     let rid = parse_uint(form_get(pairs, "request_id"))
     let key = form_get(pairs, "confirm_key").trim().clone()
-    if rid <= 0i64 || key.len() == 0u64 {
-        return html_response(403, render_privacy_confirmation(site, false, "Invalid confirmation link."))
+    if rid <= 0i64 {
+        return html_response(500, render_privacy_confirmation(site, false, "Invalid personal data request."))
     }
     match get_privacy_request(mut db, rid)? {
-        .None => html_response(403, render_privacy_confirmation(site, false, "Invalid confirmation link.")),
+        .None => html_response(500, render_privacy_confirmation(site, false, "Invalid personal data request.")),
         .Some(r) => {
-            if r.status == "confirmed" || r.status == "completed" {
-                return html_response(200, render_privacy_confirmation(site, true, "This request has already been confirmed."))
+            if r.status != "pending" {
+                return html_response(500, render_privacy_confirmation(site, false, "This personal data request has expired."))
             }
-            if confirm_privacy_request(mut db, rid, key)? {
-                let msg = if r.kind == "remove_personal_data" {
-                    "Your personal data erasure request has been confirmed. The site administrator will review it and erase your data."
-                } else {
-                    "Your personal data export request has been confirmed. The site administrator will review it and send you the export file."
-                }
-                html_response(200, render_privacy_confirmation(site, true, msg))
+            if key.len() == 0u64 || r.confirm_key != key {
+                return html_response(500, render_privacy_confirmation(site, false, "The confirmation key is invalid for this personal data request."))
+            }
+            let _ = confirm_privacy_request(mut db, rid, key)?
+            let msg = if r.kind == "remove_personal_data" {
+                "Thanks for confirming your erasure request. The site administrator has been notified. You will receive an email confirmation when they erase your data."
             } else {
-                html_response(403, render_privacy_confirmation(site, false, "Invalid confirmation link."))
+                "Thanks for confirming your export request. The site administrator has been notified. You will receive a link to download your export via email when they fulfill your request."
             }
+            html_response(200, render_privacy_confirmation(site, true, msg))
         }
     }
 }
@@ -4034,60 +4111,73 @@ fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsq
                 error = "Please enter a username or email address."
             } else {
                 let email = if target.contains("@") { target.clone() } else { lookup_user_email(mut db, target)? }
-                let key = new_privacy_key()?
-                let rid = create_privacy_request(mut db, email.clone(), rkind.clone(), key.clone())?
-                let send_flag = form_get(bpairs, "send_confirmation_email")
-                if send_flag.len() > 0u64 && send_flag != "0" {
-                    let link = privacy_confirmation_link(origin.clone(), rid, key.clone())
-                    let sent = send_privacy_confirmation_email(mut db, email.clone(), rkind.clone(), link.clone())
-                    if !sent { action_link = link }
+                let dup = false
+                let existing_reqs = list_privacy_requests(mut db)?
+                for i in 0..existing_reqs.len() {
+                    match existing_reqs.get_view(i) {
+                        .Some(er) => {
+                            if er.kind == rkind && er.status == "pending" && std.text.eq_ignore_ascii_case(er.email, email) { dup = true }
+                        }
+                        .None => {}
+                    }
                 }
-                notice = "Confirmation request initiated successfully."
+                if dup {
+                    notice = "An incomplete personal data request for this email address already exists."
+                } else {
+                    let key = new_privacy_key()?
+                    let rid = create_privacy_request(mut db, email.clone(), rkind.clone(), key.clone())?
+                    let send_flag = form_get(bpairs, "send_confirmation_email")
+                    if send_flag.len() > 0u64 && send_flag != "0" {
+                        let link = privacy_confirmation_link(origin.clone(), rid, key.clone())
+                        let sent = send_privacy_confirmation_email(mut db, email.clone(), rkind.clone(), link.clone())
+                        if !sent { action_link = link }
+                    }
+                    notice = "Confirmation request initiated successfully."
+                }
             }
         } else if action == "complete" || action == "mark-completed" || action == "erase" {
             let ids = privacy_ids(bpairs)
             if ids.len() == 0u64 {
                 error = "No requests were selected."
             } else {
-                let done_any = false
-                let blocked = false
+                let done_count = 0i64
                 let missing = false
                 for i in 0..ids.len() {
                     match get_privacy_request(mut db, ids[i])? {
                         .None => missing = true
                         .Some(r) => {
                             if r.status == "completed" {
-                                done_any = true
-                            } else if r.status != "confirmed" {
-                                blocked = true
+                                done_count += 1i64
                             } else {
                                 let ok = privacy_finish_request(mut db, ids[i])?
-                                if ok { done_any = true }
+                                if ok { done_count += 1i64 }
                             }
                         }
                     }
                 }
-                if blocked { error = "The request must be confirmed before it can be completed." }
                 if missing { error = "Request not found." }
-                if done_any && error.len() == 0u64 { notice = "Selected requests marked as completed." }
+                if done_count > 0i64 && error.len() == 0u64 {
+                    notice = if done_count == 1i64 { "1 request marked as complete." } else { "${done_count} requests marked as complete." }
+                }
             }
         } else if action == "resend" {
             let ids = privacy_ids(bpairs)
             if ids.len() == 0u64 {
                 error = "No requests were selected."
             } else {
-                let any = false
+                let success_count = 0i64
+                let fail_count = 0i64
                 let last_link = ""
                 for i in 0..ids.len() {
                     let (ok, link) = privacy_resend_one(mut db, ids[i], origin)?
-                    if ok { any = true }
+                    if ok { success_count += 1i64 } else { fail_count += 1i64 }
                     if link.len() > 0u64 { last_link = link }
                 }
-                if any {
-                    notice = "Confirmation request resent successfully."
-                    action_link = last_link
-                } else {
-                    error = "Only pending requests can be resent."
+                if success_count > 0i64 {
+                    notice = if success_count == 1i64 { "1 confirmation request re-sent successfully." } else { "${success_count} confirmation requests re-sent successfully." }
+                    action_link = last_link.clone()
+                } else if fail_count > 0i64 {
+                    error = if fail_count == 1i64 { "1 confirmation request failed to resend." } else { "${fail_count} confirmation request failed to resend." }
                 }
             }
         } else if action == "delete" {
@@ -4118,10 +4208,10 @@ fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsq
                 if rid > 0i64 {
                     let (ok, link) = privacy_resend_one(mut db, rid, origin.clone())?
                     if ok {
-                        notice = "Confirmation request resent successfully."
+                        notice = "1 confirmation request re-sent successfully."
                         action_link = link
                     } else {
-                        error = "Only pending requests can be resent."
+                        error = "1 confirmation request failed to resend."
                     }
                 } else {
                     error = "No requests were selected."
@@ -4130,14 +4220,10 @@ fn handle_privacy_request(req: http.Request, pairs: Vec<(str, str)>, mut db: bsq
                 match get_privacy_request(mut db, rid)? {
                     .Some(r) => {
                         if action == "complete" || action == "erase" {
-                            if r.status == "confirmed" {
+                            if r.status != "completed" {
                                 let _ = privacy_finish_request(mut db, rid)?
-                                notice = "Request marked as completed."
-                            } else if r.status == "completed" {
-                                notice = "Request marked as completed."
-                            } else {
-                                error = "The request must be confirmed before it can be completed."
                             }
+                            notice = "1 request marked as complete."
                         } else {
                             let _ = delete_privacy_request(mut db, rid)?
                             notice = "Request deleted."
@@ -4289,13 +4375,39 @@ fn admin_ajax_forbidden() -> http.Response {
     http.Response.text(403, "-1").with_content_type("text/html; charset=UTF-8")
 }
 
-fn handle_admin_ajax(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
+fn handle_admin_ajax(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database, db_path: str) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, std.sys.Dns, AppEnv, std.sys.Process } fails { bsqlite.Error, std.sys.IoError, std.os.Errno } {
     let _ = db_path
     let method = http.Request.method(req)
     let body = if method is .Post { std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? "" } else { "" }
     let bpairs = http.Form.parse(body)
     let action = if form_get(bpairs, "action").len() > 0u64 { form_get(bpairs, "action") } else { form_get(pairs, "action") }
     if action.len() == 0u64 { return admin_ajax_zero() }
+    if action == "replyto-comment" {
+        let reply_user_opt = request_user(mut db, req)?
+        let .Some(reply_user) = reply_user_opt else { return http.Response.text(403, "-1") }
+        if !role_can(reply_user.role.clone(), "manage_comments") { return http.Response.text(403, "-1") }
+        if form_get(bpairs, "_ajax_nonce-replyto-comment") != nonce("replyto-comment", reply_user.id) {
+            return http.Response.text(403, "-1")
+        }
+        let content = form_get(bpairs, "content").trim().clone()
+        if content.len() == 0u64 {
+            return http.Response.text(200, "Please type your comment text.").with_content_type("text/html; charset=UTF-8")
+        }
+        let parent_id = parse_uint(form_get(bpairs, "comment_ID"))
+        let parent_opt = get_comment(mut db, parent_id)?
+        let .Some(parent_c) = parent_opt else { return http.Response.text(200, "-1") }
+        let author = if reply_user.display_name.len() > 0u64 { reply_user.display_name.clone() } else { reply_user.login.clone() }
+        let cid = create_comment(mut db, parent_c.post_id, parent_id, author.clone(), reply_user.email.clone(), reply_user.url.clone(), "127.0.0.1", content.clone(), "1", now_utc(), reply_user.id, "comment")?
+        match get_post(mut db, parent_c.post_id)? {
+            .Some(rp) => notify_comment_mail(mut db, rp, cid, author.clone(), reply_user.email.clone(), content.clone(), true)?,
+            .None => {}
+        }
+        let pending = count_comments_filter(mut db, "moderated", 0i64)?
+        let total = count_all_comments(mut db)?
+        let row = "<tr id='comment-${cid}' class='comment approved'><td class='author column-author'><strong>${author}</strong></td><td class='comment column-comment'><div class=\"comment-content\">${content}</div></td></tr>"
+        let xml = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?><wp_ajax><response action='replyto-comment-${cid}'><comment id='${cid}' position='-1'><response_data><![CDATA[${row}\n]]></response_data><supplemental><in_moderation><![CDATA[${pending}]]></in_moderation><i18n_comments_text><![CDATA[${total} Comments]]></i18n_comments_text><i18n_moderation_text><![CDATA[${pending} Comments in moderation]]></i18n_moderation_text></supplemental></comment></response></wp_ajax>\n"
+        return http.Response.text(200, xml).with_content_type("text/xml; charset=UTF-8")
+    }
     let user_opt = request_user(mut db, req)?
     if action == "heartbeat" {
         let .Some(user) = user_opt else { return admin_ajax_zero() }
@@ -4951,13 +5063,14 @@ fn xr_content_tags(content: XrVal) -> str {
     ""
 }
 
-fn xr_new_content(mut db: bsqlite.Database, content: XrVal, post_type: str, author_id: i64, default_status: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn xr_new_content(mut db: bsqlite.Database, content: XrVal, post_type: str, author_id: i64, default_status: str, status_override: str) -> i64 needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let title = xr_first_s(content.clone(), ["post_title", "title"].to_vec(), "")
     let body = xr_first_s(content.clone(), ["post_content", "description", "content"].to_vec(), "")
     let excerpt = xr_first_s(content.clone(), ["post_excerpt", "excerpt"].to_vec(), "")
     let slug = xr_first_s(content.clone(), ["post_name", "wp_slug", "slug"].to_vec(), "")
     let status_in = xr_first_s(content.clone(), ["post_status"].to_vec(), default_status.clone())
-    let status = if is_valid_post_status(status_in.clone()) { status_in } else { "draft" }
+    let candidate = if status_override.len() > 0u64 { status_override } else { status_in }
+    let status = if is_valid_post_status(candidate.clone()) { candidate } else { "draft" }
     let date_raw = xr_first_s(content.clone(), ["post_date_gmt", "post_date", "dateCreated"].to_vec(), "")
     let date_utc = xr_parse_date(date_raw, now_utc())
     let password = xr_first_s(content.clone(), ["post_password", "wp_password"].to_vec(), "")
@@ -5064,9 +5177,15 @@ fn xr_media_upload(mut db: bsqlite.Database, db_path: str, data: XrVal, user_id:
                 .Some(a) => {
                     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
                     let url = "${home}/wp-content/uploads/${a.file}"
+                    let slash = 0i64
+                    for ii in 0..a.file.len() {
+                        if a.file.byte(ii) == 47u8 { slash = ii.to_i64() }
+                    }
+                    let fname = if slash >= 0i64 && a.file.len() > 0u64 && slash.to_u64() + 1u64 < a.file.len() { a.file[slash.to_u64() + 1u64..].clone() } else { a.file.clone() }
+                    let meta = xr_vstruct(["filesize"].to_vec(), [xr_vi(a.filesize)].to_vec())
                     let out = xr_vstruct(
-                        ["id", "file", "url", "type"].to_vec(),
-                        [xr_vs("${a.id}"), xr_vs(a.file.clone()), xr_vs(url), xr_vs(a.mime.clone())].to_vec(),
+                        ["attachment_id", "date_created_gmt", "parent", "link", "title", "caption", "description", "metadata", "type", "alt", "thumbnail", "id", "file", "url"].to_vec(),
+                        [xr_vs("${a.id}"), xr_vdt(xr_date(a.date_utc.clone())), xr_vi(a.parent_id), xr_vs(url.clone()), xr_vs(a.title.clone()), xr_vs(a.caption.clone()), xr_vs(""), meta, xr_vs(a.mime.clone()), xr_vs(a.alt.clone()), xr_vs(url.clone()), xr_vs("${a.id}"), xr_vs(fname), xr_vs(url)].to_vec(),
                     )
                     xr_ok(out)
                 }
@@ -5583,7 +5702,11 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
         }
         let content = xr_arg(params, 3u64)
         let post_type = if method == "wp.newPage" { "page" } else { "post" }
-        let id = xr_new_content(mut db, content, post_type, user.id, "draft")?
+        let status_override = if method == "wp.newPage" {
+            let page_status = xr_field_s(content.clone(), "page_status", "")
+            if page_status == "publish" { "publish" } else { "draft" }
+        } else { "" }
+        let id = xr_new_content(mut db, content, post_type, user.id, "draft", status_override)?
         return xr_ok(xr_vs("${id}"))
     }
     if method == "wp.editPost" || method == "wp.editPage" {
@@ -5608,7 +5731,7 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
         let id = if method == "wp.deletePost" { xr_i(xr_arg(params, 3u64)) } else { xr_i(xr_arg(params, 3u64)) }
         match get_post(mut db, id)? {
             .Some(_) => {
-                let _ = delete_post_permanent(mut db, id)?
+                let _ = set_post_status(mut db, id, "trash")?
                 return xr_ok(xr_vb(true))
             }
             .None => return xr_err(404, "Invalid post ID."),
@@ -5620,17 +5743,14 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
             return xr_err(404, "Invalid post ID.")
         }
         let data = xr_arg(params, 4u64)
-        let author = xr_first_s(data.clone(), ["comment_author", "author"].to_vec(), user.display_name.clone())
-        let email = xr_first_s(data.clone(), ["comment_author_email", "email"].to_vec(), user.email.clone())
-        let url = xr_first_s(data.clone(), ["comment_author_url", "url"].to_vec(), user.url.clone())
-        let content = xr_first_s(data.clone(), ["comment_content", "content"].to_vec(), "")
+        let content = xr_first_s(data.clone(), ["content"].to_vec(), "")
         if content.trim().len() == 0u64 {
             return xr_err(400, "Comment content is missing.")
         }
         let parent = parse_uint(xr_field_s(data.clone(), "comment_parent", "0"))
-        let approved = xr_comment_status_field(data)
-        let id = create_comment(mut db, post_id, parent, author, email, url, "", content, approved, now_utc(), user.id, "")?
-        return xr_ok(xr_vs("${id}"))
+        let author = if user.display_name.len() > 0u64 { user.display_name.clone() } else { user.login.clone() }
+        let id = create_comment(mut db, post_id, parent, author, user.email.clone(), user.url.clone(), "", content, "1", now_utc(), user.id, "comment")?
+        return xr_ok(xr_vi(id))
     }
     if method == "wp.editComment" {
         let id = xr_i(xr_arg(params, 3u64))
@@ -5670,7 +5790,7 @@ fn xmlrpc_dispatch(method: str, params: Vec<XrVal>, mut db: bsqlite.Database, db
         let publish_idx = 4u64
         let publish = xr_b(xr_arg(params, publish_idx))
         let default_status = if publish { "publish" } else { "draft" }
-        let id = xr_new_content(mut db, content, "post", user.id, default_status.clone())?
+        let id = xr_new_content(mut db, content, "post", user.id, default_status.clone(), "")?
         return xr_ok(xr_vs("${id}"))
     }
     if method == "metaWeblog.editPost" || method == "blogger.editPost" {
@@ -5903,6 +6023,15 @@ fn render_install_step(language: str, mut db: bsqlite.Database) -> http.Response
     html_response(200, render_install_details(language, default_title, "", "", ""))
 }
 
+fn install_username_valid(s: str) -> bool {
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 32u8 || b == 95u8 || b == 45u8 || b == 46u8 || b == 64u8 { continue }
+        return false
+    }
+    true
+}
+
 fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let step = form_get(pairs, "step")
     let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
@@ -5919,20 +6048,22 @@ fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlit
     let email = form_get(bpairs, "admin_email")
     let discourage = form_has(bpairs, "blog_public")
     let error = ""
-    if title.trim().len() == 0u64 {
-        error = "Site Title is required."
-    } else if user_name.trim().len() == 0u64 {
-        error = "Username is required."
-    } else if !is_valid_email(email) {
-        error = "Your Email is invalid."
+    if user_name.trim().len() == 0u64 {
+        error = "Please provide a valid username."
+    } else if !install_username_valid(user_name.trim()) {
+        error = "The username you provided has invalid characters."
     } else if p1 != p2 {
-        error = "Passwords do not match."
+        error = "Your passwords do not match. Please try again."
+    } else if email.trim().len() == 0u64 {
+        error = "You must provide an email address."
+    } else if !is_valid_email(email) {
+        error = "Sorry, that is not a valid email address. Email addresses look like username@example.com."
     }
     if error.len() > 0u64 {
         return html_response(200, render_install_details(language, title, user_name, email, error))
     }
     let generated = p1.len() == 0u64
-    let password = if generated { random_password()? } else { p1.clone() }
+    let password = if generated { random_alnum(12u64)? } else { p1.clone() }
     let public_val = if discourage { "0" } else { "1" }
     let origin = request_origin(req)
     let installed = install_site(mut db, title.trim(), user_name.trim(), email.trim(), password.clone(), public_val, origin)?
@@ -5940,7 +6071,7 @@ fn handle_install_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlit
         return redirect_response("/wp-admin/")
     }
     let site = site_title(mut db)?
-    html_response(200, render_install_success(site, user_name.trim(), generated))
+    html_response(200, render_install_success(site, user_name.trim(), generated, password))
 }
 
 fn handle_install_get(req: http.Request, pairs: Vec<(str, str)>) -> http.Response {
@@ -6232,7 +6363,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
             let c = set_cookie(TEST_COOKIE, "WP%20Cookie%20check", "/", true, -1i64)
             return html_response(200, "").with_added_header("Set-Cookie", c)
         }
-        if action == "rp" {
+        if action == "rp" || action == "resetpass" {
             if method is .Post {
                 let body = std.text.from_utf8_slice(http.Request.body_bytes(req)) ?? ""
                 let bpairs = http.Form.parse(body)
@@ -6375,6 +6506,24 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         if !role_can(user.role, "manage_options") {
             return forbidden()
         }
+        let adminhash = form_get(pairs, "adminhash").trim().clone()
+        if adminhash.len() > 0u64 {
+            let pending = get_option(mut db, "bp_pending_admin_email", "")?
+            let expected = get_option(mut db, "bp_admin_email_key", "")?
+            let exp = parse_uint(get_option(mut db, "bp_admin_email_key_expiry", "0")?)
+            if pending.len() > 0u64 && expected.len() > 0u64 && adminhash == expected && now_secs() <= exp {
+                set_option(mut db, "new_admin_email", pending)?
+                delete_option(mut db, "bp_pending_admin_email")?
+                delete_option(mut db, "bp_admin_email_key")?
+                delete_option(mut db, "bp_admin_email_key_expiry")?
+                return redirect_response("/wp-admin/options-general.php?updated=true&admin_email_updated=true")
+            }
+        }
+        if form_get(pairs, "dismiss") == "new_admin_email" {
+            delete_option(mut db, "bp_pending_admin_email")?
+            delete_option(mut db, "bp_admin_email_key")?
+            delete_option(mut db, "bp_admin_email_key_expiry")?
+        }
         return redirect_response("/wp-admin/options-general.php")
     }
     if path == "/wp-admin/themes.php" {
@@ -6411,11 +6560,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
         return handle_comments_admin(req, pairs, mut db)?
     }
     if path == "/wp-admin/comment.php" {
-        let user_opt = guard_admin(req, mut db)?
-        let .Some(user) = user_opt else { return login_redirect() }
-        if !role_can(user.role, "moderate_comments") { return forbidden() }
-        let c = parse_uint(form_get(pairs, "c"))
-        return redirect_response("/wp-admin/edit-comments.php?action=editcomment&c=${c}")
+        return handle_comment_action(req, pairs, mut db)?
     }
     if path == "/wp-admin/options-discussion.php" {
         return handle_discussion_get(req, pairs, mut db)?

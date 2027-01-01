@@ -1,0 +1,2 @@
+POST bulk resend pending id=None -> 200
+notices: ["1 confirmation request failed to resend."]

@@ -1,0 +1,12 @@
+title: Reset Password &lsaquo; Bloodpress Lab &#8212; WordPress
+forms/inputs:
+<form name="resetpassform" id="resetpassform" action="http://127.0.0.1:8088/wp-login.php?action=resetpass" method="post" autocomplete="off">
+<input type="hidden" id="user_login" value="bpadmin" autocomplete="off" />
+<label for="pass1">
+<input type="password" name="pass1" id="pass1" class="input password-input ltr" size="24" value="" autocomplete="new-password" spellcheck="false" data-reveal="1" data-pw="iWC(fOX&amp;%slTogSI" aria-describedby="pass-strength-result" />
+<input type="checkbox" name="pw_weak" id="pw-weak" class="pw-checkbox" />
+<label for="pw-weak">
+<label for="pass2">
+<input type="password" name="pass2" id="pass2" class="input" size="20" value="" autocomplete="new-password" spellcheck="false" />
+<input type="hidden" name="rp_key" value="9cs8lNtvQtCJVkJdfcks" />
+<input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="Save Password" />

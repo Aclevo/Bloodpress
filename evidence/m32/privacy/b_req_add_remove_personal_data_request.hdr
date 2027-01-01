@@ -1,0 +1,2 @@
+POST /wp-admin/erase-personal-data.php action=add_remove_personal_data_request -> 200
+notices: ["Confirmation request initiated successfully."]

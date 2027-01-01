@@ -1,0 +1,10 @@
+[
+  {
+    "time": "2027-01-01T02:22:17+00:00",
+    "to": "admin@example.test",
+    "subject": "[Bloodpress Lab] Please moderate: \"Bad2\"",
+    "message": "A new comment on the post \"Bad2\" is waiting for your approval\r\nhttp://127.0.0.1:8088/?p=20\r\n\r\nAuthor: M32 Guest (IP address: 10.89.1.3, 28dc8146011b)\r\nEmail: m32guest@example.test\r\nURL: http://example.test/guest\r\nComment: \r\nM32 lab comment awaiting moderation 1798770137.744821\r\n\r\nApprove it: http://127.0.0.1:8088/wp-admin/comment.php?action=approve&c=8#wpbody-content\r\nTrash it: http://127.0.0.1:8088/wp-admin/comment.php?action=trash&c=8#wpbody-content\r\nSpam it: http://127.0.0.1:8088/wp-admin/comment.php?action=spam&c=8#wpbody-content\r\nCurrently 3 comments are waiting for approval. Please visit the moderation panel:\r\nhttp://127.0.0.1:8088/wp-admin/edit-comments.php?comment_status=moderated#wpbody-content\r\n",
+    "headers": "",
+    "attachments": []
+  }
+]

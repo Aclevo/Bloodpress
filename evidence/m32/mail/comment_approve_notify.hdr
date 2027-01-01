@@ -1,0 +1,2 @@
+GET /wp-admin/comment.php?action=approve&c=8#wpbody-content -> 200
+Location: None

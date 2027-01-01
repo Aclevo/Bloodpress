@@ -1,0 +1,2 @@
+status: 200
+body: WordPress &rsaquo; Installation WordPress Success! WordPress has been installed. Thank you, and enjoy! Username m32install Password Your chosen password. Log In

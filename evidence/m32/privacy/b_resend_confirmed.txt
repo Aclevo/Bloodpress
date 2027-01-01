@@ -1,0 +1,2 @@
+POST bulk resend confirmed id=31 -> 200
+notices: ["1 confirmation request re-sent successfully."]

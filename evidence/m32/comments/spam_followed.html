@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html class="wp-toolbar"
+	lang="en-US">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+	<title>Comments (7) &lsaquo; Bloodpress Lab &#8212; WordPress</title>
+<script>
+function addLoadEvent( func ) {
+	if ( typeof jQuery !== 'undefined' ) {
+		jQuery( function () {
+			func();
+		} );
+	} else if ( typeof wpOnload !== 'function' ) {
+		window.wpOnload = func;
+	} else {
+		const oldOnload = window.wpOnload;
+		window.wpOnload = function () {
+			oldOnload();
+			func();
+		};
+	}
+}
+</script>
+<script>
+Object.assign( window, {"ajaxurl":"/wp-admin/admin-ajax.php","pagenow":"edit-comments","typenow":"","adminpage":"edit-comments-php","thousandsSeparator":",","decimalPoint":".","isRtl":0} );
+</script>
+<link rel='stylesheet' id='dashicons-css' href='http://127.0.0.1:8088/wp-includes/css/dashicons.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='admin-bar-css' href='http://127.0.0.1:8088/wp-includes/css/admin-bar.min.css?ver=7.2' media='all' />
+<style id="admin-bar-inline-css">
+@media print { #wpadminbar { display:none; } }
+/*# sourceURL=admin-bar-inline-css */
+</style>
+<link rel='stylesheet' id='common-css' href='http://127.0.0.1:8088/wp-admin/css/common.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='forms-css' href='http://127.0.0.1:8088/wp-admin/css/forms.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='admin-menu-css' href='http://127.0.0.1:8088/wp-admin/css/admin-menu.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='dashboard-css' href='http://127.0.0.1:8088/wp-admin/css/dashboard.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='list-tables-css' href='http://127.0.0.1:8088/wp-admin/css/list-tables.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='edit-css' href='http://127.0.0.1:8088/wp-admin/css/edit.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='revisions-css' href='http://127.0.0.1:8088/wp-admin/css/revisions.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='media-css' href='http://127.0.0.1:8088/wp-admin/css/media.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='themes-css' href='http://127.0.0.1:8088/wp-admin/css/themes.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='about-css' href='http://127.0.0.1:8088/wp-admin/css/about.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='nav-menus-css' href='http://127.0.0.1:8088/wp-admin/css/nav-menus.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='wp-pointer-css' href='http://127.0.0.1:8088/wp-includes/css/wp-pointer.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='widgets-css' href='http://127.0.0.1:8088/wp-admin/css/widgets.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='site-icon-css' href='http://127.0.0.1:8088/wp-admin/css/site-icon.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='l10n-css' href='http://127.0.0.1:8088/wp-admin/css/l10n.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='wp-base-styles-css' href='http://127.0.0.1:8088/wp-includes/css/dist/base-styles/admin-schemes.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='wp-tooltip-css' href='http://127.0.0.1:8088/wp-admin/css/wp-tooltip.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='buttons-css' href='http://127.0.0.1:8088/wp-includes/css/buttons.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='colors-css' href='http://127.0.0.1:8088/wp-admin/css/colors/modern/colors.min.css?ver=7.2' media='all' />
+<style id="wp-view-transitions-admin-inline-css">
+/*! This file is auto-generated */
+@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}#adminmenu>.menu-top{view-transition-name:attr(id type(<custom-ident>),none);view-transition-class:wp-menu-top}#collapse-menu{view-transition-name:collapse-menu}::view-transition-image-pair(.wp-menu-top){overflow:clip}@media screen and (min-width:783px){#adminmenu>.wp-not-current-submenu.opensub>.wp-submenu,#adminmenu>.wp-not-current-submenu>a.menu-top:focus+.wp-submenu,.folded #adminmenu>.menu-top>a.menu-top:focus+.wp-submenu,.folded #adminmenu>.opensub>.wp-submenu{view-transition-name:match-element;view-transition-group:nearest}}@media screen and (min-width:783px) and (max-width:960px){.auto-fold #adminmenu>.menu-top>a.menu-top:focus+.wp-submenu,.auto-fold #adminmenu>.opensub>.wp-submenu{view-transition-name:match-element;view-transition-group:nearest}}}
+/*# sourceURL=wp-view-transitions-admin-inline-css */
+</style>
+<link rel='stylesheet' id='wp-auth-check-css' href='http://127.0.0.1:8088/wp-includes/css/wp-auth-check.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='wp-theme-css' href='http://127.0.0.1:8088/wp-includes/css/dist/theme/design-tokens.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='wp-components-css' href='http://127.0.0.1:8088/wp-includes/css/dist/components/style.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='wp-commands-css' href='http://127.0.0.1:8088/wp-includes/css/dist/commands/style.min.css?ver=7.2' media='all' />
+<style id="wp-emoji-styles-inline-css">
+
+	img.wp-smiley, img.emoji {
+		display: inline !important;
+		border: none !important;
+		box-shadow: none !important;
+		height: 1em !important;
+		width: 1em !important;
+		margin: 0 0.07em !important;
+		vertical-align: -0.1em !important;
+		background: none !important;
+		padding: 0 !important;
+	}
+/*# sourceURL=wp-emoji-styles-inline-css */
+</style>
+<style class="wp-fonts-local">
+@font-face{font-family:Manrope;font-style:normal;font-weight:200 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/manrope/manrope-var-normal.woff2') format('woff2');}
+@font-face{font-family:Inter;font-style:normal;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/inter/inter-var-normal.woff2') format('woff2');}
+@font-face{font-family:Inter;font-style:italic;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/inter/inter-var-italic.woff2') format('woff2');}
+@font-face{font-family:Archivo;font-style:normal;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo/archivo-var-normal.woff2') format('woff2');}
+@font-face{font-family:Archivo;font-style:italic;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo/archivo-var-italic.woff2') format('woff2');}
+@font-face{font-family:Besley;font-style:normal;font-weight:400 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/besley/besley-var-normal.woff2') format('woff2');}
+@font-face{font-family:Besley;font-style:italic;font-weight:400 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/besley/besley-var-italic.woff2') format('woff2');}
+@font-face{font-family:"STIX Two Text";font-style:normal;font-weight:400 700;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/stix-two-text/stix-two-text-var-normal.woff2') format('woff2');}
+@font-face{font-family:"STIX Two Text";font-style:italic;font-weight:400 700;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/stix-two-text/stix-two-text-var-italic.woff2') format('woff2');}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-normal.woff2') format('woff2');}
+@font-face{font-family:"JetBrains Mono";font-style:italic;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-italic.woff2') format('woff2');}
+@font-face{font-family:"Archivo Condensed";font-style:normal;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo-condensed/archivo-condensed-var-normal.woff2') format('woff2');}
+@font-face{font-family:"Archivo Condensed";font-style:italic;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo-condensed/archivo-condensed-var-italic.woff2') format('woff2');}
+</style>
+<style class="wp-fonts-local">
+@font-face{font-family:"Archivo Condensed";font-style:normal;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo-condensed/archivo-condensed-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"Archivo Condensed";font-style:italic;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo-condensed/archivo-condensed-var-italic.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:Manrope;font-style:normal;font-weight:200 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/manrope/manrope-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:italic;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-italic.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:Archivo;font-style:normal;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo/archivo-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:Archivo;font-style:italic;font-weight:100 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/archivo/archivo-var-italic.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:Manrope;font-style:normal;font-weight:200 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/manrope/manrope-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:italic;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-italic.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:Besley;font-style:normal;font-weight:400 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/besley/besley-var-normal.woff2') format('woff2');}
+@font-face{font-family:Besley;font-style:italic;font-weight:400 900;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/besley/besley-var-italic.woff2') format('woff2');}
+@font-face{font-family:Manrope;font-style:normal;font-weight:200 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/manrope/manrope-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:italic;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-italic.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:italic;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-italic.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:Manrope;font-style:normal;font-weight:200 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/manrope/manrope-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"STIX Two Text";font-style:normal;font-weight:400 700;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/stix-two-text/stix-two-text-var-normal.woff2') format('woff2');}
+@font-face{font-family:"STIX Two Text";font-style:italic;font-weight:400 700;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/stix-two-text/stix-two-text-var-italic.woff2') format('woff2');}
+@font-face{font-family:Manrope;font-style:normal;font-weight:200 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/manrope/manrope-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-normal.woff2') format('woff2');font-stretch:normal;}
+@font-face{font-family:"JetBrains Mono";font-style:italic;font-weight:100 800;font-display:fallback;src:url('http://127.0.0.1:8088/wp-content/themes/ipsum/assets/fonts/jetbrains-mono/jetbrains-mono-var-italic.woff2') format('woff2');font-stretch:normal;}
+</style>
+<script id="jquery-core-js" src="http://127.0.0.1:8088/wp-includes/js/jquery/jquery.min.js?ver=3.7.1"></script>
+<script id="jquery-migrate-js" src="http://127.0.0.1:8088/wp-includes/js/jquery/jquery-migrate.min.js?ver=3.6.0"></script>
+<script id="utils-js-extra">
+var userSettings = {"url":"/","uid":"1","time":"1798770789","secure":""};
+//# sourceURL=utils-js-extra
+</script>
+<script id="utils-js" src="http://127.0.0.1:8088/wp-includes/js/utils.min.js?ver=7.2"></script>
+<link rel="expect" href="#wpcontent" blocking="render" media="(prefers-reduced-motion: no-preference)">
+<script>var _wpColorScheme = {"icons":{"base":"#f3f1f1","focus":"#fff","current":"#fff"}};</script>
+	<link id="wp-admin-canonical" rel="canonical" href="http://127.0.0.1:8088/wp-admin/edit-comments.php" />
+	<script>
+		if ( window.history.replaceState ) {
+			window.history.replaceState( null, null, document.getElementById( 'wp-admin-canonical' ).href + window.location.hash );
+		}
+	</script>
+	<meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body class="wp-admin wp-core-ui no-js edit-comments-php auto-fold admin-bar branch-7-2 version-7-2 admin-color-modern locale-en-us no-customize-support svg wp-theme-ipsum">
+<script>
+document.body.className = document.body.className.replace( 'no-js', 'js' );
+</script>
+<script>
+		(function() {
+			var request, b = document.body, c = 'className', cs = 'customize-support', rcs = new RegExp('(^|\\s+)(no-)?'+cs+'(\\s+|$)');
+
+				request = true;
+	
+			b[c] = b[c].replace( rcs, ' ' );
+			// The customizer requires postMessage and CORS (if the site is cross domain).
+			b[c] += ( window.postMessage && request ? ' ' : ' no-' ) + cs;
+		}());
+	
+//# sourceURL=wp_customize_support_script
+</script>
+
+<div id="wpwrap">
+
+<div id="adminmenumain" role="navigation" aria-label="Main menu">
+<a href="#wpbody-content" class="screen-reader-shortcut">Skip to main content</a>
+<a href="#wp-toolbar" class="screen-reader-shortcut">Skip to toolbar</a>
+<div id="adminmenuback"></div>
+<div id="adminmenuwrap">
+<ul id="adminmenu">
+
+
+	<li class="wp-first-item wp-has-submenu wp-not-current-submenu menu-top menu-top-first menu-icon-dashboard menu-top-last" id="menu-dashboard">
+	<a href='index.php' class="wp-first-item wp-has-submenu wp-not-current-submenu menu-top menu-top-first menu-icon-dashboard menu-top-last" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M18 6L12.5303 11.4697M12.5303 11.4697C12.3946 11.3339 12.2071 11.25 12 11.25C11.5858 11.25 11.25 11.5858 11.25 12C11.25 12.4142 11.5858 12.75 12 12.75C12.4142 12.75 12.75 12.4142 12.75 12C12.75 11.7929 12.6661 11.6054 12.5303 11.4697ZM18.2798 8.37444C18.8968 9.44094 19.25 10.6792 19.25 12C19.25 14.002 18.4385 15.8145 17.1266 17.1265M15.6256 5.72029C14.5591 5.1032 13.3208 4.75 12 4.75C7.99594 4.75 4.75 7.99594 4.75 12C4.75 14.002 5.5615 15.8146 6.87351 17.1266" stroke-linejoin="round" />
+</svg>
+</div><div class='wp-menu-name'>Dashboard</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Dashboard</li><li class="wp-first-item"><a href='index.php' class="wp-first-item">Home</a></li><li><a href='update-core.php'>Updates <span class="update-plugins count-0"><span class="update-count">0</span></span></a></li></ul></li>
+	<li class="wp-not-current-submenu wp-menu-separator" aria-hidden="true"><div class="separator"></div></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-post open-if-no-js menu-top-first" id="menu-posts">
+	<a href='edit.php' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-post open-if-no-js menu-top-first" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M5 19L10 14M13.5355 17.5355L6.46447 10.4645C7.731 9.19794 9.50794 8.75292 11.1332 9.12941L14.5 4.50002L19.5 9.50002L14.8706 12.8669C15.2471 14.4921 14.8021 16.269 13.5355 17.5355Z" />
+</svg>
+</div><div class='wp-menu-name'>Posts</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Posts</li><li class="wp-first-item"><a href='edit.php' class="wp-first-item">All Posts</a></li><li><a href='post-new.php'>Add Post</a></li><li><a href='edit-tags.php?taxonomy=category'>Categories</a></li><li><a href='edit-tags.php?taxonomy=post_tag'>Tags</a></li></ul></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-media" id="menu-media">
+	<a href='upload.php' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-media" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M14 12.375V6.51534C14 6.21609 13.7879 5.95882 13.4941 5.9018L11.8239 5.57758C11.5677 5.52784 11.341 5.37988 11.1924 5.1653L10.3985 4.01913C10.2818 3.85057 10.0898 3.75 9.88474 3.75H8.11526C7.91022 3.75 7.71822 3.85057 7.60147 4.01913L6.80758 5.1653C6.65896 5.37988 6.43232 5.52784 6.17608 5.57758L4.5059 5.9018C4.21213 5.95882 4 6.21609 4 6.51534V12.375C4 12.7202 4.27982 13 4.625 13H13.375C13.7202 13 14 12.7202 14 12.375Z" />
+	<circle cx="9" cy="9" r="1" fill="currentColor" />
+	<path d="M20 17.25V9" />
+	<path d="M17 10H20V9H17V10Z" fill="currentColor" />
+	<path d="M11.75 18.5C12.4404 18.5 13 17.9404 13 17.25V16H11.75C11.0596 16 10.5 16.5596 10.5 17.25C10.5 17.9404 11.0596 18.5 11.75 18.5Z" fill="currentColor" />
+	<path d="M18.75 18.5C19.4404 18.5 20 17.9404 20 17.25V16H18.75C18.0596 16 17.5 16.5596 17.5 17.25C17.5 17.9404 18.0596 18.5 18.75 18.5Z" fill="currentColor" />
+</svg>
+</div><div class='wp-menu-name'>Media</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Media</li><li class="wp-first-item"><a href='upload.php' class="wp-first-item">Library</a></li><li><a href='media-new.php'>Add Media File</a></li></ul></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-page" id="menu-pages">
+	<a href='edit.php?post_type=page' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-page" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M8.5 8.25H15.5M8.5 11.75H15.5M8.5 15.25H15.5M18.25 18V6C18.25 5.30964 17.6904 4.75 17 4.75H7C6.30964 4.75 5.75 5.30964 5.75 6L5.75 18C5.75 18.6904 6.30964 19.25 7 19.25H17C17.6904 19.25 18.25 18.6904 18.25 18Z" />
+</svg>
+</div><div class='wp-menu-name'>Pages</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Pages</li><li class="wp-first-item"><a href='edit.php?post_type=page' class="wp-first-item">All Pages</a></li><li><a href='post-new.php?post_type=page'>Add Page</a></li></ul></li>
+	<li class="current menu-top menu-icon-comments menu-top-last" id="menu-comments">
+	<a href='edit-comments.php' class="current menu-top menu-icon-comments menu-top-last" aria-current="page"><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M18 5.5H6C5.30964 5.5 4.75 6.05964 4.75 6.75V16V18.4096C4.75 18.8725 5.32471 19.0869 5.62784 18.7371L8 16H18C18.6904 16 19.25 15.4404 19.25 14.75V6.75C19.25 6.05964 18.6904 5.5 18 5.5Z" />
+</svg>
+</div><div class='wp-menu-name'>Comments <span class="awaiting-mod count-7"><span class="pending-count" aria-hidden="true">7</span><span class="comments-in-moderation-text screen-reader-text">7 Comments in moderation</span></span></div></a></li>
+	<li class="wp-not-current-submenu wp-menu-separator" aria-hidden="true"><div class="separator"></div></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-appearance menu-top-first" id="menu-appearance">
+	<a href='themes.php' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-appearance menu-top-first" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M17 15.25L17.5858 14.6642C18.3668 13.8832 18.3668 12.6168 17.5858 11.8358L16.7071 10.9571C16.3166 10.5666 16.3166 9.93342 16.7071 9.54289L20 6.25C20.5523 5.69772 20.5523 4.80228 20 4.25C19.4477 3.69772 18.5523 3.69771 18 4.25L14.7071 7.54289C14.3166 7.93342 13.6834 7.93342 13.2929 7.54289L12.4142 6.66421C11.6332 5.88316 10.3668 5.88316 9.58579 6.66421L9 7.25M17 15.25L14.1213 18.1287C12.9497 19.3003 11.0503 19.3003 9.87868 18.1287L8 16.25M17 15.25L9 7.25M9 7.25L4 12.25L6 14.25M6 14.25L8 12.25M6 14.25L8 16.25M8 16.25L10 14.25" />
+</svg>
+</div><div class='wp-menu-name'>Appearance</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Appearance</li><li class="wp-first-item"><a href='themes.php' class="wp-first-item">Themes <span class="update-plugins count-0"><span class="theme-count">0</span></span></a></li><li class="hide-if-no-js"><a href='theme-install.php' class="hide-if-no-js">Add Theme</a></li><li><a href='site-editor.php'>Editor</a></li><li><a href='font-library.php'>Fonts</a></li></ul></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-plugins" id="menu-plugins">
+	<a href='plugins.php' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-plugins" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M15.3995 11.5711L12.2175 8.38909L10.273 6.44454L7.67678 9.04074C7.3017 9.41581 7.09099 9.92452 7.09099 10.455L7.09099 13.455C7.09099 13.7202 6.98563 13.9745 6.7981 14.1621L5.14645 15.8137C4.95118 16.009 4.95118 16.3256 5.14645 16.5208L7.26777 18.6421C7.46303 18.8374 7.77961 18.8374 7.97487 18.6421L9.62652 16.9905C9.81406 16.8029 10.0684 16.6976 10.3336 16.6976H13.3336C13.8641 16.6976 14.3728 16.4869 14.7478 16.1118L17.344 13.5156L15.3995 11.5711ZM12.2175 8.38909L16.1066 4.5M15.3995 11.5711L19.2886 7.68198" />
+</svg>
+</div><div class='wp-menu-name'>Plugins <span class="update-plugins count-0"><span class="plugin-count">0</span></span></div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Plugins <span class="update-plugins count-0"><span class="plugin-count">0</span></span></li><li class="wp-first-item"><a href='plugins.php' class="wp-first-item">Installed Plugins</a></li><li><a href='plugin-install.php'>Add Plugin</a></li></ul></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-users" id="menu-users">
+	<a href='users.php' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-users" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M4.5 17V15C4.5 13.8954 5.39543 13 6.5 13H10.5C11.6046 13 12.5 13.8954 12.5 15V17M15 13H17.5C18.6046 13 19.5 13.8954 19.5 15V17M10.25 8.5C10.25 9.4665 9.4665 10.25 8.5 10.25C7.5335 10.25 6.75 9.4665 6.75 8.5C6.75 7.5335 7.5335 6.75 8.5 6.75C9.4665 6.75 10.25 7.5335 10.25 8.5ZM17.25 8.5C17.25 9.4665 16.4665 10.25 15.5 10.25C14.5335 10.25 13.75 9.4665 13.75 8.5C13.75 7.5335 14.5335 6.75 15.5 6.75C16.4665 6.75 17.25 7.5335 17.25 8.5Z" />
+</svg>
+</div><div class='wp-menu-name'>Users</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Users</li><li class="wp-first-item"><a href='users.php' class="wp-first-item">All Users</a></li><li><a href='user-new.php'>Add User</a></li><li><a href='profile.php'>Profile</a></li></ul></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-tools" id="menu-tools">
+	<a href='tools.php' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-tools" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M14.5 13.25C16.5711 13.25 18.25 11.5711 18.25 9.5C18.25 9.03597 18.1657 8.59162 18.0116 8.18143C17.9867 8.11497 17.9017 8.09828 17.8515 8.14848L15.7071 10.2929C15.3166 10.6834 14.6834 10.6834 14.2929 10.2929L13.7071 9.70711C13.3166 9.31658 13.3166 8.68342 13.7071 8.29289L15.8515 6.14848C15.9017 6.09828 15.885 6.01334 15.8186 5.98838C15.4084 5.83428 14.964 5.75 14.5 5.75C12.4289 5.75 10.75 7.42893 10.75 9.5C10.75 10.0166 10.8545 10.5088 11.0434 10.9566L5.70711 16.2929C5.31658 16.6834 5.31658 17.3166 5.70711 17.7071L6.2929 18.2929C6.68342 18.6834 7.31658 18.6834 7.70711 18.2929L13.0434 12.9566C13.4912 13.1455 13.9834 13.25 14.5 13.25Z" />
+</svg>
+</div><div class='wp-menu-name'>Tools</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Tools</li><li class="wp-first-item"><a href='tools.php' class="wp-first-item">Available Tools</a></li><li><a href='import.php'>Import</a></li><li><a href='export.php'>Export</a></li><li><a href='site-health.php'>Site Health <span class="menu-counter site-health-counter count-2"><span class="count">2</span></span></a></li><li><a href='export-personal-data.php'>Export Personal Data</a></li><li><a href='erase-personal-data.php'>Erase Personal Data</a></li><li><a href='theme-editor.php'>Theme File Editor</a></li><li><a href='plugin-editor.php'>Plugin File Editor</a></li></ul></li>
+	<li class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-settings menu-top-last" id="menu-settings">
+	<a href='options-general.php' class="wp-has-submenu wp-not-current-submenu menu-top menu-icon-settings menu-top-last" data-ariahaspopup><div class='wp-menu-image dashicons-before svg-icon' aria-hidden='true'><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M5 8H19M19 16H5M10.75 8C10.75 8.82843 10.0784 9.5 9.25 9.5C8.42157 9.5 7.75 8.82843 7.75 8C7.75 7.17157 8.42157 6.5 9.25 6.5C10.0784 6.5 10.75 7.17157 10.75 8ZM16.25 16C16.25 16.8284 15.5784 17.5 14.75 17.5C13.9216 17.5 13.25 16.8284 13.25 16C13.25 15.1716 13.9216 14.5 14.75 14.5C15.5784 14.5 16.25 15.1716 16.25 16Z" />
+</svg>
+</div><div class='wp-menu-name'>Settings</div></a>
+	<ul class='wp-submenu wp-submenu-wrap'><li class='wp-submenu-head' aria-hidden='true'>Settings</li><li class="wp-first-item"><a href='options-general.php' class="wp-first-item">General</a></li><li><a href='options-connectors.php'>Connectors</a></li><li><a href='options-writing.php'>Writing</a></li><li><a href='options-reading.php'>Reading</a></li><li><a href='options-discussion.php'>Discussion</a></li><li><a href='options-media.php'>Media</a></li><li><a href='options-permalink.php'>Permalinks</a></li><li><a href='options-privacy.php'>Privacy</a></li></ul></li><li id="collapse-menu" class="hide-if-no-js"><button type="button" id="collapse-button" aria-label="Collapse Main Menu" aria-expanded="true"><span class="collapse-button-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M14 6.5L9 12L14 17.5" />
+</svg>
+</span><span class="collapse-button-label">Collapse Menu</span></button></li></ul>
+</div>
+</div>
+<div id="wpcontent">
+
+		<div id="wpadminbar" class="nojq nojs">
+						<div class="quicklinks" id="wp-toolbar" role="navigation" aria-label="Toolbar">
+				<ul role='menu' id='wp-admin-bar-root-default' class="ab-top-menu"><li role='group' id='wp-admin-bar-menu-toggle'><a class='ab-item' role="menuitem" href='#'><span class="ab-icon svg-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M5 12H19M5 18.25H19M5 5.75H19" />
+</svg>
+</span><span class="screen-reader-text">Menu</span></a></li><li role='group' id='wp-admin-bar-wp-logo' class="menupop"><a class='ab-item' role="menuitem" aria-expanded="false" href='http://127.0.0.1:8088/wp-admin/about.php'><span class="ab-icon svg-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
+	<path d="M 22 12 C 22 6.49 17.51 2 12 2 C 6.48 2 2 6.49 2 12 C 2 17.52 6.48 22 12 22 C 17.51 22 22 17.52 22 12 M 9.78 17.37 L 6.37 8.22 C 6.92 8.2 7.54 8.14 7.54 8.14 C 8.04 8.08 7.98 7.01 7.48 7.03 C 7.48 7.03 6.03 7.14 5.11 7.14 C 4.93 7.14 4.74 7.14 4.53 7.13 C 6.12 4.69 8.87 3.11 12 3.11 C 14.33 3.11 16.45 3.98 18.05 5.45 C 17.37 5.34 16.4 5.84 16.4 7.03 C 16.4 7.77 16.85 8.39 17.3 9.13 C 17.65 9.74 17.85 10.49 17.85 11.59 C 17.85 13.08 16.45 16.59 16.45 16.59 L 13.42 8.22 C 13.96 8.2 14.24 8.05 14.24 8.05 C 14.74 8 14.68 6.8 14.18 6.83 C 14.18 6.83 12.74 6.95 11.8 6.95 C 10.93 6.95 9.47 6.83 9.47 6.83 C 8.97 6.8 8.91 8.03 9.41 8.05 L 10.33 8.13 L 11.59 11.54 L 9.78 17.37 M 19.41 12 C 19.65 11.36 20.15 10.13 19.84 7.75 C 20.54 9.04 20.89 10.46 20.89 12 C 20.89 15.29 19.16 18.24 16.49 19.78 C 17.46 17.19 18.43 14.58 19.41 12 M 8.1 20.09 C 5.12 18.65 3.11 15.53 3.11 12 C 3.11 10.7 3.34 9.52 3.83 8.41 C 5.25 12.3 6.67 16.2 8.1 20.09 M 12.13 13.46 L 14.71 20.44 C 13.85 20.73 12.95 20.89 12 20.89 C 11.21 20.89 10.43 20.78 9.71 20.56 C 10.52 18.18 11.33 15.82 12.13 13.46 L 12.13 13.46" />
+</svg>
+</span><span class="screen-reader-text">About WordPress</span></a><div class="ab-sub-wrapper"><ul role='menu' aria-label='About WordPress' id='wp-admin-bar-wp-logo-default' class="ab-submenu"><li role='group' id='wp-admin-bar-about'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/about.php'>About WordPress</a></li><li role='group' id='wp-admin-bar-contribute'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/contribute.php'>Get Involved</a></li></ul><ul role='menu' aria-label='About WordPress' id='wp-admin-bar-wp-logo-external' class="ab-sub-secondary ab-submenu"><li role='group' id='wp-admin-bar-wporg'><a class='ab-item' role="menuitem" href='https://wordpress.org/'>WordPress.org</a></li><li role='group' id='wp-admin-bar-documentation'><a class='ab-item' role="menuitem" href='https://wordpress.org/documentation/'>Documentation</a></li><li role='group' id='wp-admin-bar-learn'><a class='ab-item' role="menuitem" href='https://learn.wordpress.org/'>Learn WordPress</a></li><li role='group' id='wp-admin-bar-support-forums'><a class='ab-item' role="menuitem" href='https://wordpress.org/support/forums/'>Support</a></li><li role='group' id='wp-admin-bar-feedback'><a class='ab-item' role="menuitem" href='https://wordpress.org/support/forum/requests-and-feedback'>Feedback</a></li></ul></div></li><li role='group' id='wp-admin-bar-site-name' class="menupop"><a class='ab-item' role="menuitem" aria-expanded="false" href='http://127.0.0.1:8088/'><span class="ab-icon svg-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M13.75 19.25H19.25V8.5L12 5L4.75 8.5V19.25H10.25M13.75 19.25V13.7H10.25V19.25M13.75 19.25H10.25" />
+</svg>
+</span>Bloodpress Lab</a><div class="ab-sub-wrapper"><ul role='menu' aria-label='Bloodpress Lab' id='wp-admin-bar-site-name-default' class="ab-submenu"><li role='group' id='wp-admin-bar-view-site'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/'>Visit Site</a></li></ul></div></li><li role='group' id='wp-admin-bar-command-palette' class="hide-if-no-js"><a class='ab-item' role="menuitem" href='#' onclick='wp.data.dispatch( &quot;core/commands&quot; ).open(); return false;'><span class="ab-icon svg-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M5 19L9.28769 14.7123M18.25 11C18.25 13.8995 15.8995 16.25 13 16.25C10.1005 16.25 7.75 13.8995 7.75 11C7.75 8.10051 10.1005 5.75 13 5.75C15.8995 5.75 18.25 8.10051 18.25 11Z" />
+</svg>
+</span><span class="ab-label"><kbd>Ctrl+K</kbd><span class="screen-reader-text"> Open command palette</span></span></a><script>
+( 	( applePattern, appleOSLabel ) => {
+		if ( ! ( new RegExp( applePattern, 'i' ) ).test( navigator.userAgent ) ) {
+			return;
+		}
+		const kbd = document.querySelector( '#wp-admin-bar-command-palette .ab-label kbd' );
+		if ( kbd ) {
+			kbd.textContent = appleOSLabel;
+		}
+	} )( "Macintosh|Mac OS X|Mac_PowerPC", "\u2318K" );
+//# sourceURL=wp_admin_bar_command_palette_menu
+</script>
+</li><li role='group' id='wp-admin-bar-comments'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/edit-comments.php'><span class="ab-icon svg-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M18 5.5H6C5.30964 5.5 4.75 6.05964 4.75 6.75V16V18.4096C4.75 18.8725 5.32471 19.0869 5.62784 18.7371L8 16H18C18.6904 16 19.25 15.4404 19.25 14.75V6.75C19.25 6.05964 18.6904 5.5 18 5.5Z" />
+</svg>
+</span><span class="ab-label awaiting-mod pending-count count-7" aria-hidden="true">7</span><span class="screen-reader-text comments-in-moderation-text">7 Comments in moderation</span></a></li><li role='group' id='wp-admin-bar-new-content' class="menupop"><a class='ab-item' role="menuitem" aria-expanded="false" href='http://127.0.0.1:8088/wp-admin/post-new.php'><span class="ab-icon svg-icon" aria-hidden="true"><svg aria-hidden="true" focusable="false" height="24" width="24" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" style="fill: none" stroke="currentColor" stroke-width="1.5">
+	<path d="M12 18V6M18 12H6" />
+</svg>
+</span><span class="ab-label">New</span></a><div class="ab-sub-wrapper"><ul role='menu' aria-label='New' id='wp-admin-bar-new-content-default' class="ab-submenu"><li role='group' id='wp-admin-bar-new-post'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/post-new.php'>Post</a></li><li role='group' id='wp-admin-bar-new-media'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/media-new.php'>Media</a></li><li role='group' id='wp-admin-bar-new-page'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/post-new.php?post_type=page'>Page</a></li><li role='group' id='wp-admin-bar-new-user'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/user-new.php'>User</a></li></ul></div></li></ul><ul role='menu' id='wp-admin-bar-top-secondary' class="ab-top-secondary ab-top-menu"><li role='group' id='wp-admin-bar-my-account' class="menupop with-avatar"><a class='ab-item' role="menuitem" aria-expanded="false" href='http://127.0.0.1:8088/wp-admin/profile.php'><span class="display-name user-display-name">bpadmin</span><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=28&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=56&#038;d=mm&#038;r=g 2x' class='avatar avatar-28 photo' height='28' width='28' loading='lazy' decoding='async'/></a><div class="ab-sub-wrapper"><ul role='menu' aria-label='bpadmin' id='wp-admin-bar-user-actions' class="ab-submenu"><li role='group' id='wp-admin-bar-user-info'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-admin/profile.php'><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=128&#038;d=mm&#038;r=g 2x' class='avatar avatar-64 photo' height='64' width='64' loading='lazy' decoding='async'/><span class='display-name howdy'>Howdy, <span class='user-display-name'>bpadmin</span></span><span class='username' hidden>bpadmin</span><span class='display-name edit-profile'>Edit Profile</span></a></li><li role='group' id='wp-admin-bar-logout'><a class='ab-item' role="menuitem" href='http://127.0.0.1:8088/wp-login.php?action=logout&#038;_wpnonce=8adffde3c0'>Log Out</a></li></ul></div></li></ul>			</div>
+					</div>
+
+		
+<div id="wpbody" role="main">
+
+<div id="wpbody-content">
+		<div id="screen-meta" class="metabox-prefs">
+
+			<div id="contextual-help-wrap" class="hidden" tabindex="-1" aria-label="Contextual Help Tab">
+				<div id="contextual-help-back"></div>
+				<div id="contextual-help-columns">
+					<div class="contextual-help-tabs">
+						<ul>
+						
+							<li id="tab-link-overview" class="active">
+								<a href="#tab-panel-overview" aria-controls="tab-panel-overview">
+									Overview								</a>
+							</li>
+							
+							<li id="tab-link-moderating-comments">
+								<a href="#tab-panel-moderating-comments" aria-controls="tab-panel-moderating-comments">
+									Moderating Comments								</a>
+							</li>
+													</ul>
+					</div>
+
+										<div class="contextual-help-sidebar">
+						<p><strong>For more information:</strong></p><p><a href="https://wordpress.org/documentation/article/comments-screen/">Documentation on Comments</a></p><p><a href="https://wordpress.org/documentation/article/understand-comment-spam/">Documentation on Comment Spam</a></p><p><a href="https://wordpress.org/documentation/article/keyboard-shortcuts-classic-editor/#keyboard-shortcuts-for-comments">Documentation on Keyboard Shortcuts</a></p><p><a href="https://wordpress.org/support/forums/">Support forums</a></p>					</div>
+					
+					<div class="contextual-help-tabs-wrap">
+						
+							<div id="tab-panel-overview" class="help-tab-content active">
+								<p>You can manage comments made on your site similar to the way you manage posts and other content. This screen is customizable in the same ways as other management screens, and you can act on comments using the on-hover action links or the bulk actions.</p>							</div>
+							
+							<div id="tab-panel-moderating-comments" class="help-tab-content">
+								<p>A red bar on the left means the comment is waiting for you to moderate it.</p><p>In the <strong>Author</strong> column, in addition to the author&#8217;s name, email address, and site URL, the commenter&#8217;s IP address is shown. Clicking on this link will show you all the comments made from this IP address.</p><p>In the <strong>Comment</strong> column, hovering over any comment gives you options to approve, reply (and approve), quick edit, edit, spam mark, or trash that comment.</p><p>In the <strong>In response to</strong> column, there are three elements. The text is the name of the post that inspired the comment, and links to the post editor for that entry. The View Post link leads to that post on your live site. The small bubble with the number in it shows the number of approved comments that post has received. If there are pending comments, a red notification circle with the number of pending comments is displayed. Clicking the notification circle will filter the comments screen to show only pending comments on that post.</p><p>In the <strong>Submitted on</strong> column, the date and time the comment was left on your site appears. Clicking on the date/time link will take you to that comment on your live site.</p><p>Many people take advantage of keyboard shortcuts to moderate their comments more quickly. Use the link to the side to learn more.</p>							</div>
+												</div>
+				</div>
+			</div>
+		<div id="screen-options-wrap" class="hidden" tabindex="-1" aria-label="Screen Options Tab">
+<form id='adv-settings' method='post'>
+		<fieldset class="metabox-prefs">
+		<legend>Columns</legend>
+		<label><input class="hide-column-tog" name="author-hide" type="checkbox" id="author-hide" value="author" checked='checked' />Author</label>
+<label><input class="hide-column-tog" name="response-hide" type="checkbox" id="response-hide" value="response" checked='checked' />In response to</label>
+<label><input class="hide-column-tog" name="date-hide" type="checkbox" id="date-hide" value="date" checked='checked' />Submitted on</label>
+		</fieldset>
+				<fieldset class="screen-options">
+		<legend>Pagination</legend>
+							<label for="edit_comments_per_page">Number of items per page:</label>
+				<input type="number" step="1" min="1" max="999" class="screen-per-page small-text" name="wp_screen_options[value]"
+					id="edit_comments_per_page"
+					value="20" />
+							<input type="hidden" name="wp_screen_options[option]" value="edit_comments_per_page" />
+		</fieldset>
+				<fieldset class="metabox-prefs view-mode">
+			<legend>View mode</legend>
+			<label for="list-view-mode">
+				<input id="list-view-mode" type="radio" name="mode" value="list"  checked='checked' />
+				Compact view			</label>
+			<label for="excerpt-view-mode">
+				<input id="excerpt-view-mode" type="radio" name="mode" value="excerpt"  />
+				Extended view			</label>
+		</fieldset>
+		<p class="submit"><input type="submit" name="screen-options-apply" id="screen-options-apply" class="button button-primary" value="Apply"  /></p>
+<input type="hidden" id="screenoptionnonce" name="screenoptionnonce" value="ed772dd65a" />
+</form>
+</div>		</div>
+				<div id="screen-meta-links">
+					<div id="screen-options-link-wrap" class="hide-if-no-js screen-meta-toggle">
+			<button type="button" id="show-settings-link" class="button button-compact show-settings" aria-controls="screen-options-wrap" aria-expanded="false">Screen Options</button>
+			</div>
+						<div id="contextual-help-link-wrap" class="hide-if-no-js screen-meta-toggle">
+			<button type="button" id="contextual-help-link" class="button button-compact show-settings" aria-controls="contextual-help-wrap" aria-expanded="false">Help</button>
+			</div>
+				</div>
+		
+<div class="wrap">
+<h1 class="wp-heading-inline">
+Comments</h1>
+
+
+<hr class="wp-header-end">
+
+<div class="notice is-dismissible updated" id="moderated"><p>1 comment marked as spam. <a href="edit-comments.php?doaction=undo&#38;action=unspam&#38;ids=14&#38;_wpnonce=d797fcada4">Undo</a><br></p></div>
+<h2 class='screen-reader-text'>Filter comments list</h2><ul class='subsubsub'>
+	<li class='all'><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?comment_status=all" class="current" aria-current="page">All <span class="count">(<span class="all-count">12</span>)</span></a> |</li>
+	<li class='mine'><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?comment_status=mine&#038;user_id=1">Mine <span class="count">(<span class="mine-count">3</span>)</span></a> |</li>
+	<li class='moderated'><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?comment_status=moderated">Pending <span class="count">(<span class="pending-count">7</span>)</span></a> |</li>
+	<li class='approved'><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?comment_status=approved">Approved <span class="count">(<span class="approved-count">5</span>)</span></a> |</li>
+	<li class='spam'><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?comment_status=spam">Spam <span class="count">(<span class="spam-count">1</span>)</span></a> |</li>
+	<li class='trash'><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?comment_status=trash">Trash <span class="count">(<span class="trash-count">0</span>)</span></a></li>
+</ul>
+<form id="comments-form" method="get">
+
+<p class="search-box">
+	<label class="screen-reader-text" for="comment-search-input">Search Comments:</label>
+	<input type="search" id="comment-search-input" name="s" value="" />
+		<input type="submit" id="search-submit" class="button button-compact" value="Search Comments"  /></p>
+		
+<input type="hidden" name="comment_status" value="all" />
+<input type="hidden" name="pagegen_timestamp" value="2027-01-01 02:33:09" />
+
+<input type="hidden" name="_total" value="12" />
+<input type="hidden" name="_per_page" value="20" />
+<input type="hidden" name="_page" value="1" />
+
+
+<input type="hidden" id="_ajax_fetch_list_nonce" name="_ajax_fetch_list_nonce" value="a609824274" /><input type="hidden" name="_wp_http_referer" value="/wp-admin/edit-comments.php?spammed=1&#038;ids=14" /><input type="hidden" id="_wpnonce" name="_wpnonce" value="d797fcada4" /><input type="hidden" name="_wp_http_referer" value="/wp-admin/edit-comments.php?spammed=1&#038;ids=14" />	<div class="tablenav top">
+
+				<div class="alignleft actions bulkactions">
+			<label for="bulk-action-selector-top" class="screen-reader-text">Select bulk action</label><select name="action" id="bulk-action-selector-top">
+<option value="-1">Bulk actions</option>
+	<option value="unapprove">Unapprove</option>
+	<option value="approve">Approve</option>
+	<option value="spam">Mark as spam</option>
+	<option value="trash">Move to Trash</option>
+</select>
+<input type="submit" name="bulk_action" id="doaction" class="button action button-compact" value="Apply"  />
+		</div>
+		<div class="alignleft actions"><label class="screen-reader-text" for="filter-by-comment-type">Filter by comment type</label><select id="filter-by-comment-type" name="comment_type">	<option value=''>All comment types</option>	<option value='comment'>Comments</option>
+</select><input type="submit" name="filter_action" id="post-query-submit" class="button button-compact" value="Filter"  /></div><div class='tablenav-pages one-page'><span class="displaying-num">12 items</span>
+<span class='pagination-links'><span class="tablenav-pages-navspan button disabled" aria-hidden="true">&laquo;</span>
+<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&lsaquo;</span>
+<span class="paging-input"><label for="current-page-selector" class="screen-reader-text">Current Page</label><input class='current-page' id='current-page-selector' type='text'
+					name='paged' value='1' size='1' aria-describedby='table-paging' /><span class='tablenav-paging-text'> of <span class='total-pages'>1</span></span></span>
+<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&rsaquo;</span>
+<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&raquo;</span></span></div>
+		<br class="clear" />
+	</div>
+		<h2 class='screen-reader-text'>Comments list</h2><table class="wp-list-table widefat fixed striped table-view-list comments">
+		<caption class="screen-reader-text">Ordered by Comment Date, descending.</caption>	<thead>
+	<tr>
+		<td  id='cb' class='manage-column column-cb check-column'  ><input id="cb-select-all-1" type="checkbox" />
+			<label for="cb-select-all-1"><span class="screen-reader-text">Select All</span></label></td><th scope="col" id='author' class='manage-column column-author sortable desc'   abbr="Author"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?spammed=1&#038;ids=14&#038;orderby=comment_author&#038;order=asc"><span>Author</span><span class="sorting-indicators"><span class="sorting-indicator asc" aria-hidden="true"></span><span class="sorting-indicator desc" aria-hidden="true"></span></span> <span class="screen-reader-text">Sort ascending.</span></a></th><th scope="col" id='comment' class='manage-column column-comment column-primary'  >Comment</th><th scope="col" id='response' class='manage-column column-response sortable desc'   abbr="In Response To"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?spammed=1&#038;ids=14&#038;orderby=comment_post_ID&#038;order=asc"><span>In response to</span><span class="sorting-indicators"><span class="sorting-indicator asc" aria-hidden="true"></span><span class="sorting-indicator desc" aria-hidden="true"></span></span> <span class="screen-reader-text">Sort ascending.</span></a></th><th scope="col" id='date' class='manage-column column-date sortable desc'  ><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?spammed=1&#038;ids=14&#038;orderby=comment_date&#038;order=asc"><span>Submitted on</span><span class="sorting-indicators"><span class="sorting-indicator asc" aria-hidden="true"></span><span class="sorting-indicator desc" aria-hidden="true"></span></span> <span class="screen-reader-text">Sort ascending.</span></a></th>	</tr>
+	</thead>
+
+	<tbody id="the-comment-list" data-wp-lists="list:comment">
+		<tr id='comment-13' class='comment byuser comment-author-bpadmin bypostauthor even thread-even depth-1 approved'><td class="check-column">		<input id="cb-select-13" type="checkbox" name="delete_comments[]" value="13" />
+		<label for="cb-select-13">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> bpadmin</strong><br /><a href="http://127.0.0.1:8088" rel="noopener noreferrer">127.0.0.1:8088</a><br /><a href="mailto:&#097;&#100;&#109;i&#110;&#064;&#101;xam&#112;&#108;&#101;&#046;&#116;&#101;st">&#097;&#100;&#109;i&#110;&#064;&#101;xam&#112;&#108;&#101;&#046;&#116;&#101;st</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> bpadmin</strong><br /><a href="http://127.0.0.1:8088" rel="noopener noreferrer">127.0.0.1:8088</a><br /><a href="mailto:&#097;&#100;&#109;&#105;&#110;&#064;&#101;x&#097;&#109;ple&#046;tes&#116;">&#097;&#100;&#109;&#105;&#110;&#064;&#101;x&#097;&#109;ple&#046;tes&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>M32 xmlrpc comment 1798770659</p>
+		<div id="inline-13" class="hidden">
+			<textarea class="comment" rows="1" cols="1">M32 xmlrpc comment 1798770659</textarea>
+			<div class="author-email">admin@example.test</div>
+			<div class="author">bpadmin</div>
+			<div class="author-url">http://127.0.0.1:8088</div>
+			<div class="comment_status">1</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=13&#038;_wpnonce=511c167ee3" data-wp-lists="dim:the-comment-list:comment-13:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=13&#038;_wpnonce=511c167ee3" data-wp-lists="dim:the-comment-list:comment-13:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="13" data-post-id="20" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="13" data-post-id="20" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=13" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=13&#038;_wpnonce=d9abf7b65f" data-wp-lists="delete:the-comment-list:comment-13::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=13&#038;_wpnonce=d9abf7b65f" data-wp-lists="delete:the-comment-list:comment-13::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=20&amp;action=edit' class='comments-edit-item-link'>Bad2</a><a href='http://127.0.0.1:8088/?p=20' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-20"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 approved comment</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">6</span><span class="screen-reader-text">6 pending comments</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on"><a href="http://127.0.0.1:8088/?p=20#comment-13">2027/01/01 at 2:31 am</a></div></td></tr>
+<tr id='comment-10' class='comment odd alt thread-odd thread-alt depth-1 unapproved'><td class="check-column">		<input id="cb-select-10" type="checkbox" name="delete_comments[]" value="10" />
+		<label for="cb-select-10">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/4c93f0094de1a69f2c251c1b0c08c0ab734f1842082f51aa4ebfa9b538ceb971?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/4c93f0094de1a69f2c251c1b0c08c0ab734f1842082f51aa4ebfa9b538ceb971?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Priv Tester</strong><br /><a href="http://example.test/priv" rel="noopener noreferrer">example.test/priv</a><br /><a href="mailto:m&#051;&#050;p&#050;179&#056;77&#048;&#053;&#048;4&#064;&#101;x&#097;&#109;p&#108;&#101;&#046;&#116;&#101;s&#116;">m&#051;&#050;p&#050;179&#056;77&#048;&#053;&#048;4&#064;&#101;x&#097;&#109;p&#108;&#101;&#046;&#116;&#101;s&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/4c93f0094de1a69f2c251c1b0c08c0ab734f1842082f51aa4ebfa9b538ceb971?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/4c93f0094de1a69f2c251c1b0c08c0ab734f1842082f51aa4ebfa9b538ceb971?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Priv Tester</strong><br /><a href="http://example.test/priv" rel="noopener noreferrer">example.test/priv</a><br /><a href="mailto:m3&#050;p2&#049;&#055;9877&#048;5&#048;&#052;&#064;exam&#112;l&#101;.te&#115;t">m3&#050;p2&#049;&#055;9877&#048;5&#048;&#052;&#064;exam&#112;l&#101;.te&#115;t</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>M32 privacy export comment 1798770504</p>
+		<div id="inline-10" class="hidden">
+			<textarea class="comment" rows="1" cols="1">M32 privacy export comment 1798770504</textarea>
+			<div class="author-email">m32p21798770504@example.test</div>
+			<div class="author">Priv Tester</div>
+			<div class="author-url">http://example.test/priv</div>
+			<div class="comment_status">0</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=10&#038;_wpnonce=acf55c0135" data-wp-lists="dim:the-comment-list:comment-10:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=10&#038;_wpnonce=acf55c0135" data-wp-lists="dim:the-comment-list:comment-10:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="10" data-post-id="20" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="10" data-post-id="20" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=10" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=10&#038;_wpnonce=087d2673cb" data-wp-lists="delete:the-comment-list:comment-10::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=10&#038;_wpnonce=087d2673cb" data-wp-lists="delete:the-comment-list:comment-10::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=20&amp;action=edit' class='comments-edit-item-link'>Bad2</a><a href='http://127.0.0.1:8088/?p=20' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-20"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 approved comment</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">6</span><span class="screen-reader-text">6 pending comments</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on">2027/01/01 at 2:28 am</div></td></tr>
+<tr id='comment-9' class='comment even thread-even depth-1 unapproved'><td class="check-column">		<input id="cb-select-9" type="checkbox" name="delete_comments[]" value="9" />
+		<label for="cb-select-9">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/e76b8ae5f31e4fdd694ee174cd88f357e0adb59b41cf99e9bd9e2004dfeeb89a?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/e76b8ae5f31e4fdd694ee174cd88f357e0adb59b41cf99e9bd9e2004dfeeb89a?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Priv Tester</strong><br /><a href="http://example.test/priv" rel="noopener noreferrer">example.test/priv</a><br /><a href="mailto:m&#051;2p&#114;&#105;&#118;1&#055;9&#056;&#055;7&#048;3&#049;&#051;&#064;&#101;xa&#109;ple.te&#115;&#116;">m&#051;2p&#114;&#105;&#118;1&#055;9&#056;&#055;7&#048;3&#049;&#051;&#064;&#101;xa&#109;ple.te&#115;&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/e76b8ae5f31e4fdd694ee174cd88f357e0adb59b41cf99e9bd9e2004dfeeb89a?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/e76b8ae5f31e4fdd694ee174cd88f357e0adb59b41cf99e9bd9e2004dfeeb89a?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Priv Tester</strong><br /><a href="http://example.test/priv" rel="noopener noreferrer">example.test/priv</a><br /><a href="mailto:m&#051;&#050;pr&#105;&#118;1&#055;&#057;&#056;7703&#049;3&#064;&#101;x&#097;m&#112;&#108;&#101;&#046;t&#101;&#115;&#116;">m&#051;&#050;pr&#105;&#118;1&#055;&#057;&#056;7703&#049;3&#064;&#101;x&#097;m&#112;&#108;&#101;&#046;t&#101;&#115;&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>M32 privacy export comment 1798770313</p>
+		<div id="inline-9" class="hidden">
+			<textarea class="comment" rows="1" cols="1">M32 privacy export comment 1798770313</textarea>
+			<div class="author-email">m32priv1798770313@example.test</div>
+			<div class="author">Priv Tester</div>
+			<div class="author-url">http://example.test/priv</div>
+			<div class="comment_status">0</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=9&#038;_wpnonce=320ce0f999" data-wp-lists="dim:the-comment-list:comment-9:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=9&#038;_wpnonce=320ce0f999" data-wp-lists="dim:the-comment-list:comment-9:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="9" data-post-id="20" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="9" data-post-id="20" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=9" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=9&#038;_wpnonce=1c9de45b26" data-wp-lists="delete:the-comment-list:comment-9::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=9&#038;_wpnonce=1c9de45b26" data-wp-lists="delete:the-comment-list:comment-9::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=20&amp;action=edit' class='comments-edit-item-link'>Bad2</a><a href='http://127.0.0.1:8088/?p=20' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-20"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 approved comment</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">6</span><span class="screen-reader-text">6 pending comments</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on">2027/01/01 at 2:25 am</div></td></tr>
+<tr id='comment-8' class='comment odd alt thread-odd thread-alt depth-1 unapproved'><td class="check-column">		<input id="cb-select-8" type="checkbox" name="delete_comments[]" value="8" />
+		<label for="cb-select-8">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> M32 Guest</strong><br /><a href="http://example.test/guest" rel="noopener noreferrer">example.test/guest</a><br /><a href="mailto:&#109;&#051;&#050;&#103;u&#101;st&#064;&#101;&#120;a&#109;&#112;&#108;&#101;&#046;&#116;e&#115;&#116;">&#109;&#051;&#050;&#103;u&#101;st&#064;&#101;&#120;a&#109;&#112;&#108;&#101;&#046;&#116;e&#115;&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> M32 Guest</strong><br /><a href="http://example.test/guest" rel="noopener noreferrer">example.test/guest</a><br /><a href="mailto:m&#051;2&#103;&#117;&#101;st&#064;e&#120;&#097;mpl&#101;.te&#115;t">m&#051;2&#103;&#117;&#101;st&#064;e&#120;&#097;mpl&#101;.te&#115;t</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>M32 lab comment awaiting moderation 1798770137.744821</p>
+		<div id="inline-8" class="hidden">
+			<textarea class="comment" rows="1" cols="1">M32 lab comment awaiting moderation 1798770137.744821</textarea>
+			<div class="author-email">m32guest@example.test</div>
+			<div class="author">M32 Guest</div>
+			<div class="author-url">http://example.test/guest</div>
+			<div class="comment_status">0</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=8&#038;_wpnonce=ae0f360dc5" data-wp-lists="dim:the-comment-list:comment-8:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=8&#038;_wpnonce=ae0f360dc5" data-wp-lists="dim:the-comment-list:comment-8:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="8" data-post-id="20" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="8" data-post-id="20" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=8" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=8&#038;_wpnonce=affb19c43f" data-wp-lists="delete:the-comment-list:comment-8::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=8&#038;_wpnonce=affb19c43f" data-wp-lists="delete:the-comment-list:comment-8::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=20&amp;action=edit' class='comments-edit-item-link'>Bad2</a><a href='http://127.0.0.1:8088/?p=20' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-20"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 approved comment</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">6</span><span class="screen-reader-text">6 pending comments</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on">2027/01/01 at 2:22 am</div></td></tr>
+<tr id='comment-7' class='comment even thread-even depth-1 unapproved'><td class="check-column">		<input id="cb-select-7" type="checkbox" name="delete_comments[]" value="7" />
+		<label for="cb-select-7">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> M32 Guest</strong><br /><a href="http://example.test/guest" rel="noopener noreferrer">example.test/guest</a><br /><a href="mailto:m32&#103;&#117;e&#115;&#116;&#064;&#101;&#120;ampl&#101;.&#116;es&#116;">m32&#103;&#117;e&#115;&#116;&#064;&#101;&#120;ampl&#101;.&#116;es&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/2b1c9ff636a12d8c0fd62534f5396a88212b1faf05f83a55b030068d69e3d252?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> M32 Guest</strong><br /><a href="http://example.test/guest" rel="noopener noreferrer">example.test/guest</a><br /><a href="mailto:&#109;&#051;2g&#117;&#101;s&#116;&#064;ex&#097;&#109;pl&#101;.&#116;&#101;&#115;&#116;">&#109;&#051;2g&#117;&#101;s&#116;&#064;ex&#097;&#109;pl&#101;.&#116;&#101;&#115;&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>M32 lab comment awaiting moderation 1798770113.2865043</p>
+		<div id="inline-7" class="hidden">
+			<textarea class="comment" rows="1" cols="1">M32 lab comment awaiting moderation 1798770113.2865043</textarea>
+			<div class="author-email">m32guest@example.test</div>
+			<div class="author">M32 Guest</div>
+			<div class="author-url">http://example.test/guest</div>
+			<div class="comment_status">0</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=7&#038;_wpnonce=277e5a052e" data-wp-lists="dim:the-comment-list:comment-7:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=7&#038;_wpnonce=277e5a052e" data-wp-lists="dim:the-comment-list:comment-7:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="7" data-post-id="20" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="7" data-post-id="20" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=7" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=7&#038;_wpnonce=2a5b3d6cf8" data-wp-lists="delete:the-comment-list:comment-7::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=7&#038;_wpnonce=2a5b3d6cf8" data-wp-lists="delete:the-comment-list:comment-7::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=20&amp;action=edit' class='comments-edit-item-link'>Bad2</a><a href='http://127.0.0.1:8088/?p=20' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-20"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 approved comment</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">6</span><span class="screen-reader-text">6 pending comments</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on">2027/01/01 at 2:21 am</div></td></tr>
+<tr id='comment-11' class='comment odd alt thread-odd thread-alt depth-1 unapproved'><td class="check-column">		<input id="cb-select-11" type="checkbox" name="delete_comments[]" value="11" />
+		<label for="cb-select-11">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/c3b045cda087792a998eea079ef1e8778777179600df6407c3187c9a8c1aa1c2?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/c3b045cda087792a998eea079ef1e8778777179600df6407c3187c9a8c1aa1c2?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Priv Tester</strong><br /><a href="http://example.test/priv" rel="noopener noreferrer">example.test/priv</a><br /><a href="mailto:m3&#050;&#112;&#050;1&#055;9&#056;&#055;7&#048;&#053;25&#064;&#101;xamp&#108;e&#046;t&#101;&#115;t">m3&#050;&#112;&#050;1&#055;9&#056;&#055;7&#048;&#053;25&#064;&#101;xamp&#108;e&#046;t&#101;&#115;t</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.0.0.9&#038;mode=detail">10.0.0.9</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/c3b045cda087792a998eea079ef1e8778777179600df6407c3187c9a8c1aa1c2?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/c3b045cda087792a998eea079ef1e8778777179600df6407c3187c9a8c1aa1c2?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Priv Tester</strong><br /><a href="http://example.test/priv" rel="noopener noreferrer">example.test/priv</a><br /><a href="mailto:&#109;&#051;&#050;p&#050;17&#057;&#056;77052&#053;&#064;e&#120;&#097;m&#112;l&#101;&#046;te&#115;t">&#109;&#051;&#050;p&#050;17&#057;&#056;77052&#053;&#064;e&#120;&#097;m&#112;l&#101;&#046;te&#115;t</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.0.0.9&#038;mode=detail">10.0.0.9</a></div><p>M32 privacy export comment 1798770525</p>
+		<div id="inline-11" class="hidden">
+			<textarea class="comment" rows="1" cols="1">M32 privacy export comment 1798770525</textarea>
+			<div class="author-email">m32p21798770525@example.test</div>
+			<div class="author">Priv Tester</div>
+			<div class="author-url">http://example.test/priv</div>
+			<div class="comment_status">0</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=11&#038;_wpnonce=b3f6905790" data-wp-lists="dim:the-comment-list:comment-11:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=11&#038;_wpnonce=b3f6905790" data-wp-lists="dim:the-comment-list:comment-11:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="11" data-post-id="20" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="11" data-post-id="20" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=11" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=11&#038;_wpnonce=688631a16a" data-wp-lists="delete:the-comment-list:comment-11::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=11&#038;_wpnonce=688631a16a" data-wp-lists="delete:the-comment-list:comment-11::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=20&amp;action=edit' class='comments-edit-item-link'>Bad2</a><a href='http://127.0.0.1:8088/?p=20' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-20"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 approved comment</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">6</span><span class="screen-reader-text">6 pending comments</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on">2027/01/01 at 12:00 am</div></td></tr>
+<tr id='comment-12' class='comment even thread-even depth-1 unapproved'><td class="check-column">		<input id="cb-select-12" type="checkbox" name="delete_comments[]" value="12" />
+		<label for="cb-select-12">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo avatar-default' height='32' width='32' loading='lazy' decoding='async'/> Anonymous</strong><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.0.0.0&#038;mode=detail">10.0.0.0</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo avatar-default' height='32' width='32' loading='lazy' decoding='async'/> Anonymous</strong><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.0.0.0&#038;mode=detail">10.0.0.0</a></div><p>M32 privacy erase comment 1798770525</p>
+		<div id="inline-12" class="hidden">
+			<textarea class="comment" rows="1" cols="1">M32 privacy erase comment 1798770525</textarea>
+			<div class="author-email"></div>
+			<div class="author">Anonymous</div>
+			<div class="author-url"></div>
+			<div class="comment_status">0</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=12&#038;_wpnonce=ea9c908e85" data-wp-lists="dim:the-comment-list:comment-12:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=12&#038;_wpnonce=ea9c908e85" data-wp-lists="dim:the-comment-list:comment-12:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="12" data-post-id="20" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="12" data-post-id="20" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=12" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=12&#038;_wpnonce=077d0ddba2" data-wp-lists="delete:the-comment-list:comment-12::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=12&#038;_wpnonce=077d0ddba2" data-wp-lists="delete:the-comment-list:comment-12::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=20&amp;action=edit' class='comments-edit-item-link'>Bad2</a><a href='http://127.0.0.1:8088/?p=20' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-20"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 approved comment</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=20&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">6</span><span class="screen-reader-text">6 pending comments</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on">2027/01/01 at 12:00 am</div></td></tr>
+<tr id='comment-5' class='comment odd alt thread-odd thread-alt depth-1 unapproved'><td class="check-column">		<input id="cb-select-5" type="checkbox" name="delete_comments[]" value="5" />
+		<label for="cb-select-5">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/0fb89bf1ce37ddfb4b6924e4dddf70d81b7b44b05001e95b562a559fb85ef61f?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/0fb89bf1ce37ddfb4b6924e4dddf70d81b7b44b05001e95b562a559fb85ef61f?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Form Guest</strong><br /><a href="https://example.test" rel="noopener noreferrer">example.test</a><br /><a href="mailto:&#102;&#111;r&#109;&#103;ues&#116;&#064;ex&#097;m&#112;&#108;&#101;.t&#101;&#115;&#116;">&#102;&#111;r&#109;&#103;ues&#116;&#064;ex&#097;m&#112;&#108;&#101;.t&#101;&#115;&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/0fb89bf1ce37ddfb4b6924e4dddf70d81b7b44b05001e95b562a559fb85ef61f?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/0fb89bf1ce37ddfb4b6924e4dddf70d81b7b44b05001e95b562a559fb85ef61f?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Form Guest</strong><br /><a href="https://example.test" rel="noopener noreferrer">example.test</a><br /><a href="mailto:f&#111;&#114;&#109;&#103;u&#101;st&#064;e&#120;a&#109;pl&#101;&#046;t&#101;st">f&#111;&#114;&#109;&#103;u&#101;st&#064;e&#120;a&#109;pl&#101;&#046;t&#101;st</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>Anonymous form comment after flood window.</p>
+		<div id="inline-5" class="hidden">
+			<textarea class="comment" rows="1" cols="1">Anonymous form comment after flood window.</textarea>
+			<div class="author-email">formguest@example.test</div>
+			<div class="author">Form Guest</div>
+			<div class="author-url">https://example.test</div>
+			<div class="comment_status">0</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=5&#038;_wpnonce=e03efb06ce" data-wp-lists="dim:the-comment-list:comment-5:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=5&#038;_wpnonce=e03efb06ce" data-wp-lists="dim:the-comment-list:comment-5:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="5" data-post-id="9" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="5" data-post-id="9" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=5" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=5&#038;_wpnonce=2c52670f5b" data-wp-lists="delete:the-comment-list:comment-5::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=5&#038;_wpnonce=2c52670f5b" data-wp-lists="delete:the-comment-list:comment-5::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=9&amp;action=edit' class='comments-edit-item-link'>Spec Probe Post</a><a href='http://127.0.0.1:8088/?p=9' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-9"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">3</span><span class="screen-reader-text">3 approved comments</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">1</span><span class="screen-reader-text">1 pending comment</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on">2026/12/31 at 9:08 am</div></td></tr>
+<tr id='comment-4' class='comment byuser comment-author-bpadmin bypostauthor even thread-even depth-1 approved'><td class="check-column">		<input id="cb-select-4" type="checkbox" name="delete_comments[]" value="4" />
+		<label for="cb-select-4">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> bpadmin</strong><br /><a href="http://127.0.0.1:8088" rel="noopener noreferrer">127.0.0.1:8088</a><br /><a href="mailto:&#097;d&#109;&#105;&#110;&#064;ex&#097;m&#112;&#108;&#101;&#046;te&#115;t">&#097;d&#109;&#105;&#110;&#064;ex&#097;m&#112;&#108;&#101;&#046;te&#115;t</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> bpadmin</strong><br /><a href="http://127.0.0.1:8088" rel="noopener noreferrer">127.0.0.1:8088</a><br /><a href="mailto:&#097;dm&#105;&#110;&#064;ex&#097;m&#112;l&#101;&#046;t&#101;s&#116;">&#097;dm&#105;&#110;&#064;ex&#097;m&#112;l&#101;&#046;t&#101;s&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div>In reply to <a href="http://127.0.0.1:8088/?p=9#comment-3">Spec Guest</a>.<p>Reply to held comment.</p>
+		<div id="inline-4" class="hidden">
+			<textarea class="comment" rows="1" cols="1">Reply to held comment.</textarea>
+			<div class="author-email">admin@example.test</div>
+			<div class="author">bpadmin</div>
+			<div class="author-url">http://127.0.0.1:8088</div>
+			<div class="comment_status">1</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=4&#038;_wpnonce=82f4c99d08" data-wp-lists="dim:the-comment-list:comment-4:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=4&#038;_wpnonce=82f4c99d08" data-wp-lists="dim:the-comment-list:comment-4:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="4" data-post-id="9" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="4" data-post-id="9" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=4" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=4&#038;_wpnonce=dfd7ef086c" data-wp-lists="delete:the-comment-list:comment-4::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=4&#038;_wpnonce=dfd7ef086c" data-wp-lists="delete:the-comment-list:comment-4::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=9&amp;action=edit' class='comments-edit-item-link'>Spec Probe Post</a><a href='http://127.0.0.1:8088/?p=9' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-9"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">3</span><span class="screen-reader-text">3 approved comments</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">1</span><span class="screen-reader-text">1 pending comment</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on"><a href="http://127.0.0.1:8088/?p=9#comment-4">2026/12/31 at 9:07 am</a></div></td></tr>
+<tr id='comment-3' class='comment odd alt thread-odd thread-alt depth-1 approved'><td class="check-column">		<input id="cb-select-3" type="checkbox" name="delete_comments[]" value="3" />
+		<label for="cb-select-3">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/d12a49c75e1b4d4a7ad4ef0d6f2e9ed10045bdb774aec60b37fffe780f37abfe?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/d12a49c75e1b4d4a7ad4ef0d6f2e9ed10045bdb774aec60b37fffe780f37abfe?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Spec Guest</strong><br /><a href="mailto:&#103;&#117;&#101;&#115;&#116;&#064;e&#120;a&#109;&#112;&#108;e&#046;test">&#103;&#117;&#101;&#115;&#116;&#064;e&#120;a&#109;&#112;&#108;e&#046;test</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/d12a49c75e1b4d4a7ad4ef0d6f2e9ed10045bdb774aec60b37fffe780f37abfe?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/d12a49c75e1b4d4a7ad4ef0d6f2e9ed10045bdb774aec60b37fffe780f37abfe?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> Spec Guest</strong><br /><a href="mailto:gue&#115;&#116;&#064;&#101;&#120;&#097;mple&#046;t&#101;&#115;t">gue&#115;&#116;&#064;&#101;&#120;&#097;mple&#046;t&#101;&#115;t</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>Held REST comment on probe post.</p>
+		<div id="inline-3" class="hidden">
+			<textarea class="comment" rows="1" cols="1">Held REST comment on probe post.</textarea>
+			<div class="author-email">guest@example.test</div>
+			<div class="author">Spec Guest</div>
+			<div class="author-url"></div>
+			<div class="comment_status">1</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=3&#038;_wpnonce=f7b317aff2" data-wp-lists="dim:the-comment-list:comment-3:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=3&#038;_wpnonce=f7b317aff2" data-wp-lists="dim:the-comment-list:comment-3:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="3" data-post-id="9" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="3" data-post-id="9" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=3" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=3&#038;_wpnonce=979761c3e2" data-wp-lists="delete:the-comment-list:comment-3::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=3&#038;_wpnonce=979761c3e2" data-wp-lists="delete:the-comment-list:comment-3::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=9&amp;action=edit' class='comments-edit-item-link'>Spec Probe Post</a><a href='http://127.0.0.1:8088/?p=9' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-9"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">3</span><span class="screen-reader-text">3 approved comments</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">1</span><span class="screen-reader-text">1 pending comment</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on"><a href="http://127.0.0.1:8088/?p=9#comment-3">2026/12/31 at 9:07 am</a></div></td></tr>
+<tr id='comment-2' class='comment byuser comment-author-bpadmin bypostauthor even thread-even depth-1 approved'><td class="check-column">		<input id="cb-select-2" type="checkbox" name="delete_comments[]" value="2" />
+		<label for="cb-select-2">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> bpadmin</strong><br /><a href="http://127.0.0.1:8088" rel="noopener noreferrer">127.0.0.1:8088</a><br /><a href="mailto:&#097;&#100;m&#105;n&#064;&#101;&#120;&#097;&#109;&#112;l&#101;&#046;&#116;es&#116;">&#097;&#100;m&#105;n&#064;&#101;&#120;&#097;&#109;&#112;l&#101;&#046;&#116;es&#116;</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/a5f52d14c3fc8186621560096e5d59e6244a40efd78c497223a37d64a98103e3?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> bpadmin</strong><br /><a href="http://127.0.0.1:8088" rel="noopener noreferrer">127.0.0.1:8088</a><br /><a href="mailto:&#097;dmin&#064;e&#120;amp&#108;&#101;.&#116;e&#115;t">&#097;dmin&#064;e&#120;amp&#108;&#101;.&#116;e&#115;t</a><br /><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?s=10.89.1.3&#038;mode=detail">10.89.1.3</a></div><p>Admin REST comment on probe post.</p>
+		<div id="inline-2" class="hidden">
+			<textarea class="comment" rows="1" cols="1">Admin REST comment on probe post.</textarea>
+			<div class="author-email">admin@example.test</div>
+			<div class="author">bpadmin</div>
+			<div class="author-url">http://127.0.0.1:8088</div>
+			<div class="comment_status">1</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=2&#038;_wpnonce=4d1229af9a" data-wp-lists="dim:the-comment-list:comment-2:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=2&#038;_wpnonce=4d1229af9a" data-wp-lists="dim:the-comment-list:comment-2:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="2" data-post-id="9" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="2" data-post-id="9" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=2" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=2&#038;_wpnonce=bcb559c462" data-wp-lists="delete:the-comment-list:comment-2::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=2&#038;_wpnonce=bcb559c462" data-wp-lists="delete:the-comment-list:comment-2::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=9&amp;action=edit' class='comments-edit-item-link'>Spec Probe Post</a><a href='http://127.0.0.1:8088/?p=9' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-9"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">3</span><span class="screen-reader-text">3 approved comments</span></a><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=9&#038;comment_status=moderated" class="post-com-count post-com-count-pending"><span class="comment-count-pending" aria-hidden="true">1</span><span class="screen-reader-text">1 pending comment</span></a></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on"><a href="http://127.0.0.1:8088/?p=9#comment-2">2026/12/31 at 9:07 am</a></div></td></tr>
+<tr id='comment-1' class='comment odd alt thread-odd thread-alt depth-1 approved'><td class="check-column">		<input id="cb-select-1" type="checkbox" name="delete_comments[]" value="1" />
+		<label for="cb-select-1">
+			<span class="screen-reader-text">
+			Select comment			</span>
+		</label>
+			</td><td class='author column-author' data-colname="Author"><strong><img alt='' src='https://secure.gravatar.com/avatar/8e1606e6fba450a9362af43874c1b2dfad34c782e33d0a51e1b46c18a2a567dd?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/8e1606e6fba450a9362af43874c1b2dfad34c782e33d0a51e1b46c18a2a567dd?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> A WordPress Commenter</strong><br /><a href="https://wordpress.org/" rel="noopener noreferrer">wordpress.org</a><br /><a href="mailto:w&#097;puu&#064;wo&#114;&#100;pre&#115;s.&#101;xa&#109;&#112;l&#101;">w&#097;puu&#064;wo&#114;&#100;pre&#115;s.&#101;xa&#109;&#112;l&#101;</a><br /></td><th class='comment column-comment has-row-actions column-primary' data-colname="Comment" scope="row"><div class="comment-author"><strong><img alt='' src='https://secure.gravatar.com/avatar/8e1606e6fba450a9362af43874c1b2dfad34c782e33d0a51e1b46c18a2a567dd?s=32&#038;d=mm&#038;r=g' srcset='https://secure.gravatar.com/avatar/8e1606e6fba450a9362af43874c1b2dfad34c782e33d0a51e1b46c18a2a567dd?s=64&#038;d=mm&#038;r=g 2x' class='avatar avatar-32 photo' height='32' width='32' loading='lazy' decoding='async'/> A WordPress Commenter</strong><br /><a href="https://wordpress.org/" rel="noopener noreferrer">wordpress.org</a><br /><a href="mailto:&#119;apuu&#064;wordpr&#101;&#115;&#115;&#046;&#101;&#120;a&#109;&#112;&#108;&#101;">&#119;apuu&#064;wordpr&#101;&#115;&#115;&#046;&#101;&#120;a&#109;&#112;&#108;&#101;</a><br /></div><p>Hi, this is a comment.<br />
+To get started with moderating, editing, and deleting comments, please visit the Comments screen in the dashboard.<br />
+Commenter avatars come from <a href="https://gravatar.com/">Gravatar</a>.</p>
+		<div id="inline-1" class="hidden">
+			<textarea class="comment" rows="1" cols="1">Hi, this is a comment.
+To get started with moderating, editing, and deleting comments, please visit the Comments screen in the dashboard.
+Commenter avatars come from &lt;a href=&quot;https://gravatar.com/&quot;&gt;Gravatar&lt;/a&gt;.</textarea>
+			<div class="author-email">wapuu@wordpress.example</div>
+			<div class="author">A WordPress Commenter</div>
+			<div class="author-url">https://wordpress.org/</div>
+			<div class="comment_status">1</div>
+		</div>
+			<div class="row-actions"><span class='approve'><a href="comment.php?action=approvecomment&#038;c=1&#038;_wpnonce=33ac224485" data-wp-lists="dim:the-comment-list:comment-1:unapproved:e7e7d3:e7e7d3:new=approved" class="vim-a aria-button-if-js" aria-label="Approve this comment">Approve</a></span><span class='unapprove'><a href="comment.php?action=unapprovecomment&#038;c=1&#038;_wpnonce=33ac224485" data-wp-lists="dim:the-comment-list:comment-1:unapproved:e7e7d3:e7e7d3:new=unapproved" class="vim-u aria-button-if-js" aria-label="Unapprove this comment">Unapprove</a></span><span class='reply hide-if-no-js'> | <button type="button" data-comment-id="1" data-post-id="1" data-action="replyto" class="vim-r comment-inline button-link" aria-expanded="false" aria-label="Reply to this comment">Reply</button></span><span class='quickedit hide-if-no-js'> | <button type="button" data-comment-id="1" data-post-id="1" data-action="edit" class="vim-q comment-inline button-link" aria-expanded="false" aria-label="Quick edit this comment inline">Quick&nbsp;Edit</button></span><span class='edit'> | <a href="comment.php?action=editcomment&amp;c=1" aria-label="Edit this comment">Edit</a></span><span class='spam'> | <a href="comment.php?action=spamcomment&#038;c=1&#038;_wpnonce=2ccc7141e2" data-wp-lists="delete:the-comment-list:comment-1::spam=1" class="vim-s vim-destructive aria-button-if-js" aria-label="Mark this comment as spam">Spam</a></span><span class='trash'> | <a href="comment.php?action=trashcomment&#038;c=1&#038;_wpnonce=2ccc7141e2" data-wp-lists="delete:the-comment-list:comment-1::trash=1" class="delete vim-d vim-destructive aria-button-if-js" aria-label="Move this comment to the Trash">Trash</a></span></div><button type="button" class="toggle-row"><span class="screen-reader-text">Show more details</span></button></th><td class='response column-response' data-colname="In response to"><div class="response-links"><a href='http://127.0.0.1:8088/wp-admin/post.php?post=1&amp;action=edit' class='comments-edit-item-link'>Hello world!</a><a href='http://127.0.0.1:8088/?p=1' class='comments-view-item-link'>View Post</a><span class="post-com-count-wrapper post-com-count-1"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?p=1&#038;comment_status=approved" class="post-com-count post-com-count-approved"><span class="comment-count-approved" aria-hidden="true">1</span><span class="screen-reader-text">1 comment</span></a><span class="post-com-count post-com-count-pending post-com-count-no-pending"><span class="comment-count comment-count-no-pending" aria-hidden="true">0</span><span class="screen-reader-text">No pending comments</span></span></span> </div></td><td class='date column-date' data-colname="Submitted on"><div class="submitted-on"><a href="http://127.0.0.1:8088/?p=1#comment-1">2026/12/31 at 8:58 am</a></div></td></tr>
+	</tbody>
+
+	<tbody id="the-extra-comment-list" data-wp-lists="list:comment" style="display: none;">
+		<tr class="no-items"><td class="colspanchange" colspan="5">No comments found.</td></tr>	</tbody>
+
+	<tfoot>
+	<tr>
+		<td   class='manage-column column-cb check-column'  ><input id="cb-select-all-2" type="checkbox" />
+			<label for="cb-select-all-2"><span class="screen-reader-text">Select All</span></label></td><th scope="col"  class='manage-column column-author sortable desc'   abbr="Author"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?spammed=1&#038;ids=14&#038;orderby=comment_author&#038;order=asc"><span>Author</span><span class="sorting-indicators"><span class="sorting-indicator asc" aria-hidden="true"></span><span class="sorting-indicator desc" aria-hidden="true"></span></span> <span class="screen-reader-text">Sort ascending.</span></a></th><th scope="col"  class='manage-column column-comment column-primary'  >Comment</th><th scope="col"  class='manage-column column-response sortable desc'   abbr="In Response To"><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?spammed=1&#038;ids=14&#038;orderby=comment_post_ID&#038;order=asc"><span>In response to</span><span class="sorting-indicators"><span class="sorting-indicator asc" aria-hidden="true"></span><span class="sorting-indicator desc" aria-hidden="true"></span></span> <span class="screen-reader-text">Sort ascending.</span></a></th><th scope="col"  class='manage-column column-date sortable desc'  ><a href="http://127.0.0.1:8088/wp-admin/edit-comments.php?spammed=1&#038;ids=14&#038;orderby=comment_date&#038;order=asc"><span>Submitted on</span><span class="sorting-indicators"><span class="sorting-indicator asc" aria-hidden="true"></span><span class="sorting-indicator desc" aria-hidden="true"></span></span> <span class="screen-reader-text">Sort ascending.</span></a></th>	</tr>
+	</tfoot>
+
+</table>
+			<div class="tablenav bottom">
+
+				<div class="alignleft actions bulkactions">
+			<label for="bulk-action-selector-bottom" class="screen-reader-text">Select bulk action</label><select name="action2" id="bulk-action-selector-bottom">
+<option value="-1">Bulk actions</option>
+	<option value="unapprove">Unapprove</option>
+	<option value="approve">Approve</option>
+	<option value="spam">Mark as spam</option>
+	<option value="trash">Move to Trash</option>
+</select>
+<input type="submit" name="bulk_action" id="doaction2" class="button action button-compact" value="Apply"  />
+		</div>
+		<div class="alignleft actions"></div><div class='tablenav-pages one-page'><span class="displaying-num">12 items</span>
+<span class='pagination-links'><span class="tablenav-pages-navspan button disabled" aria-hidden="true">&laquo;</span>
+<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&lsaquo;</span>
+<span class="screen-reader-text">Current Page</span><span id="table-paging" class="paging-input"><span class="tablenav-paging-text">1 of <span class='total-pages'>1</span></span></span>
+<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&rsaquo;</span>
+<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&raquo;</span></span></div>
+		<br class="clear" />
+	</div>
+		</form>
+</div>
+
+<div id="ajax-response"></div>
+
+<form method="get">
+	<table style="display:none;"><tbody id="com-reply"><tr id="replyrow" class="inline-edit-row" style="display:none;"><td colspan="5" class="colspanchange">
+	<fieldset class="comment-reply">
+	<legend>
+		<span class="hidden" id="editlegend">Edit Comment</span>
+		<span class="hidden" id="replyhead">Reply to Comment</span>
+		<span class="hidden" id="addhead">Add Comment</span>
+	</legend>
+
+	<div id="replycontainer">
+	<label for="replycontent" class="screen-reader-text">
+		Comment	</label>
+	<div id="wp-replycontent-wrap" class="wp-core-ui wp-editor-wrap html-active"><link rel='stylesheet' id='editor-buttons-css' href='http://127.0.0.1:8088/wp-includes/css/editor.min.css?ver=7.2' media='all' />
+<div id="wp-replycontent-editor-container" class="wp-editor-container"><div id="qt_replycontent_toolbar" class="quicktags-toolbar hide-if-no-js"></div><textarea class="wp-editor-area" rows="20" cols="40" name="replycontent" id="replycontent"></textarea></div>
+</div>
+
+	</div>
+
+	<div id="edithead" style="display:none;">
+		<div class="inside">
+		<label for="author-name">Name</label>
+		<input type="text" name="newcomment_author" size="50" value="" id="author-name" />
+		</div>
+
+		<div class="inside">
+		<label for="author-email">Email</label>
+		<input type="text" name="newcomment_author_email" size="50" class="code" value="" id="author-email" />
+		</div>
+
+		<div class="inside">
+		<label for="author-url">URL</label>
+		<input type="text" id="author-url" name="newcomment_author_url" class="code" size="103" value="" />
+		</div>
+	</div>
+
+	<div id="replysubmit" class="submit">
+		<p class="reply-submit-buttons">
+			<button type="button" class="save button button-primary">
+				<span id="addbtn" style="display: none;">Add Comment</span>
+				<span id="savebtn" style="display: none;">Update Comment</span>
+				<span id="replybtn" style="display: none;">Submit Reply</span>
+			</button>
+			<button type="button" class="cancel button">Cancel</button>
+			<span class="waiting spinner"></span>
+		</p>
+		<div class="notice notice-error notice-alt inline hidden"><p class="error"></p></div>	</div>
+
+	<input type="hidden" name="action" id="action" value="" />
+	<input type="hidden" name="comment_ID" id="comment_ID" value="" />
+	<input type="hidden" name="comment_post_ID" id="comment_post_ID" value="" />
+	<input type="hidden" name="status" id="status" value="" />
+	<input type="hidden" name="position" id="position" value="-1" />
+	<input type="hidden" name="checkbox" id="checkbox" value="1" />
+	<input type="hidden" name="mode" id="mode" value="detail" />
+	<input type="hidden" id="_ajax_nonce-replyto-comment" name="_ajax_nonce-replyto-comment" value="40bd02701a" /><input type="hidden" id="_wp_unfiltered_html_comment" name="_wp_unfiltered_html_comment" value="d7843be5c7" />	</fieldset>
+	</td></tr></tbody></table>
+	</form>
+	<div class="hidden" id="trash-undo-holder">
+	<div class="trash-undo-inside">
+		Comment by <strong></strong> moved to the Trash.		<span class="undo untrash"><a href="#">Undo</a></span>
+	</div>
+</div>
+<div class="hidden" id="spam-undo-holder">
+	<div class="spam-undo-inside">
+		Comment by <strong></strong> marked as spam.		<span class="undo unspam"><a href="#">Undo</a></span>
+	</div>
+</div>
+	
+<div class="clear"></div></div><!-- wpbody-content -->
+<div class="clear"></div></div><!-- wpbody -->
+<div class="clear"></div></div><!-- wpcontent -->
+
+<div id="wpfooter" role="contentinfo">
+		<p id="footer-left" class="alignleft">
+		<span id="footer-thankyou">Thank you for creating with <a href="https://wordpress.org/">WordPress</a>.</span>	</p>
+	<p id="footer-upgrade" class="alignright">
+		Version 7.2	</p>
+	<div class="clear"></div>
+</div>
+<script>
+var list_args = {"class":"WP_Comments_List_Table","screen":{"id":"edit-comments","base":"edit-comments"}};
+</script>
+	<div id="wp-auth-check-wrap" class="hidden">
+	<div id="wp-auth-check-bg"></div>
+	<div id="wp-auth-check">
+	<button type="button" class="wp-auth-check-close button-link"><span class="screen-reader-text">
+		Close dialog	</span></button>
+			<div id="wp-auth-check-form" class="loading" data-src="http://127.0.0.1:8088/wp-login.php?interim-login=1&#038;wp_lang=en_US"></div>
+			<div class="wp-auth-fallback">
+		<p><b class="wp-auth-fallback-expired" tabindex="0">Session expired</b></p>
+		<p><a href="http://127.0.0.1:8088/wp-login.php" target="_blank">Please log in again.</a>
+		The login page will open in a new tab. After logging in you can close it and return to this page.</p>
+	</div>
+	</div>
+	</div>
+	<script id="wp-importmap" type="importmap">
+{"imports":{"@wordpress/video-conversion/worker":"http://127.0.0.1:8088/wp-includes/js/dist/script-modules/video-conversion/worker.min.js?ver=fa777d9ac60940d2e501","@wordpress/vips/worker":"http://127.0.0.1:8088/wp-includes/js/dist/script-modules/vips/worker.min.js?ver=f731e8a2508597df70e0"}}
+</script>
+<script id="hoverIntent-js" src="http://127.0.0.1:8088/wp-includes/js/hoverIntent.min.js?ver=1.10.2"></script>
+<script id="wp-dom-ready-js" src="http://127.0.0.1:8088/wp-includes/js/dist/dom-ready.min.js?ver=3fe927cab37bf38d6a23"></script>
+<script id="wp-hooks-js" src="http://127.0.0.1:8088/wp-includes/js/dist/hooks.min.js?ver=f0f188028580e8dc1255"></script>
+<script id="wp-i18n-js" src="http://127.0.0.1:8088/wp-includes/js/dist/i18n.min.js?ver=1dfe7db3940c23ea9216"></script>
+<script id="wp-i18n-js-after">
+wp.i18n.setLocaleData( { 'text direction\u0004ltr': [ 'ltr' ] } );
+//# sourceURL=wp-i18n-js-after
+</script>
+<script id="wp-a11y-js" src="http://127.0.0.1:8088/wp-includes/js/dist/a11y.min.js?ver=31c6cec5a4ff7aff483d"></script>
+<script id="common-js-extra">
+var bulkActionObserverIds = {"bulk_action":"action","changeit":"new_role"};
+//# sourceURL=common-js-extra
+</script>
+<script id="common-js" src="http://127.0.0.1:8088/wp-admin/js/common.min.js?ver=7.2"></script>
+<script id="hoverintent-js-js" src="http://127.0.0.1:8088/wp-includes/js/hoverintent-js.min.js?ver=2.2.1"></script>
+<script id="admin-bar-js" src="http://127.0.0.1:8088/wp-includes/js/admin-bar.min.js?ver=7.2"></script>
+<script id="wp-ajax-response-js-extra">
+var wpAjax = {"noPerm":"Sorry, you are not allowed to do that.","broken":"An error occurred while processing your request. Please try again later."};
+//# sourceURL=wp-ajax-response-js-extra
+</script>
+<script id="wp-ajax-response-js" src="http://127.0.0.1:8088/wp-includes/js/wp-ajax-response.min.js?ver=7.2"></script>
+<script id="jquery-color-js" src="http://127.0.0.1:8088/wp-includes/js/jquery/jquery.color.min.js?ver=3.0.0"></script>
+<script id="wp-lists-js" src="http://127.0.0.1:8088/wp-includes/js/wp-lists.min.js?ver=7.2"></script>
+<script id="quicktags-js-extra">
+var quicktagsL10n = {"closeAllOpenTags":"Close all open tags","closeTags":"close tags","enterURL":"Enter the URL","enterImageURL":"Enter the URL of the image","enterImageDescription":"Enter a description of the image","textdirection":"text direction","toggleTextdirection":"Switch Editor Text Direction","dfw":"Distraction-free writing mode","strong":"Bold","strongClose":"Close bold tag","em":"Italic","emClose":"Close italic tag","link":"Insert link","blockquote":"Blockquote","blockquoteClose":"Close blockquote tag","del":"Deleted text (strikethrough)","delClose":"Close deleted text tag","ins":"Inserted text","insClose":"Close inserted text tag","image":"Insert image","ul":"Bulleted list","ulClose":"Close bulleted list tag","ol":"Numbered list","olClose":"Close numbered list tag","li":"List item","liClose":"Close list item tag","code":"Code","codeClose":"Close code tag","more":"Insert Read More tag"};
+//# sourceURL=quicktags-js-extra
+</script>
+<script id="quicktags-js" src="http://127.0.0.1:8088/wp-includes/js/quicktags.min.js?ver=7.2"></script>
+<script id="jquery-query-js" src="http://127.0.0.1:8088/wp-includes/js/jquery/jquery.query.js?ver=2.2.3"></script>
+<script id="admin-comments-js-extra">
+var adminCommentsSettings = {"hotkeys_highlight_first":"","hotkeys_highlight_last":""};
+//# sourceURL=admin-comments-js-extra
+</script>
+<script id="admin-comments-js" src="http://127.0.0.1:8088/wp-admin/js/edit-comments.min.js?ver=7.2"></script>
+<script id="svg-painter-js" src="http://127.0.0.1:8088/wp-admin/js/svg-painter.js?ver=7.2"></script>
+<script id="heartbeat-js-extra">
+var heartbeatSettings = {"nonce":"21904a7caa"};
+//# sourceURL=heartbeat-js-extra
+</script>
+<script id="heartbeat-js" src="http://127.0.0.1:8088/wp-includes/js/heartbeat.min.js?ver=7.2"></script>
+<script id="wp-auth-check-js" src="http://127.0.0.1:8088/wp-includes/js/wp-auth-check.min.js?ver=7.2"></script>
+<script id="react-js" src="http://127.0.0.1:8088/wp-includes/js/dist/vendor/react.min.js?ver=18.3.1.1"></script>
+<script id="react-dom-js" src="http://127.0.0.1:8088/wp-includes/js/dist/vendor/react-dom.min.js?ver=18.3.1.1"></script>
+<script id="react-jsx-runtime-js" src="http://127.0.0.1:8088/wp-includes/js/dist/vendor/react-jsx-runtime.min.js?ver=18.3.1"></script>
+<script id="wp-deprecated-js" src="http://127.0.0.1:8088/wp-includes/js/dist/deprecated.min.js?ver=fe587bac92b7d0ef760e"></script>
+<script id="wp-dom-js" src="http://127.0.0.1:8088/wp-includes/js/dist/dom.min.js?ver=7d3dc66e67257499cfc2"></script>
+<script id="wp-escape-html-js" src="http://127.0.0.1:8088/wp-includes/js/dist/escape-html.min.js?ver=87ebe53e97bba59805a5"></script>
+<script id="wp-element-js" src="http://127.0.0.1:8088/wp-includes/js/dist/element.min.js?ver=5a4b1aa0e42aad8ef7db"></script>
+<script id="wp-is-shallow-equal-js" src="http://127.0.0.1:8088/wp-includes/js/dist/is-shallow-equal.min.js?ver=7ad271045c1fe60f5496"></script>
+<script id="wp-keycodes-js" src="http://127.0.0.1:8088/wp-includes/js/dist/keycodes.min.js?ver=73137a5f59fa0d89f095"></script>
+<script id="wp-priority-queue-js" src="http://127.0.0.1:8088/wp-includes/js/dist/priority-queue.min.js?ver=6c0aa59b65d55dfd509b"></script>
+<script id="wp-private-apis-js" src="http://127.0.0.1:8088/wp-includes/js/dist/private-apis.min.js?ver=0286c29a68e664667316"></script>
+<script id="wp-undo-manager-js" src="http://127.0.0.1:8088/wp-includes/js/dist/undo-manager.min.js?ver=4554fce6276d8910a4ae"></script>
+<script id="wp-compose-js" src="http://127.0.0.1:8088/wp-includes/js/dist/compose.min.js?ver=2c882cef80a075bd7c3d"></script>
+<script id="moment-js" src="http://127.0.0.1:8088/wp-includes/js/dist/vendor/moment.min.js?ver=2.31.0"></script>
+<script id="moment-js-after">
+moment.updateLocale( 'en_US', {"months":["January","February","March","April","May","June","July","August","September","October","November","December"],"monthsShort":["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],"weekdays":["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"],"weekdaysShort":["Sun","Mon","Tue","Wed","Thu","Fri","Sat"],"week":{"dow":1},"longDateFormat":{"LT":"g:i a","LTS":null,"L":null,"LL":"F j, Y","LLL":"F j, Y g:i a","LLLL":null}} );
+//# sourceURL=moment-js-after
+</script>
+<script id="wp-date-js" src="http://127.0.0.1:8088/wp-includes/js/dist/date.min.js?ver=af0f72250d99230696c5"></script>
+<script id="wp-date-js-after">
+wp.date.setSettings( {"l10n":{"locale":"en_US","months":["January","February","March","April","May","June","July","August","September","October","November","December"],"monthsShort":["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],"weekdays":["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"],"weekdaysShort":["Sun","Mon","Tue","Wed","Thu","Fri","Sat"],"meridiem":{"am":"am","pm":"pm","AM":"AM","PM":"PM"},"relative":{"future":"%s from now","past":"%s ago","s":"a second","ss":"%d seconds","m":"a minute","mm":"%d minutes","h":"an hour","hh":"%d hours","d":"a day","dd":"%d days","M":"a month","MM":"%d months","y":"a year","yy":"%d years"},"startOfWeek":1},"formats":{"time":"g:i a","date":"F j, Y","datetime":"F j, Y g:i a","datetimeAbbreviated":"M j, Y g:i a"},"timezone":{"offset":0,"offsetFormatted":"0","string":"","abbr":""}} );
+//# sourceURL=wp-date-js-after
+</script>
+<script id="wp-html-entities-js" src="http://127.0.0.1:8088/wp-includes/js/dist/html-entities.min.js?ver=a976ff3a0f00bc2999a3"></script>
+<script id="wp-primitives-js" src="http://127.0.0.1:8088/wp-includes/js/dist/primitives.min.js?ver=44cc5a35c7b9fe07a838"></script>
+<script id="wp-redux-routine-js" src="http://127.0.0.1:8088/wp-includes/js/dist/redux-routine.min.js?ver=acca2b4857d83ad1790e"></script>
+<script id="wp-data-js" src="http://127.0.0.1:8088/wp-includes/js/dist/data.min.js?ver=005f6e82abe15d14167c"></script>
+<script id="wp-data-js-after">
+( function() {
+	var userId = 1;
+	var storageKey = "WP_DATA_USER_" + userId;
+	wp.data
+		.use( wp.data.plugins.persistence, { storageKey: storageKey } );
+} )();
+//# sourceURL=wp-data-js-after
+</script>
+<script id="wp-rich-text-js" src="http://127.0.0.1:8088/wp-includes/js/dist/rich-text.min.js?ver=5510dd3aa4c6acb55215"></script>
+<script id="wp-theme-js" src="http://127.0.0.1:8088/wp-includes/js/dist/theme.min.js?ver=6751c71c2384cbf4a16c"></script>
+<script id="wp-warning-js" src="http://127.0.0.1:8088/wp-includes/js/dist/warning.min.js?ver=a0978839debc564a6608"></script>
+<script id="wp-components-js" src="http://127.0.0.1:8088/wp-includes/js/dist/components.min.js?ver=a7540af5f396aac493e5"></script>
+<script id="wp-keyboard-shortcuts-js" src="http://127.0.0.1:8088/wp-includes/js/dist/keyboard-shortcuts.min.js?ver=2871b9b36c2a9aef74c4"></script>
+<script id="wp-url-js" src="http://127.0.0.1:8088/wp-includes/js/dist/url.min.js?ver=3533885da07b0c3f7107"></script>
+<script id="wp-api-fetch-js" src="http://127.0.0.1:8088/wp-includes/js/dist/api-fetch.min.js?ver=6cf932e67c46d9f2e92d"></script>
+<script id="wp-api-fetch-js-after">
+wp.apiFetch.use( wp.apiFetch.createRootURLMiddleware( "http://127.0.0.1:8088/index.php?rest_route=/" ) );
+wp.apiFetch.nonceMiddleware = wp.apiFetch.createNonceMiddleware( "57a2b7db6d" );
+wp.apiFetch.use( wp.apiFetch.nonceMiddleware );
+wp.apiFetch.use( wp.apiFetch.mediaUploadMiddleware );
+wp.apiFetch.nonceEndpoint = "http://127.0.0.1:8088/wp-admin/admin-ajax.php?action=rest-nonce";
+//# sourceURL=wp-api-fetch-js-after
+</script>
+<script id="wp-preferences-persistence-js" src="http://127.0.0.1:8088/wp-includes/js/dist/preferences-persistence.min.js?ver=63049460a74cb385aa0a"></script>
+<script id="wp-preferences-js" src="http://127.0.0.1:8088/wp-includes/js/dist/preferences.min.js?ver=1920d4b75ba0702395ac"></script>
+<script id="wp-preferences-js-after">
+( function() {
+				var serverData = {"core":{"isComplementaryAreaVisible":true},"_modified":"2026-12-31T09:03:19.919Z","core/edit-post":{"welcomeGuide":false}};
+				var userId = "1";
+				var persistenceLayer = wp.preferencesPersistence.__unstableCreatePersistenceLayer( serverData, userId );
+				var preferencesStore = wp.preferences.store;
+				wp.data.dispatch( preferencesStore ).setPersistenceLayer( persistenceLayer );
+			} ) ();
+//# sourceURL=wp-preferences-js-after
+</script>
+<script id="wp-commands-js" src="http://127.0.0.1:8088/wp-includes/js/dist/commands.min.js?ver=bfadfc4e96de15d6f689"></script>
+<script id="wp-blob-js" src="http://127.0.0.1:8088/wp-includes/js/dist/blob.min.js?ver=c7582a735ddd2edc9731"></script>
+<script id="wp-block-serialization-default-parser-js" src="http://127.0.0.1:8088/wp-includes/js/dist/block-serialization-default-parser.min.js?ver=a0e2ba375c6aaa78a363"></script>
+<script id="wp-autop-js" src="http://127.0.0.1:8088/wp-includes/js/dist/autop.min.js?ver=79bd31ed7de4b0a8ebad"></script>
+<script id="wp-shortcode-js" src="http://127.0.0.1:8088/wp-includes/js/dist/shortcode.min.js?ver=f6273476300cc5fad4cd"></script>
+<script id="wp-blocks-js" src="http://127.0.0.1:8088/wp-includes/js/dist/blocks.min.js?ver=55dc3c9eb46b7387460a"></script>
+<script id="wp-notices-js" src="http://127.0.0.1:8088/wp-includes/js/dist/notices.min.js?ver=c4f2f330a4bec78fda71"></script>
+<script id="wp-style-engine-js" src="http://127.0.0.1:8088/wp-includes/js/dist/style-engine.min.js?ver=6500509f32193fe14392"></script>
+<script id="wp-token-list-js" src="http://127.0.0.1:8088/wp-includes/js/dist/token-list.min.js?ver=e86ab419d8302d57822c"></script>
+<script id="wp-upload-media-js" src="http://127.0.0.1:8088/wp-includes/js/dist/upload-media.min.js?ver=f0c2fbb0e9aa6943e40c"></script>
+<script id="wp-block-editor-js" src="http://127.0.0.1:8088/wp-includes/js/dist/block-editor.min.js?ver=c6b6c0b1f8b4b5c4748c"></script>
+<script id="wp-core-data-js" src="http://127.0.0.1:8088/wp-includes/js/dist/core-data.min.js?ver=26d8066a55a711f6eed8"></script>
+<script id="wp-router-js" src="http://127.0.0.1:8088/wp-includes/js/dist/router.min.js?ver=dda75cd9ff9d7e0eb19f"></script>
+<script id="wp-core-commands-js" src="http://127.0.0.1:8088/wp-includes/js/dist/core-commands.min.js?ver=35c126f444691289a155"></script>
+<script id="wp-core-commands-js-after">
+wp.coreCommands.initializeCommandPalette( {"is_network_admin":false,"menu_commands":[{"label":"Dashboard","url":"index.php","name":"index.php"},{"label":"Dashboard \u003E Home","url":"index.php","name":"index.php-index.php"},{"label":"Dashboard \u003E Updates","url":"update-core.php","name":"index.php-update-core.php"},{"label":"Posts","url":"edit.php","name":"edit.php"},{"label":"Posts \u003E All Posts","url":"edit.php","name":"edit.php-edit.php"},{"label":"Posts \u003E Add Post","url":"post-new.php","name":"edit.php-post-new.php"},{"label":"Posts \u003E Categories","url":"edit-tags.php?taxonomy=category","name":"edit.php-edit-tags.php?taxonomy=category"},{"label":"Posts \u003E Tags","url":"edit-tags.php?taxonomy=post_tag","name":"edit.php-edit-tags.php?taxonomy=post_tag"},{"label":"Media","url":"upload.php","name":"upload.php"},{"label":"Media \u003E Library","url":"upload.php","name":"upload.php-upload.php"},{"label":"Media \u003E Add Media File","url":"media-new.php","name":"upload.php-media-new.php"},{"label":"Pages","url":"edit.php?post_type=page","name":"edit.php?post_type=page"},{"label":"Pages \u003E All Pages","url":"edit.php?post_type=page","name":"edit.php?post_type=page-edit.php?post_type=page"},{"label":"Pages \u003E Add Page","url":"post-new.php?post_type=page","name":"edit.php?post_type=page-post-new.php?post_type=page"},{"label":"Comments","url":"edit-comments.php","name":"edit-comments.php"},{"label":"Appearance","url":"themes.php","name":"themes.php"},{"label":"Appearance \u003E Themes","url":"themes.php","name":"themes.php-themes.php"},{"label":"Appearance \u003E Add Theme","url":"theme-install.php","name":"themes.php-theme-install.php"},{"label":"Appearance \u003E Editor","url":"site-editor.php","name":"themes.php-site-editor.php"},{"label":"Appearance \u003E Fonts","url":"font-library.php","name":"themes.php-font-library.php"},{"label":"Plugins","url":"plugins.php","name":"plugins.php"},{"label":"Plugins \u003E Installed Plugins","url":"plugins.php","name":"plugins.php-plugins.php"},{"label":"Plugins \u003E Add Plugin","url":"plugin-install.php","name":"plugins.php-plugin-install.php"},{"label":"Users","url":"users.php","name":"users.php"},{"label":"Users \u003E All Users","url":"users.php","name":"users.php-users.php"},{"label":"Users \u003E Add User","url":"user-new.php","name":"users.php-user-new.php"},{"label":"Users \u003E Profile","url":"profile.php","name":"users.php-profile.php"},{"label":"Tools","url":"tools.php","name":"tools.php"},{"label":"Tools \u003E Available Tools","url":"tools.php","name":"tools.php-tools.php"},{"label":"Tools \u003E Import","url":"import.php","name":"tools.php-import.php"},{"label":"Tools \u003E Export","url":"export.php","name":"tools.php-export.php"},{"label":"Tools \u003E Site Health","url":"site-health.php","name":"tools.php-site-health.php"},{"label":"Tools \u003E Export Personal Data","url":"export-personal-data.php","name":"tools.php-export-personal-data.php"},{"label":"Tools \u003E Erase Personal Data","url":"erase-personal-data.php","name":"tools.php-erase-personal-data.php"},{"label":"Tools \u003E Theme File Editor","url":"theme-editor.php","name":"tools.php-theme-editor.php"},{"label":"Tools \u003E Plugin File Editor","url":"plugin-editor.php","name":"tools.php-plugin-editor.php"},{"label":"Settings","url":"options-general.php","name":"options-general.php"},{"label":"Settings \u003E General","url":"options-general.php","name":"options-general.php-options-general.php"},{"label":"Settings \u003E Connectors","url":"options-connectors.php","name":"options-general.php-options-connectors.php"},{"label":"Settings \u003E Writing","url":"options-writing.php","name":"options-general.php-options-writing.php"},{"label":"Settings \u003E Reading","url":"options-reading.php","name":"options-general.php-options-reading.php"},{"label":"Settings \u003E Discussion","url":"options-discussion.php","name":"options-general.php-options-discussion.php"},{"label":"Settings \u003E Media","url":"options-media.php","name":"options-general.php-options-media.php"},{"label":"Settings \u003E Permalinks","url":"options-permalink.php","name":"options-general.php-options-permalink.php"},{"label":"Settings \u003E Privacy","url":"options-privacy.php","name":"options-general.php-options-privacy.php"}]} );
+//# sourceURL=wp-core-commands-js-after
+</script>
+<script id="wplink-js-extra">
+var wpLinkL10n = {"title":"Insert/edit link","update":"Update","save":"Add Link","noTitle":"(no title)","noMatchesFound":"No results found.","linkSelected":"Link selected.","linkInserted":"Link inserted.","minInputLength":"3"};
+//# sourceURL=wplink-js-extra
+</script>
+<script id="wplink-js" src="http://127.0.0.1:8088/wp-includes/js/wplink.min.js?ver=7.2"></script>
+<script id="jquery-ui-core-js-before">
+jQuery.uiBackCompat = true;
+//# sourceURL=jquery-ui-core-js-before
+</script>
+<script id="jquery-ui-core-js" src="http://127.0.0.1:8088/wp-includes/js/jquery/ui/core.min.js?ver=1.14.2"></script>
+<script id="jquery-ui-menu-js" src="http://127.0.0.1:8088/wp-includes/js/jquery/ui/menu.min.js?ver=1.14.2"></script>
+<script id="jquery-ui-autocomplete-js" src="http://127.0.0.1:8088/wp-includes/js/jquery/ui/autocomplete.min.js?ver=1.14.2"></script>
+<script id="wp-emoji-settings" type="application/json">
+{"baseUrl":"https://s.w.org/images/core/emoji/17.0.2/72x72/","ext":".png","svgUrl":"https://s.w.org/images/core/emoji/17.0.2/svg/","svgExt":".svg","source":{"concatemoji":"http://127.0.0.1:8088/wp-includes/js/wp-emoji-release.min.js?ver=7.2"}}
+</script>
+<script type="module">
+/*! This file is auto-generated */
+var e="script#wp-emoji-settings",t=document.querySelector(e);if(!(t instanceof HTMLScriptElement))throw new Error("Element missing: "+e);const o=JSON.parse(t.text),s=(window._wpemojiSettings=o,"wpEmojiSettingsSupports"),i=["flag","emoji"];function c(e){try{var t={supportTests:e,timestamp:(new Date).valueOf()};sessionStorage.setItem(s,JSON.stringify(t))}catch(e){}}function p(e,t,n){e.clearRect(0,0,e.canvas.width,e.canvas.height),e.fillText(t,0,0);t=new Uint32Array(e.getImageData(0,0,e.canvas.width,e.canvas.height).data);e.clearRect(0,0,e.canvas.width,e.canvas.height),e.fillText(n,0,0);const r=new Uint32Array(e.getImageData(0,0,e.canvas.width,e.canvas.height).data);return t.every((e,t)=>e===r[t])}function f(e,t){e.clearRect(0,0,e.canvas.width,e.canvas.height),e.fillText(t,0,0);var n=e.getImageData(16,16,1,1);for(let e=0;e<n.data.length;e++)if(0!==n.data[e])return!1;return!0}function u(e,t,n,r){switch(t){case"flag":return n(e,"\ud83c\udff3\ufe0f\u200d\u26a7\ufe0f","\ud83c\udff3\ufe0f\u200b\u26a7\ufe0f")?!1:!n(e,"\ud83c\udde8\ud83c\uddf6","\ud83c\udde8\u200b\ud83c\uddf6")&&!n(e,"\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f","\ud83c\udff4\u200b\udb40\udc67\u200b\udb40\udc62\u200b\udb40\udc65\u200b\udb40\udc6e\u200b\udb40\udc67\u200b\udb40\udc7f");case"emoji":return!r(e,"\ud83e\udec8")}}function l(e,t,n,r){let a;if(!(a=("undefined"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope?new OffscreenCanvas(300,150):document.createElement("canvas")).getContext("2d",{willReadFrequently:!0})))throw new Error("Unable to obtain a 2D context for the emoji support tests.");a.textBaseline="top",a.font="600 32px Arial";const o={};return e.forEach(e=>{o[e]=t(a,e,n,r)}),o}function g(e){var t=document.createElement("script");t.src=e,t.defer=!0,document.head.appendChild(t)}o.supports={everything:!0,everythingExceptFlag:!0},new Promise(t=>{var e=function(){try{var e=sessionStorage.getItem(s);if(null===e)return null;var t=JSON.parse(e);if("object"==typeof t&&"number"==typeof t.timestamp&&(new Date).valueOf()<t.timestamp+604800&&"object"==typeof t.supportTests)return t.supportTests}catch(e){}return null}();if(e)t(e);else{if("undefined"!=typeof Worker&&"undefined"!=typeof OffscreenCanvas&&"undefined"!=typeof URL&&"function"==typeof URL.createObjectURL&&"undefined"!=typeof Blob)try{var n="postMessage("+l.toString()+"("+[JSON.stringify(i),u.toString(),p.toString(),f.toString()].join(",")+"));",r=new Blob([n],{type:"text/javascript"});const a=new Worker(URL.createObjectURL(r),{name:"wpTestEmojiSupports"});return void(a.onmessage=e=>{c(e.data),a.terminate(),t(e.data)})}catch(e){}e=l(i,u,p,f);c(e),t(e)}}).then(e=>{for(const a in e){var t=a,n=e[t];o.supports[t]=n,o.supports.everything=o.supports.everything&&n,"flag"!==t&&(o.supports.everythingExceptFlag=o.supports.everythingExceptFlag&&n)}var r;o.supports.everythingExceptFlag=o.supports.everythingExceptFlag&&!o.supports.flag,o.supports.everything||((r=o.source||{}).concatemoji?g(r.concatemoji):r.wpemoji&&r.twemoji&&(g(r.twemoji),g(r.wpemoji)))});
+//# sourceURL=http://127.0.0.1:8088/wp-includes/js/wp-emoji-loader.min.js
+</script>
+
+		<script>
+		tinyMCEPreInit = {
+			baseURL: "http://127.0.0.1:8088/wp-includes/js/tinymce",
+			suffix: ".min",
+						mceInit: {},
+			qtInit: {'replycontent':{id:"replycontent",buttons:"strong,em,link,block,del,ins,img,ul,ol,li,code,close"}},
+			ref: {plugins:"",theme:"modern",language:""},
+			load_ext: function(url,lang){var sl=tinymce.ScriptLoader;sl.markDone(url+'/langs/'+lang+'.js');sl.markDone(url+'/langs/'+lang+'_dlg.js');}
+		};
+		</script>
+				<script>
+		
+		( function() {
+			var initialized = [];
+			var initialize  = function() {
+				var init, id, inPostbox, $wrap;
+				var readyState = document.readyState;
+
+				if ( readyState !== 'complete' && readyState !== 'interactive' ) {
+					return;
+				}
+
+				for ( id in tinyMCEPreInit.mceInit ) {
+					if ( initialized.indexOf( id ) > -1 ) {
+						continue;
+					}
+
+					init      = tinyMCEPreInit.mceInit[id];
+					$wrap     = tinymce.$( '#wp-' + id + '-wrap' );
+					inPostbox = $wrap.parents( '.postbox' ).length > 0;
+
+					if (
+						! init.wp_skip_init &&
+						( $wrap.hasClass( 'tmce-active' ) || ! tinyMCEPreInit.qtInit.hasOwnProperty( id ) ) &&
+						( readyState === 'complete' || ( ! inPostbox && readyState === 'interactive' ) )
+					) {
+						tinymce.init( init );
+						initialized.push( id );
+
+						if ( ! window.wpActiveEditor ) {
+							window.wpActiveEditor = id;
+						}
+					}
+				}
+			}
+
+			if ( typeof tinymce !== 'undefined' ) {
+				if ( tinymce.Env.ie && tinymce.Env.ie < 11 ) {
+					tinymce.$( '.wp-editor-wrap ' ).removeClass( 'tmce-active' ).addClass( 'html-active' );
+				} else {
+					if ( document.readyState === 'complete' ) {
+						initialize();
+					} else {
+						document.addEventListener( 'readystatechange', initialize );
+					}
+				}
+			}
+
+			if ( typeof quicktags !== 'undefined' ) {
+				for ( id in tinyMCEPreInit.qtInit ) {
+					quicktags( tinyMCEPreInit.qtInit[id] );
+
+					if ( ! window.wpActiveEditor ) {
+						window.wpActiveEditor = id;
+					}
+				}
+			}
+		}());
+		</script>
+				<div id="wp-link-backdrop" style="display: none"></div>
+		<div id="wp-link-wrap" class="wp-core-ui" style="display: none" role="dialog" aria-modal="true" aria-labelledby="link-modal-title">
+		<form id="wp-link" tabindex="-1">
+		<input type="hidden" id="_ajax_linking_nonce" name="_ajax_linking_nonce" value="bcc83b2e93" />		<h1 id="link-modal-title">Insert/edit link</h1>
+		<button type="button" id="wp-link-close"><span class="screen-reader-text">
+			Close		</span></button>
+		<div id="link-selector">
+			<div id="link-options">
+				<p class="howto" id="wplink-enter-url">Enter the destination URL</p>
+				<div>
+					<label><span>URL</span>
+					<input id="wp-link-url" type="text" aria-describedby="wplink-enter-url" /></label>
+				</div>
+				<div class="wp-link-text-field">
+					<label><span>Link Text</span>
+					<input id="wp-link-text" type="text" /></label>
+				</div>
+				<div class="link-target">
+					<label><span></span>
+					<input type="checkbox" id="wp-link-target" /> Open link in a new tab</label>
+				</div>
+			</div>
+			<p class="howto" id="wplink-link-existing-content">Or link to existing content</p>
+			<div id="search-panel">
+				<div class="link-search-wrapper">
+					<label>
+						<span class="search-label">Search</span>
+						<input type="search" id="wp-link-search" class="link-search-field" autocomplete="off" aria-describedby="wplink-link-existing-content" />
+						<span class="spinner"></span>
+					</label>
+				</div>
+				<div id="search-results" class="query-results" tabindex="0">
+					<ul></ul>
+					<div class="river-waiting">
+						<span class="spinner"></span>
+					</div>
+				</div>
+				<div id="most-recent-results" class="query-results" tabindex="0">
+					<div class="query-notice" id="query-notice-message">
+						<em class="query-notice-default">No search term specified. Showing recent items.</em>
+						<em class="query-notice-hint screen-reader-text">
+							Search or use up and down arrow keys to select an item.						</em>
+					</div>
+					<ul></ul>
+					<div class="river-waiting">
+						<span class="spinner"></span>
+					</div>
+				</div>
+			</div>
+		</div>
+		<div class="submitbox">
+			<div id="wp-link-cancel">
+				<button type="button" class="button">Cancel</button>
+			</div>
+			<div id="wp-link-update">
+				<input type="submit" value="Add Link" class="button button-primary" id="wp-link-submit" name="wp-link-submit">
+			</div>
+		</div>
+		</form>
+		</div>
+		
+<div class="clear"></div></div><!-- wpwrap -->
+<script>
+if ( typeof wpOnload === 'function' ) {
+	wpOnload();
+}
+</script>
+</body>
+</html>

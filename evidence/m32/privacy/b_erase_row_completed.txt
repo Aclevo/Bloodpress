@@ -1,0 +1,15 @@
+{
+  "status_label": "Completed 1 second ago",
+  "next_steps": "Remove request",
+  "nonces": [
+    "bca40199ea"
+  ],
+  "exporters_count": [],
+  "erasers_count": [
+    "1"
+  ],
+  "links": [
+    "http://127.0.0.1:8088/wp-admin/erase-personal-data.php?action=delete&request_id%5B0%5D=32&_wpnonce=b0c0d71eb7"
+  ],
+  "text": "Select m32erase1798770525@example.test m32erase1798770525@example.test Force erase personal data Erasing data... Erasure completed. Force erasure has failed. Retry Show more details Show more details Completed 1 second ago 2 seconds ago Remove request"
+}

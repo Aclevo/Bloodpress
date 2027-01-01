@@ -1,0 +1,2 @@
+GET /wp-login.php?action=confirmaction&request_id=32&confirm_key=1XzhVYuJo4hd1n6DVDqD -> 200
+body: User action confirmed. &lsaquo; Bloodpress Lab &#8212; WordPress User action confirmed. Powered by WordPress Thanks for confirming your erasure request. The site administrator has been notified. You will receive an email confirmation when they erase your data. &larr; Go to Bloodpress Lab

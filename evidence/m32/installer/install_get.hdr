@@ -1,0 +1,2 @@
+GET /wp-admin/install.php -> 200
+Location: None

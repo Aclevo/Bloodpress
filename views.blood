@@ -637,6 +637,8 @@ priv fn render_login_ex(
         "<div class=\"notice notice-error\" role=\"alert\"><p>${esc(error)}${lost}</p></div>"
     } else if notice == "Registration complete. Please check your email." {
         "<div class=\"notice notice-info message\" id=\"login-message\"><p>Registration complete. Please check your email, then visit the <a href=\"/wp-login.php\">login page</a>.</p></div>"
+    } else if notice == "Check your email for the confirmation link." {
+        "<div class=\"notice notice-info message\" id=\"login-message\"><p>Check your email for the confirmation link, then visit the <a href=\"/wp-login.php\">login page</a> .</p></div>"
     } else if notice.len() > 0u64 {
         "<div class=\"notice notice-info\"><p>${esc(notice)}</p></div>"
     } else {
@@ -2205,7 +2207,7 @@ pub fn render_install_language() -> str {
 
 priv fn render_install_details(language: str, title: str, user_name: str, email: str, error: str) -> str {
     let err_html = if error.len() > 0u64 {
-        "<div class=\"notice\"><p>${esc(error)}</p></div>"
+        "<p class=\"message\">${esc(error)}</p>"
     } else { "" }
     let lang = if language.len() > 0u64 { language.clone() } else { "en_US" }
     let content = """
@@ -2233,12 +2235,12 @@ priv fn render_install_details(language: str, title: str, user_name: str, email:
     installer_shell("Bloodpress › Installation", content)
 }
 
-pub fn render_install_success(site_title: str, username: str, generated: bool) -> str {
+pub fn render_install_success(site_title: str, username: str, generated: bool, password: str) -> str {
     let _ = site_title
-    let pw_line = if generated {
-        "Your password was auto-generated."
+    let pw_html = if generated {
+        "<code>${esc(password)}</code><br />\n<p><strong><em>Note that password</em></strong> carefully! It is a <em>random</em> password that was generated just for you.</p>"
     } else {
-        "Your chosen password."
+        "<p><em>Your chosen password.</em></p>"
     }
     let content = """
     <h1>Success!</h1>
@@ -2246,7 +2248,7 @@ pub fn render_install_success(site_title: str, username: str, generated: bool) -
       <p>Bloodpress has been installed. Thank you, and enjoy!</p>
       <table class="form-table install-success">
         <tr><th>Username</th><td>${esc(username)}</td></tr>
-        <tr><th>Password</th><td><p><em>${esc(pw_line)}</em></p></td></tr>
+        <tr><th>Password</th><td>${pw_html}</td></tr>
       </table>
       <p class="step"><a class="button" href="/wp-login.php" style="display:inline-block;text-decoration:none;">Log In</a></p>
     </div>
@@ -2283,16 +2285,16 @@ pub fn render_reset_password(site: str, login: str, key: str, error: str, notice
     let form_html = if notice.len() > 0u64 && error.len() == 0u64 {
         ""
     } else {
-        "<form name=\"resetpassform\" id=\"resetpassform\" action=\"/wp-login.php?action=rp\" method=\"post\">
+        "<form name=\"resetpassform\" id=\"resetpassform\" action=\"/wp-login.php?action=resetpass\" method=\"post\" autocomplete=\"off\">
       <p>Enter your new password below.</p>
-      <input type=\"hidden\" name=\"rp_login\" value=\"${esc(login)}\">
-      <input type=\"hidden\" name=\"rp_key\" value=\"${esc(key)}\">
+      <input type=\"hidden\" name=\"user_login\" id=\"user_login\" value=\"${esc(login)}\" autocomplete=\"off\">
       <label for=\"pass1\">New password</label>
-      <input type=\"password\" name=\"pass1\" id=\"pass1\" class=\"input\" value=\"\" size=\"20\" autocomplete=\"new-password\">
+      <input type=\"password\" name=\"pass1\" id=\"pass1\" class=\"input password-input ltr\" value=\"\" size=\"24\" autocomplete=\"new-password\" spellcheck=\"false\">
+      <input type=\"checkbox\" name=\"pw_weak\" id=\"pw-weak\" class=\"pw-checkbox\"><label for=\"pw-weak\">Confirm use of weak password</label>
       <label for=\"pass2\">Repeat the password</label>
-      <input type=\"password\" name=\"pass2\" id=\"pass2\" class=\"input\" value=\"\" size=\"20\" autocomplete=\"new-password\">
-      <input type=\"hidden\" name=\"_wpnonce\" value=\"\">
-      <input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button\" value=\"Save Password\">
+      <input type=\"password\" name=\"pass2\" id=\"pass2\" class=\"input\" value=\"\" size=\"20\" autocomplete=\"new-password\" spellcheck=\"false\">
+      <input type=\"hidden\" name=\"rp_key\" value=\"${esc(key)}\">
+      <input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" class=\"button button-primary button-large\" value=\"Save Password\">
     </form>"
     }
     let doc_title = "Reset Password ‹ ${esc(site)} — Bloodpress"
@@ -2316,7 +2318,7 @@ pub fn render_lost_password(site: str, error: str, notice: str) -> str {
     ${msg}
     <h1>Lost Password</h1>
     <form name="lostpasswordform" id="lostpasswordform" action="/wp-login.php?action=lostpassword" method="post">
-      <p>Please enter your username or email address. You will receive a link to create a new password via email.</p>
+      <p>Please enter your username or email address. You will receive an email message with instructions on how to reset your password.</p>
       <label for="user_login">Username or Email Address</label>
       <input type="text" name="user_login" id="user_login" class="input" value="" size="20" autocapitalize="off">
       <input type="submit" name="wp-submit" id="wp-submit" class="button" value="Get New Password">
@@ -2646,7 +2648,7 @@ pub fn render_general_settings(
 ) -> str {
     let notices = notice_boxes(success, errors)
     let pending_html = if cfg.pending_admin_email.len() > 0u64 {
-        "<div class=\"notice notice-info\"><p>There is a pending email change for ${esc(cfg.pending_admin_email)}. Please check that address for the confirmation link.</p></div>"
+        "<div class=\"notice notice-info inline\"><p>There is a pending change of the administration email to <code>${esc(cfg.pending_admin_email)}</code>. <a href=\"/wp-admin/options.php?dismiss=new_admin_email\">Cancel request</a></p></div>"
     } else { "" }
     let reg_chk = option_checked(cfg.users_can_register == "1")
     let role_opts = role_select_options(cfg.default_role)
@@ -3283,14 +3285,15 @@ pub fn render_comments_screen(
                 let url_line = if c.url.len() > 0u64 { "<a href=\"${esc(c.url)}\" rel=\"nofollow\">${esc(c.url)}</a>" } else { "" }
                 let view_link = "/?p=${c.post_id}&amp;unapproved=${c.id}#comment-${c.id}"
                 let actions: str = ""
+                let cbase = "/wp-admin/comment.php"
                 if c.approved == "trash" {
-                    actions = "<a href=\"${base}?action=untrash&amp;c=${c.id}&amp;_wpnonce=${nv}\">Restore</a> | <a href=\"${base}?action=delete&amp;c=${c.id}&amp;_wpnonce=${nv}\">Delete Permanently</a>"
+                    actions = "<a href=\"${cbase}?action=untrashcomment&amp;c=${c.id}&amp;_wpnonce=${nv}\">Restore</a> | <a href=\"${base}?action=delete&amp;c=${c.id}&amp;_wpnonce=${nv}\">Delete Permanently</a>"
                 } else {
-                    let appr_action = if c.approved == "1" { "unapprove" } else { "approve" }
+                    let appr_action = if c.approved == "1" { "unapprovecomment" } else { "approvecomment" }
                     let appr_label = if c.approved == "1" { "Unapprove" } else { "Approve" }
-                    let spam_action = if c.approved == "spam" { "unspam" } else { "spam" }
+                    let spam_action = if c.approved == "spam" { "unspamcomment" } else { "spamcomment" }
                     let spam_label = if c.approved == "spam" { "Not Spam" } else { "Spam" }
-                    actions = "<a href=\"${base}?action=${appr_action}&amp;c=${c.id}&amp;_wpnonce=${nv}\">${appr_label}</a> | <a href=\"${base}?action=reply&amp;c=${c.id}#reply-row-${c.id}\">Reply</a> | <a href=\"${base}?action=quickedit&amp;c=${c.id}#quick-row-${c.id}\">Quick Edit</a> | <a href=\"${base}?action=editcomment&amp;c=${c.id}#comment-${c.id}\">Edit</a> | <a href=\"${base}?action=${spam_action}&amp;c=${c.id}&amp;_wpnonce=${nv}\">${spam_label}</a> | <a href=\"${base}?action=trash&amp;c=${c.id}&amp;_wpnonce=${nv}\">Trash</a> | <a href=\"${view_link}\">View</a>"
+                    actions = "<a href=\"${cbase}?action=${appr_action}&amp;c=${c.id}&amp;_wpnonce=${nv}\">${appr_label}</a> | <a href=\"${base}?action=reply&amp;c=${c.id}#reply-row-${c.id}\">Reply</a> | <a href=\"${base}?action=quickedit&amp;c=${c.id}#quick-row-${c.id}\">Quick Edit</a> | <a href=\"${cbase}?action=editcomment&amp;c=${c.id}\">Edit</a> | <a href=\"${cbase}?action=${spam_action}&amp;c=${c.id}&amp;_wpnonce=${nv}\">${spam_label}</a> | <a href=\"${cbase}?action=trashcomment&amp;c=${c.id}&amp;_wpnonce=${nv}\">Trash</a> | <a href=\"${view_link}\">View</a>"
                 }
                 let reply_disp = if open_reply == c.id { "display:table-row;" } else { "display:none;" }
                 let quick_disp = if open_quick == c.id { "display:table-row;" } else { "display:none;" }
@@ -3305,17 +3308,16 @@ pub fn render_comments_screen(
                 </tr>
                 <tr class="inline-edit-row" id="reply-row-${c.id}" style="${reply_disp}">
                   <td colspan="6">
-                    <form method="post" action="${base}">
+                    <form method="post" action="/wp-admin/admin-ajax.php" class="comment-reply-form">
                       <h3>Reply to ${esc(c.author)}</h3>
-                      <input type="hidden" name="action" value="replyto">
+                      <input type="hidden" name="action" value="replyto-comment">
                       <input type="hidden" name="comment_ID" value="${c.id}">
                       <input type="hidden" name="comment_post_ID" value="${c.post_id}">
-                      <input type="hidden" name="status" value="1">
-                      <input type="hidden" name="_wpnonce" value="${nv}">
-                      <p><label>Author<br><input type="text" name="newcomment_author" value="${esc(user.display_name)}"></label></p>
-                      <p><label>Email<br><input type="email" name="newcomment_author_email" value="${esc(user.email)}"></label></p>
-                      <p><label>URL<br><input type="url" name="newcomment_author_url" value=""></label></p>
-                      <p><label>Reply<br><textarea name="replycontent" rows="4" required></textarea></label></p>
+                      <input type="hidden" name="_ajax_nonce-replyto-comment" value="${nonce("replyto-comment", user.id)}">
+                      <input type="hidden" name="position" value="-1">
+                      <input type="hidden" name="mode" value="single">
+                      <input type="hidden" name="_wp_unfiltered_html_comment" value="">
+                      <p><label>Reply<br><textarea name="content" rows="4" required></textarea></label></p>
                       <button type="submit" class="button">Submit Reply</button>
                     </form>
                   </td>
@@ -5153,9 +5155,12 @@ fn privacy_status_label(status: str) -> str {
     "Pending"
 }
 
-fn privacy_next_step(status: str) -> str {
-    if status == "completed" { return "Completed" }
-    if status == "confirmed" { return "Pending" }
+fn privacy_next_step(status: str, kind: str) -> str {
+    if status == "completed" { return "Remove request" }
+    if status == "confirmed" {
+        if kind == "remove_personal_data" { return "Erase personal data" }
+        return "Send export link"
+    }
     if status == "cancelled" { return "Cancelled" }
     if status == "failed" { return "Failed" }
     "Waiting for confirmation"
@@ -5180,7 +5185,7 @@ fn privacy_request_list(rows: Vec<PrivacyRequestRow>, kind: str, nonce_v: str) -
         match rows.get_view(i) {
             .Some(r) => {
                 let status = privacy_status_label(r.status.clone())
-                let next = privacy_next_step(r.status.clone())
+                let next = privacy_next_step(r.status, kind)
                 let complete_link = "<a class=\"complete-request\" href=\"${base}?action=complete&amp;request_id[0]=${r.id}&amp;_wpnonce=${nv}\">Complete request</a>"
                 let details_link = "<a href=\"${base}?action=details&amp;request_id=${r.id}#request-${r.id}\">Show more details</a>"
                 let delete_link = "<a href=\"${base}?action=delete&amp;request_id=${r.id}&amp;_wpnonce=${nv}\">Delete request</a>"
@@ -5188,7 +5193,7 @@ fn privacy_request_list(rows: Vec<PrivacyRequestRow>, kind: str, nonce_v: str) -
                 let actions = ""
                 if kind == "remove_personal_data" {
                     if r.status == "completed" {
-                        actions = "${details_link} · ${delete_link}"
+                        actions = "${details_link} · <a href=\"${base}?action=delete&amp;request_id=${r.id}&amp;_wpnonce=${nv}\">Remove request</a>"
                     } else if r.status == "confirmed" {
                         actions = "<a href=\"${base}?action=erase&amp;request_id=${r.id}&amp;_wpnonce=${nv}\">Erase personal data</a> · ${complete_link} · ${details_link} · ${delete_link}"
                     } else {
@@ -5196,7 +5201,7 @@ fn privacy_request_list(rows: Vec<PrivacyRequestRow>, kind: str, nonce_v: str) -
                     }
                 } else {
                     if r.status == "completed" {
-                        actions = "<a href=\"${base}?action=download&amp;request_id=${r.id}\">Download personal data</a> · ${details_link} · ${delete_link}"
+                        actions = "<a href=\"${base}?action=download&amp;request_id=${r.id}\">Download personal data</a> · ${details_link} · <a href=\"${base}?action=delete&amp;request_id=${r.id}&amp;_wpnonce=${nv}\">Remove request</a>"
                     } else if r.status == "confirmed" {
                         actions = "<a href=\"${base}?action=download&amp;request_id=${r.id}\">Download personal data</a> · ${complete_link} · ${details_link} · ${delete_link}"
                     } else {
@@ -5228,7 +5233,7 @@ fn privacy_details_html(details: Option<PrivacyRequestRow>) -> str {
     match details {
         .Some(d) => {
             let action_label = if d.kind == "remove_personal_data" { "remove_personal_data" } else { "export_personal_data" }
-            "<div class=\"card privacy-request-details\" id=\"request-details-${d.id}\"><h2>Request details</h2><table class=\"form-table\"><tr><th>Request ID</th><td>${d.id}</td></tr><tr><th>Requester</th><td>${esc(d.email)}</td></tr><tr><th>Action</th><td>${action_label}</td></tr><tr><th>Status</th><td>${privacy_status_label(d.status.clone())}</td></tr><tr><th>Requested</th><td>${esc(d.created_at)}</td></tr><tr><th>Next steps</th><td>${privacy_next_step(d.status.clone())}</td></tr></table></div>"
+            "<div class=\"card privacy-request-details\" id=\"request-details-${d.id}\"><h2>Request details</h2><table class=\"form-table\"><tr><th>Request ID</th><td>${d.id}</td></tr><tr><th>Requester</th><td>${esc(d.email)}</td></tr><tr><th>Action</th><td>${action_label}</td></tr><tr><th>Status</th><td>${privacy_status_label(d.status.clone())}</td></tr><tr><th>Requested</th><td>${esc(d.created_at)}</td></tr><tr><th>Next steps</th><td>${privacy_next_step(d.status.clone(), d.kind.clone())}</td></tr></table></div>"
         }
         .None => ""
     }
@@ -5291,7 +5296,7 @@ pub fn render_privacy_erase(site: str, user: User, rows: Vec<PrivacyRequestRow>,
 pub fn render_privacy_confirmation(site: str, ok: bool, message: str) -> str {
     let css = LOGIN_CSS
     let status_class = if ok { "notice notice-success" } else { "notice notice-error" }
-    let doc_title = "Privacy Request Confirmation ‹ ${esc(site)} — Bloodpress"
+    let doc_title = if ok { "User action confirmed. ‹ ${esc(site)} — WordPress" } else { "WordPress › Error" }
     """
     <!DOCTYPE html>
     <html lang="en-US">

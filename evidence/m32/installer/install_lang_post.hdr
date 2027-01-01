@@ -1,0 +1,2 @@
+POST /wp-admin/install.php?step=1 language=en_US -> 200
+URL: http://127.0.0.1:8099/wp-admin/install.php?step=1

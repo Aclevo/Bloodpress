@@ -1,0 +1,15 @@
+{
+  "status_label": "Completed 1 second ago",
+  "next_steps": "Remove request",
+  "nonces": [
+    "15905afb4a"
+  ],
+  "exporters_count": [
+    "3"
+  ],
+  "erasers_count": [],
+  "links": [
+    "http://127.0.0.1:8088/wp-admin/export-personal-data.php?action=delete&request_id%5B0%5D=31&_wpnonce=b0c0d71eb7"
+  ],
+  "text": "Select m32p21798770525@example.test m32p21798770525@example.test Download personal data Downloading data... Download personal data again Download failed. Retry Show more details Show more details Completed 1 second ago 4 seconds ago Remove request"
+}

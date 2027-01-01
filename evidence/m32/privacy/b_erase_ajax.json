@@ -1,0 +1,16 @@
+[
+  {
+    "eraser": 1,
+    "page": 1,
+    "status": 200,
+    "json": {
+      "success": true,
+      "data": {
+        "items_removed": true,
+        "items_retained": false,
+        "messages": [],
+        "done": true
+      }
+    }
+  }
+]

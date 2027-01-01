@@ -1,0 +1,10 @@
+[
+  {
+    "time": "2027-01-01T02:28:53+00:00",
+    "to": "m32erase1798770525@example.test",
+    "subject": "[Bloodpress Lab] Erasure Request Fulfilled",
+    "message": "Howdy,\n\nYour request to erase your personal data on Bloodpress Lab has been completed.\n\nIf you have any follow-up questions or concerns, please contact the site administrator.\n\nRegards,\nAll at Bloodpress Lab\nhttp://127.0.0.1:8088",
+    "headers": "",
+    "attachments": []
+  }
+]

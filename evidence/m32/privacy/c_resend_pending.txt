@@ -1,0 +1,2 @@
+POST bulk resend pending id=33 -> 200
+notices: ["1 confirmation request re-sent successfully."]

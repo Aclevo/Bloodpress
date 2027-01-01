@@ -1,0 +1,1 @@
+GET comment.php?action=trashcomment&c=14&_wpnonce=dc0b21fede (action=trashcomment)

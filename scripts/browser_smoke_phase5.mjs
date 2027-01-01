@@ -207,14 +207,14 @@ async function main() {
     assert(await evaluate(`document.querySelector('tr.pending').textContent.includes('Browser Anon')`), 'pending row shows author');
     assert(await evaluate(`document.querySelector('tr.pending td').textContent.trim() !== ''`), 'pending row check column');
     assert(await evaluate(`!!document.querySelector('.awaiting-mod') && document.querySelector('.awaiting-mod').textContent.trim() === '1' && document.querySelector('.awaiting-mod').title === '1 Comment in moderation'`), 'menu bubble shows 1 Comment in moderation');
-    assert(await evaluate(`!!document.querySelector('[name="replycontent"]') && !!document.querySelector('[name="newcomment_author"]') && !!document.querySelector('[name="newcomment_author_email"]') && !!document.querySelector('[name="newcomment_author_url"]')`), 'reply form fields');
+    assert(await evaluate(`!!document.querySelector('[name="content"]') && !!document.querySelector('[name="newcomment_author"]') && !!document.querySelector('[name="newcomment_author_email"]') && !!document.querySelector('[name="newcomment_author_url"]')`), 'reply form fields');
     assert(await evaluate(`!!document.querySelector('[name="delete_comments[]"]') && !!document.querySelector('[name="action2"]') && !!document.querySelector('[name="comment_type"]') && !!document.querySelector('[name="s"]')`), 'bulk and filter fields');
     assert(await evaluate(`!!document.querySelector('a[href*="action=approve"]')`), 'approve action link');
     const approveHref = await evaluate(`document.querySelector('a[href*="action=approve"]').getAttribute('href')`);
     await navigate(`${base}${approveHref}`);
-    await waitFor(`location.search.includes('message=approved') && document.readyState === 'complete'`, 'approve redirect');
+    await waitFor(`location.search.includes('approved=1') && document.readyState === 'complete'`, 'approve redirect');
     body = await evaluate('document.body.textContent');
-    assert(body.includes('Comment approved.'), 'approved notice');
+    assert(body.includes('1 comment approved.'), 'approved notice');
     assert(!(await evaluate(`!!document.querySelector('tr.pending')`)), 'no pending row after approve');
     assert(!body.includes('in moderation'), 'no menu bubble after approve');
 

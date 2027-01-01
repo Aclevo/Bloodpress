@@ -1,0 +1,3 @@
+POST /wp-admin/options.php fields={"action": "update", "_wpnonce": "31fc79343a", "_wp_http_referer": "/wp-admin/options-general.php?updated=true&#038;admin_email_updated=true", "blogname": "Bloodpress Lab", "blogdescription": "", "site_icon": "0", "siteurl": "http://127.0.0.1:8088", "home": "http://127.0.0.1:8088", "new_admin_email": "m32confirm@example.test", "users_can_register": "1", "date_format": "\\c\\u\\s\\t\\o\\m", "date_format_custom": "F j, Y", "time_format": "\\c\\u\\s\\t\\o\\m", "time_format_custom": "g:i a", "submit": "Save Changes"} -> 403
+Location: None
+notices: []

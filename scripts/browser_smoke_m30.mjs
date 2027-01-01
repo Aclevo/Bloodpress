@@ -284,44 +284,51 @@ async function main() {
       const href = await evaluate(`document.querySelector('#comment-${cid} a[href*="action=${action}"]')?.getAttribute('href') || ''`);
       assert(href.includes('_wpnonce='), `comment action link ${action}`);
       await navigate(`${base}${href.replace(/&amp;/g, '&')}`);
-      await waitFor(`location.search.includes('message=${expectedMessage}') && document.readyState === 'complete'`, `comment action ${action} redirect`);
-      const page = await evaluate('document.body.textContent');
-      assert(page.includes(expectedNotice), `comment ${action} notice: ${expectedNotice}`);
+      await waitFor(`location.search.includes('${expectedMessage}=1') && document.readyState === 'complete'`, `comment action ${action} redirect`);
+      if (expectedNotice) {
+        const page = await evaluate('document.body.textContent');
+        assert(page.includes(expectedNotice), `comment ${action} notice: ${expectedNotice}`);
+      }
     };
 
-    await goCommentAction('', 'approve', 'approved', 'Comment approved.');
+    await goCommentAction('', 'approve', 'approved', '1 comment approved.');
     let anonFront = await evaluate(`fetch('/?p=1', {credentials: 'omit'}).then(r => r.text())`);
     assert(anonFront.includes('M30 browser comment text'), 'approved comment shown on front');
 
-    await goCommentAction('', 'unapprove', 'unapproved', 'Comment unapproved.');
+    await goCommentAction('', 'unapprove', 'unapproved', '');
     anonFront = await evaluate(`fetch('/?p=1', {credentials: 'omit'}).then(r => r.text())`);
     assert(!anonFront.includes('M30 browser comment text'), 'unapproved comment hidden from front');
 
-    await goCommentAction('', 'spam', 'spammed', 'Comment marked as spam.');
+    await goCommentAction('', 'spam', 'spammed', '1 comment marked as spam. Undo');
     await navigate(`${base}/wp-admin/edit-comments.php?comment_status=spam`);
     assert(await evaluate(`!!document.querySelector('#comment-${cid} a[href*="action=unspam"]')`), 'spam list offers unspam');
 
-    await goCommentAction('?comment_status=spam', 'unspam', 'unspammed', 'Comment restored.');
+    await goCommentAction('?comment_status=spam', 'unspam', 'unspammed', '1 comment restored from the spam.');
     await navigate(`${base}/wp-admin/edit-comments.php`);
     assert(await evaluate(`!!document.querySelector('#comment-${cid} a[href*="action=trash"]')`), 'comment is approved again after unspam');
 
-    await goCommentAction('', 'trash', 'trashed', 'Comment moved to Trash.');
+    await goCommentAction('', 'trash', 'trashed', '1 comment moved to the Trash. Undo');
     await navigate(`${base}/wp-admin/edit-comments.php?comment_status=trash`);
     assert(await evaluate(`!!document.querySelector('#comment-${cid} a[href*="action=untrash"]')`), 'trash list offers restore');
 
-    await goCommentAction('?comment_status=trash', 'untrash', 'untrashed', 'Comment restored.');
+    await goCommentAction('?comment_status=trash', 'untrash', 'untrashed', '1 comment restored from the Trash.');
 
-    // Inline reply from the comments row.
+    // Inline reply from the comments row posts to admin-ajax.php and returns WP_Ajax_Response XML.
     await navigate(`${base}/wp-admin/edit-comments.php`);
-    await evaluate(`
-      var row = document.getElementById('reply-row-${cid}');
-      row.querySelector('[name="replycontent"]').value = 'M30 browser inline reply';
-      row.querySelector('form').submit();
-      true;
+    const inlineReply = await evaluate(`
+      (async () => {
+        const row = document.getElementById('reply-row-${cid}');
+        row.querySelector('[name="content"]').value = 'M30 browser inline reply';
+        const form = row.querySelector('form');
+        const r = await fetch(form.getAttribute('action'), {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(new FormData(form))});
+        return {status: r.status, contentType: r.headers.get('content-type') || '', text: await r.text()};
+      })()
     `);
-    await waitFor(`location.search.includes('message=reply') && document.readyState === 'complete'`, 'inline reply redirect');
+    assert(inlineReply.status === 200 && inlineReply.contentType.includes('text/xml'), 'inline reply XML response');
+    assert(inlineReply.text.includes('<wp_ajax>') && inlineReply.text.includes("<response action='replyto-comment-") && inlineReply.text.includes('M30 browser inline reply'), 'inline reply XML row');
+    await navigate(`${base}/wp-admin/edit-comments.php`);
     body = await evaluate('document.body.textContent');
-    assert(body.includes('Reply added.') && body.includes('M30 browser inline reply'), 'inline reply saved and listed');
+    assert(body.includes('M30 browser inline reply'), 'inline reply saved and listed');
     anonFront = await evaluate(`fetch('/?p=1', {credentials: 'omit'}).then(r => r.text())`);
     assert(anonFront.includes('M30 browser inline reply'), 'inline reply shown on front');
 

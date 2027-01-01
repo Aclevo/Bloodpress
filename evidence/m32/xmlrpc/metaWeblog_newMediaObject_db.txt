@@ -1,0 +1,5 @@
+ID	post_title	post_mime_type	post_status	post_type	post_parent	guid
+49	m32-pixel-1798770659.png	image/png	inherit	attachment	0	http://127.0.0.1:8088/wp-content/uploads/2027/01/m32-pixel-1798770659.png
+post_id	meta_key	meta_value
+49	_wp_attached_file	2027/01/m32-pixel-1798770659.png
+49	_wp_attachment_metadata	a:1:{s:8:"filesize";i:92;}

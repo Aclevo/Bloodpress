@@ -207,7 +207,7 @@ async function main() {
       row.querySelector('.row-actions a').click();
       true;
     `);
-    await waitFor(`location.search.includes('message=approved') && document.readyState === 'complete'`, 'approve comment redirect');
+    await waitFor(`location.search.includes('approved=1') && document.readyState === 'complete'`, 'approve comment redirect');
     await navigate(`${base}/wp-admin/edit.php`);
     assert(await evaluate(`Array.from(document.querySelectorAll('td.col-comments .comment-count-approved')).some(e => Number(e.textContent.trim()) >= 2)`), 'comment count bubble updates after moderation');
     assert(await evaluate(`document.querySelectorAll('td.col-comments .awaiting-mod').length === 0`), 'pending bubble clears after moderation');

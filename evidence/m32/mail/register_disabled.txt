@@ -1,0 +1,2 @@
+GET register while disabled -> 200 http://127.0.0.1:8088/wp-login.php?registration=disabled
+notices: ["Error: User registration is currently not allowed."]

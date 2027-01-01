@@ -1,0 +1,4 @@
+status: 200
+content-type: text/xml; charset=UTF-8
+content-disposition: attachment; filename=bloodpresslab.WordPress.2027-01-01.xml
+notices: []

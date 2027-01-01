@@ -1,0 +1,8 @@
+{
+  "time": "2027-01-01T02:22:16+00:00",
+  "to": "m32adminnew@example.test",
+  "subject": "[Bloodpress Lab] New Admin Email Address",
+  "message": "Howdy,\n\nA site administrator (bpadmin) recently requested to have the\nadministration email address changed on this site:\nhttp://127.0.0.1:8088\n\nTo confirm this change, please click on the following link:\nhttp://127.0.0.1:8088/wp-admin/options.php?adminhash=a30fe91a73d346c4ac3236982580c404\n\nYou can safely ignore and delete this email if you do not want to\ntake this action.\n\nThis email has been sent to m32adminnew@example.test\n\nRegards,\nAll at Bloodpress Lab\nhttp://127.0.0.1:8088",
+  "headers": "",
+  "attachments": []
+}

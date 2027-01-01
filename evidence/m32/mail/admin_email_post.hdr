@@ -1,0 +1,2 @@
+POST /wp-admin/options.php new_admin_email=m32adminnew@example.test -> 302
+Location: /wp-admin/options-general.php?settings-updated=true
