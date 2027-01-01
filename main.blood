@@ -3030,7 +3030,7 @@ fn copy_dir_into(src: str, dst_base: str) needs { std.sys.Fs } fails { std.sys.I
         } else {
             e.path.clone()
         }
-        let dest = std.path.join(dst_base.clone(), rel.clone())
+        let dest = std.path.join(dst_base, rel.clone())
         if e.is_dir {
             std.sys.Fs.make_dir_all(dest)?
         } else {

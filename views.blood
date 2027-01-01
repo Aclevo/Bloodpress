@@ -2729,7 +2729,6 @@ pub fn render_general_settings(
     let icon_preview = if has_icon {
         "<p><img src=\"/wp-content/uploads/site-icon-32.png\" alt=\"Site Icon\" width=\"32\" height=\"32\"> <img src=\"/wp-content/uploads/site-icon-180.png\" alt=\"Site Icon\" width=\"180\" height=\"180\"></p>"
     } else { "" }
-    let remove_icon_nv = nonce("remove_site_icon", user.id)
     let mail_on = cfg.mail_transport != "none" && cfg.mail_transport.len() > 0u64
     let mail_chk = if mail_on { " checked" } else { "" }
     let mail_status = if cfg.mail_configured == "1" {
