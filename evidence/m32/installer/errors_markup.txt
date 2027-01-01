@@ -1,0 +1,67 @@
+### fail_empty.html
+<link rel='stylesheet' id='wp-base-styles-css' href='http://127.0.0.1:8099/wp-includes/css/dist/base-styles/admin-schemes.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='install-css' href='http://127.0.0.1:8099/wp-admin/css/install.min.css?ver=7.2' media='all' />
+</head>
+<body class="wp-core-ui admin-color-modern">
+<p id="logo">WordPress</p>
+
+	<h1>Welcome</h1>
+<p class="message">Please provide a valid username.</p>
+<form id="setup" method="post" action="install.php?step=2" novalidate="novalidate">
+	<table class="form-table" role="presentation">
+		<tr>
+			<th scope="row"><label for="weblog_title">Site Title<
+
+### fail_pw_mismatch.html
+<link rel='stylesheet' id='wp-base-styles-css' href='http://127.0.0.1:8099/wp-includes/css/dist/base-styles/admin-schemes.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='install-css' href='http://127.0.0.1:8099/wp-admin/css/install.min.css?ver=7.2' media='all' />
+</head>
+<body class="wp-core-ui admin-color-modern">
+<p id="logo">WordPress</p>
+
+	<h1>Welcome</h1>
+<p class="message">Your passwords do not match. Please try again.</p>
+<form id="setup" method="post" action="install.php?step=2" novalidate="novalidate">
+	<table class="form-table" role="presentation">
+		<tr>
+			<th scope="row"><label for="weblog_
+
+### fail_bad_email.html
+<link rel='stylesheet' id='wp-base-styles-css' href='http://127.0.0.1:8099/wp-includes/css/dist/base-styles/admin-schemes.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='install-css' href='http://127.0.0.1:8099/wp-admin/css/install.min.css?ver=7.2' media='all' />
+</head>
+<body class="wp-core-ui admin-color-modern">
+<p id="logo">WordPress</p>
+
+	<h1>Welcome</h1>
+<p class="message">Sorry, that is not a valid email address. Email addresses look like <code>username@example.com</code>.</p>
+<form id="setup" method="post" action="install.php?step=2" novalidate="novalidate">
+	<table class="form-table" role="presentation">
+
+### fail_bad_username.html
+<link rel='stylesheet' id='wp-base-styles-css' href='http://127.0.0.1:8099/wp-includes/css/dist/base-styles/admin-schemes.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='install-css' href='http://127.0.0.1:8099/wp-admin/css/install.min.css?ver=7.2' media='all' />
+</head>
+<body class="wp-core-ui admin-color-modern">
+<p id="logo">WordPress</p>
+
+	<h1>Welcome</h1>
+<p class="message">The username you provided has invalid characters.</p>
+<form id="setup" method="post" action="install.php?step=2" novalidate="novalidate">
+	<table class="form-table" role="presentation">
+		<tr>
+			<th scope="row"><label for="weblog_title">Site Title
+
+### fail_empty_email.html
+<link rel='stylesheet' id='wp-base-styles-css' href='http://127.0.0.1:8099/wp-includes/css/dist/base-styles/admin-schemes.min.css?ver=7.2' media='all' />
+<link rel='stylesheet' id='install-css' href='http://127.0.0.1:8099/wp-admin/css/install.min.css?ver=7.2' media='all' />
+</head>
+<body class="wp-core-ui admin-color-modern">
+<p id="logo">WordPress</p>
+
+	<h1>Welcome</h1>
+<p class="message">You must provide an email address.</p>
+<form id="setup" method="post" action="install.php?step=2" novalidate="novalidate">
+	<table class="form-table" role="presentation">
+		<tr>
+			<th scope="row"><label for="weblog_title">Site Title

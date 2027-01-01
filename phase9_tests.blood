@@ -445,28 +445,42 @@ test "phase9 xmlrpc argument order reads multicall and writes" {
             assert p9_contains(badnew, "<int>403</int>")
 
             let newc = p9_pstruct([
-                ("comment_content", "<string>XML-RPC reply body</string>"),
-                ("comment_approved", "<string>1</string>"),
+                ("content", "<string>XML-RPC reply body</string>"),
+                ("author", "<string>Ignored Guest</string>"),
+                ("author_email", "<string>ignored@example.test</string>"),
             ])
             let cres = p9_body(p9_xmlrpc("wp.newComment", p9_join([p9_pi(1), creds.clone(), p9_pi(1), newc.clone()].to_vec())))
             assert p9_contains(cres, "<methodResponse><params>") && !p9_contains(cres, "<fault>")
-            let cid = p9_extract_int(string_after(cres, "<string>"))
+            assert p9_contains(cres, "<int>")
+            let cid = p9_extract_int(string_after(cres, "<int>"))
             assert cid > 0i64
             let cgot = p9_body(p9_xmlrpc("wp.getComment", p9_join([p9_pi(1), p9_pi(cid), creds.clone()].to_vec())))
             assert p9_contains(cgot, "XML-RPC reply body") && p9_contains(cgot, "admin")
+            assert !p9_contains(cgot, "Ignored Guest") && !p9_contains(cgot, "ignored@example.test")
             let badc = p9_body(p9_xmlrpc("wp.newComment", p9_join([p9_pi(1), creds.clone(), p9_pi(99999), newc.clone()].to_vec())))
             assert p9_contains(badc, "<int>404</int>")
 
+            // wp.newPage uses title/description and only page_status publishes.
             let newpage = p9_pstruct([
-                ("post_title", "<string>XML-RPC Page</string>"),
-                ("post_content", "<string>Page body</string>"),
+                ("title", "<string>XML-RPC Page</string>"),
+                ("description", "<string>Page body</string>"),
                 ("post_status", "<string>publish</string>"),
             ])
             let pres = p9_body(p9_xmlrpc("wp.newPage", p9_join([p9_pi(1), creds.clone(), newpage.clone()].to_vec())))
             let pageid = p9_extract_int(string_after(pres, "<string>"))
             assert pageid > 2i64
             let pgot = p9_body(p9_xmlrpc("wp.getPage", p9_join([p9_pi(1), p9_pi(pageid), creds.clone()].to_vec())))
-            assert p9_contains(pgot, "XML-RPC Page") && !p9_contains(pgot, "<fault>")
+            assert p9_contains(pgot, "XML-RPC Page") && p9_contains(pgot, "<string>draft</string>") && !p9_contains(pgot, "<fault>")
+            let pubpage = p9_pstruct([
+                ("title", "<string>XML-RPC Published Page</string>"),
+                ("description", "<string>Published page body</string>"),
+                ("page_status", "<string>publish</string>"),
+            ])
+            let pres2 = p9_body(p9_xmlrpc("wp.newPage", p9_join([p9_pi(1), creds.clone(), pubpage.clone()].to_vec())))
+            let pubpageid = p9_extract_int(string_after(pres2, "<string>"))
+            assert pubpageid > 2i64
+            let pgot2 = p9_body(p9_xmlrpc("wp.getPage", p9_join([p9_pi(1), p9_pi(pubpageid), creds.clone()].to_vec())))
+            assert p9_contains(pgot2, "XML-RPC Published Page") && p9_contains(pgot2, "<string>publish</string>")
 
             // metaWeblog.newPost and metaWeblog.newMediaObject.
             let mwnew = p9_pstruct([
@@ -487,16 +501,20 @@ test "phase9 xmlrpc argument order reads multicall and writes" {
             ])
             let mres2 = p9_body(p9_xmlrpc("metaWeblog.newMediaObject", p9_join([p9_pi(1), creds.clone(), media.clone()].to_vec())))
             assert p9_contains(mres2, "<name>url</name>") && p9_contains(mres2, "/wp-content/uploads/") && !p9_contains(mres2, "<fault>")
+            for mk in ["<name>attachment_id</name>", "<name>date_created_gmt</name>", "<name>parent</name>", "<name>link</name>", "<name>title</name>", "<name>caption</name>", "<name>description</name>", "<name>metadata</name>", "<name>filesize</name>", "<name>type</name>", "<name>alt</name>", "<name>thumbnail</name>", "<name>id</name>", "<name>file</name>"].to_vec() {
+                assert p9_contains(mres2, mk)
+            }
+            assert p9_contains(mres2, "<name>type</name><value><string>image/png</string></value>")
             let lib = p9_body(p9_xmlrpc("wp.getMediaLibrary", p9_join([p9_pi(1), creds.clone()].to_vec())))
             assert p9_contains(lib, "xmlrpc-pixel") && !p9_contains(lib, "<fault>")
 
-            // deletePost removes the post; a failed delete changes nothing.
+            // deletePost moves the post to the trash; a failed delete changes nothing.
             let delbad = p9_body(p9_xmlrpc("wp.deletePost", p9_join([p9_pi(1), creds.clone(), p9_pi(99999)].to_vec())))
             assert p9_contains(delbad, "<int>404</int>")
             let del = p9_body(p9_xmlrpc("wp.deletePost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid)].to_vec())))
             assert p9_contains(del, "<boolean>1</boolean>") && !p9_contains(del, "<fault>")
-            let gone = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid)].to_vec())))
-            assert p9_contains(gone, "<int>404</int>")
+            let trashed = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(newid)].to_vec())))
+            assert p9_contains(trashed, "<string>trash</string>") && p9_contains(trashed, "XML-RPC Edited")
             let still = p9_body(p9_xmlrpc("wp.getPost", p9_join([p9_pi(1), creds.clone(), p9_pi(mwid)].to_vec())))
             assert p9_contains(still, "MetaWeblog Post")
 

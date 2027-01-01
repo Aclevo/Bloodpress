@@ -1,0 +1,10 @@
+[
+  {
+    "time": "2027-01-01T02:28:50+00:00",
+    "to": "m32p21798770525@example.test",
+    "subject": "[Bloodpress Lab] Confirm Action: Export Personal Data",
+    "message": "Howdy,\n\nA request has been made to perform the following action on your account:\n\n     Export Personal Data\n\nTo confirm this, please click on the following link:\nhttp://127.0.0.1:8088/wp-login.php?action=confirmaction&request_id=31&confirm_key=lfngXzxJ7CSx31UoPp9R\n\nYou can safely ignore and delete this email if you do not want to\ntake this action.\n\nRegards,\nAll at Bloodpress Lab\nhttp://127.0.0.1:8088",
+    "headers": "",
+    "attachments": []
+  }
+]

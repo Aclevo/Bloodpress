@@ -1,0 +1,4 @@
+<p id="logo">WordPress</p>
+<p>WordPress has been installed. Thank you, and enjoy!</p>
+<p><strong><em>Note that password</em></strong> carefully! It is a <em>random</em> password that was generated just for you.</p>
+<p class="step"><a href="http://127.0.0.1:8099/wp-login.php">Log In</a></p>

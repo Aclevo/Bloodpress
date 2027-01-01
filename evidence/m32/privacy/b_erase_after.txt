@@ -1,0 +1,41 @@
+ID	user_login	user_email	display_name	user_url
+1	bpadmin	admin@example.test	bpadmin	http://127.0.0.1:8088
+2	specsub	specsub@example.test	Spec Subscriber	
+3	speceditor	speceditor@example.test	Spec Editor	
+5	regprobe1	regprobe1@example.test	regprobe1	
+6	m32reguser	m32reg@example.test	m32reguser	
+7	m32notifyuser	m32notify@example.test	m32notifyuser	
+8	m32reg1798770137	m32reg1798770137@example.test	m32reg1798770137	
+9	m32notif1798770137	m32notif1798770137@example.test	m32notif1798770137	
+10	m32priv1798770280	m32priv1798770280@example.test	Priv Tester	http://example.test/priv
+11	m32priv1798770295	m32priv1798770295@example.test	Priv Tester	http://example.test/priv
+12	m32priv1798770313	m32priv1798770313@example.test	Priv Tester	http://example.test/priv
+13	m32dbg1798770497	m32dbg1798770497@example.test	Priv Tester	http://example.test/priv
+14	m32p21798770504	m32p21798770504@example.test	Priv Tester	http://example.test/priv
+15	m32erase1798770504	m32erase1798770504@example.test	Erase Tester	http://example.test/erase
+16	m32p21798770525	m32p21798770525@example.test	Priv Tester	http://example.test/priv
+17	m32erase1798770525	m32erase1798770525@example.test	Erase Tester	http://example.test/erase
+
+---usermeta---
+user_id	meta_key	meta_value
+17	admin_color	modern
+17	comment_shortcuts	false
+17	description	M32 erase bio
+17	dismissed_wp_pointers	
+17	first_name	Erase
+17	infinite_scrolling	true
+17	last_name	Tester
+17	locale	
+17	nickname	m32erase1798770525
+17	rich_editing	true
+17	show_admin_bar_front	true
+17	syntax_highlighting	true
+17	use_ssl	0
+17	wp_capabilities	a:1:{s:10:"subscriber";b:1;}
+17	wp_user_level	0
+
+---comments---
+
+---posts by user---
+ID	post_title	post_type	post_status	post_author
+32	m32erase1798770525@example.test	user_request	request-completed	17

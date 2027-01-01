@@ -1,0 +1,1 @@
+GET comment.php?action=approvecomment&c=14&_wpnonce=a55cab466d (action=approvecomment)

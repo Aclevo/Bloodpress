@@ -2676,14 +2676,38 @@ pub fn count_all_comments(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } 
     }
 }
 
+pub fn random_alnum(length: u64) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(length)?
+    let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let out: str = ""
+    for i in 0..length {
+        let idx = bytes[i].to_u64() % 62u64
+        out.push(chars[idx..idx + 1u64].clone())
+    }
+    out
+}
+
 pub fn new_privacy_key() -> str needs { std.sys.Random } fails { std.os.Errno } {
-    random_token()?
+    random_alnum(20u64)?
 }
 
 pub fn send_privacy_confirmation_email(mut db: bsqlite.Database, email: str, kind: str, link: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net } {
-    let action_label = if kind == "remove_personal_data" { "erase personal data" } else { "export personal data" }
-    let subject = "[Bloodpress] Confirm action"
-    let body = "Someone has requested to ${action_label} for the email address ${email}.\nTo confirm this request, visit:\n${link}\nIf you did not make this request, ignore this email.\n"
+    let action_label = if kind == "remove_personal_data" { "Erase Personal Data" } else { "Export Personal Data" }
+    let site = match try get_option(mut db, "blogname", "") { .Ok(v) => v, .Err(_) => "" }
+    let home = match try get_option(mut db, "home", "") { .Ok(v) => v, .Err(_) => "" }
+    let subject = "[${site}] Confirm Action: ${action_label}"
+    let body = "Howdy,\n\nA request has been made to perform the following action on your account:\n\n     ${action_label}\n\nTo confirm this, please click on the following link:\n${link}\n\nYou can safely ignore and delete this email if you do not want to\ntake this action.\n\nRegards,\nAll at ${site}\n${home}"
+    match try send_mail(mut db, email, subject, body) {
+        .Ok(sent) => sent,
+        .Err(_) => false,
+    }
+}
+
+pub fn send_privacy_erasure_fulfilled_email(mut db: bsqlite.Database, email: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net } {
+    let site = match try get_option(mut db, "blogname", "") { .Ok(v) => v, .Err(_) => "" }
+    let home = match try get_option(mut db, "home", "") { .Ok(v) => v, .Err(_) => "" }
+    let subject = "[${site}] Erasure Request Fulfilled"
+    let body = "Howdy,\n\nYour request to erase your personal data on ${site} has been completed.\n\nIf you have any follow-up questions or concerns, please contact the site administrator.\n\nRegards,\nAll at ${site}\n${home}"
     match try send_mail(mut db, email, subject, body) {
         .Ok(sent) => sent,
         .Err(_) => false,
@@ -2777,7 +2801,7 @@ pub fn rotate_privacy_request_key(mut db: bsqlite.Database, id: i64, key: str) -
     match get_privacy_request(mut db, id)? {
         .None => false
         .Some(r) => {
-            if r.status != "pending" {
+            if r.status == "completed" {
                 return false
             }
             let _ = db.exec_params("UPDATE privacy_requests SET confirm_key = ? WHERE id = ?", [pv_text(key), pv_int(id)])?
@@ -2790,7 +2814,7 @@ pub fn complete_privacy_request(mut db: bsqlite.Database, id: i64) -> bool needs
     match get_privacy_request(mut db, id)? {
         .None => false
         .Some(r) => {
-            if r.status != "confirmed" {
+            if r.status == "completed" {
                 return false
             }
             let _ = db.exec_params("UPDATE privacy_requests SET status = 'completed', completed_at = ? WHERE id = ?", [pv_text(now_utc()), pv_int(id)])?
@@ -2809,35 +2833,35 @@ pub fn delete_privacy_request(mut db: bsqlite.Database, id: i64) -> bool needs {
     }
 }
 
-// Erase personal data known for an e-mail address: anonymize comments and
-// remove or anonymize matching user accounts and their sessions.
-// The exact WordPress eraser scope is UNKNOWN; see docs/privacy-unknowns.md.
+// Erase personal data captured from WordPress 7.2 lab: the core comment eraser
+// only anonymizes matching comments. User accounts and profiles stay untouched.
+pub fn anonymize_ip(ip: str) -> str {
+    let t = ip.trim()
+    if t.len() == 0u64 { return "" }
+    let last = 0i64
+    for i in 0..t.len() {
+        if t.byte(i) == 46u8 { last = i.to_i64() }
+    }
+    if last >= 0i64 {
+        return "${t[0..last.to_u64()]}.0"
+    }
+    t
+}
+
 pub fn erase_personal_data_for_email(mut db: bsqlite.Database, email: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let crs = db.query_params("SELECT COUNT(*) FROM comments WHERE lower(comment_author_email) = lower(?) OR user_id IN (SELECT id FROM users WHERE lower(user_email) = lower(?))", [pv_text(email), pv_text(email)])?
-    let comment_count = match crs.get(0) { .Some(row) => cell_i64(row, 0), .None => 0i64 }
-    let _ = db.exec_params("UPDATE comments SET comment_author = 'Anonymous', comment_author_email = '', comment_author_url = '', comment_author_IP = '', user_id = 0 WHERE lower(comment_author_email) = lower(?) OR user_id IN (SELECT id FROM users WHERE lower(user_email) = lower(?))", [pv_text(email), pv_text(email)])?
-    let matching = list_users(mut db, "")?
-    let user_count = 0i64
-    for i in 0..matching.len() {
-        match matching.get_view(i) {
-            .Some(ur) => {
-                if std.text.eq_ignore_ascii_case(ur.user.email, email) {
-                    if ur.user.role == "administrator" {
-                        let anon_email = "erased-${ur.user.id}@example.invalid"
-                        let _ = db.exec_params("UPDATE users SET user_email = ?, display_name = 'Anonymous', first_name = '', last_name = '', nickname = '', url = '', description = '' WHERE id = ?", [pv_text(anon_email), pv_int(ur.user.id)])?
-                        let _ = db.exec_params("DELETE FROM sessions WHERE user_id = ?", [pv_int(ur.user.id)])?
-                    } else {
-                        let _ = db.exec_params("UPDATE posts SET post_author = 1 WHERE post_author = ?", [pv_int(ur.user.id)])?
-                        let _ = db.exec_params("UPDATE revisions SET revision_author = 1 WHERE revision_author = ?", [pv_int(ur.user.id)])?
-                        let _ = delete_user(mut db, ur.user.id)?
-                    }
-                    user_count += 1i64
-                }
+    let rs = db.query_params("SELECT id, comment_author_IP FROM comments WHERE lower(comment_author_email) = lower(?) OR user_id IN (SELECT id FROM users WHERE lower(user_email) = lower(?))", [pv_text(email.clone()), pv_text(email)])?
+    let comment_count = rs.len().to_i64()
+    for i in 0..rs.len() {
+        match rs.get(i) {
+            .Some(row) => {
+                let cid = cell_i64(row, 0)
+                let ip = anonymize_ip(cell_text(row, 1))
+                let _ = db.exec_params("UPDATE comments SET comment_author = 'Anonymous', comment_author_email = '', comment_author_url = '', comment_author_IP = ?, user_id = 0 WHERE id = ?", [pv_text(ip), pv_int(cid)])?
             }
             .None => {}
         }
     }
-    comment_count + user_count
+    comment_count
 }
 
 pub fn list_comments_by_email(mut db: bsqlite.Database, email: str) -> Vec<Comment> needs { std.sys.Fs } fails { bsqlite.Error } {

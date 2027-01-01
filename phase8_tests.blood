@@ -215,7 +215,7 @@ test "phase8 settings tools privacy export and import" {
             let allex = http.call(.Get, "/wp-admin/export.php?download=true&content=all", cookie.clone())
             assert allex.status == 200
             let today = now_utc()[0..10].clone()
-            assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.Bloodpress.${today}.xml"
+            assert p8_header(allex.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.WordPress.${today}.xml"
             assert p8_header(allex.headers, "Content-Description") == "File Transfer"
             let ax = p8_body(allex)
             for el in ["<rss version=\"2.0\"", "<wp:wxr_version>1.2</wp:wxr_version>", "<wp:base_site_url>", "<wp:base_blog_url>", "<generator>Bloodpress/7.2</generator>", "<wp:author>", "<wp:author_login>admin</wp:author_login>", "<wp:category>", "<wp:tag>", "Spec Probe Post", "Sample Page", "Privacy Policy", "spec-pixel", "<wp:post_type>attachment</wp:post_type>", "<wp:status>inherit</wp:status>", "<wp:comment>", "<dc:creator>", "<content:encoded>", "<excerpt:encoded>", "<wp:postmeta>", "domain=\"category\"", "domain=\"post_tag\"", "domain=\"post_format\""].to_vec() {
@@ -232,12 +232,19 @@ test "phase8 settings tools privacy export and import" {
             assert p8_contains(fx, "Spec Probe Post") && p8_contains(fx, "spec-pixel") && p8_contains(fx, "<wp:post_type>attachment</wp:post_type>")
             assert p8_index(fx, "Other Month Post") < 0i64 && p8_index(fx, "Draft Probe Post") < 0i64
             let badmonth = http.call(.Get, "/wp-admin/export.php?download=true&content=posts&post_start_date=12", cookie.clone())
-            assert badmonth.status == 400
+            assert badmonth.status == 200
+            assert badmonth.content_type == "text/xml; charset=UTF-8"
+            assert p8_header(badmonth.headers, "Content-Disposition") == "attachment; filename=bloodpresslab.WordPress.${today}.xml"
             let bmb = p8_body(badmonth)
-            assert p8_contains(bmb, "Invalid date filter. Use the YYYY-MM format.")
-            assert p8_index(bmb, "<rss") < 0i64
+            assert p8_contains(bmb, "<rss") && p8_contains(bmb, "Spec Probe Post")
             let badmonth2 = http.call(.Get, "/wp-admin/export.php?download=true&content=posts&post_start_date=2026-13", cookie.clone())
-            assert badmonth2.status == 400 && p8_index(p8_body(badmonth2), "<rss") < 0i64
+            assert badmonth2.status == 200 && badmonth2.content_type == "text/xml; charset=UTF-8"
+            let bm2 = p8_body(badmonth2)
+            assert p8_contains(bm2, "<rss") && p8_contains(bm2, "Spec Probe Post")
+            let badend = http.call(.Get, "/wp-admin/export.php?download=true&content=posts&post_end_date=bad", cookie.clone())
+            assert badend.status == 200 && badend.content_type == "text/xml; charset=UTF-8"
+            let bend = p8_body(badend)
+            assert p8_contains(bend, "<rss") && p8_index(bend, "<item>") < 0i64
             let pageex = http.call(.Get, "/wp-admin/export.php?download=true&content=pages", cookie.clone())
             let pgx = p8_body(pageex)
             assert pageex.status == 200 && p8_contains(pgx, "Sample Page") && p8_contains(pgx, "Privacy Policy") && p8_index(pgx, "Spec Probe Post") < 0i64
@@ -380,27 +387,31 @@ test "phase8 privacy requests split by kind headings bulk actions and completion
             // Anonymous front comment for the erase requester so erasure has real data.
             let cpost = http.call(.Post, "/wp-comments-post.php", "Content-Type: application/x-www-form-urlencoded\r\n", p8_form([("comment", "Erase me comment"), ("author", "Erase Person"), ("email", "erase1@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0")]))
             assert cpost.status == 302
-            // Completion is rejected until the request is confirmed.
-            let exid = p8_int_after(expage, "id=\"requester_")
-            assert exid > 0i64
+            // Resolve each request from its own confirmation link.
+            let e1_link = p8_confirm_path(p8_body(e1))
+            let e1id = p8_query_int(e1_link.clone(), "request_id=")
+            let e2_link = p8_confirm_path(p8_body(e2))
+            let e2id = p8_query_int(e2_link.clone(), "request_id=")
+            assert e1id > 0i64 && e2id > 0i64 && e1id != e2id
+            let exid = e1id
+            // WordPress 7.2 allows completing a pending request.
             let early = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${exid}")].to_vec())
             assert early.status == 200
-            assert p8_contains(p8_body(early), "The request must be confirmed before it can be completed.")
-            let pending_page = p8_body(http.call(.Get, "/wp-admin/export-personal-data.php", cookie.clone()))
-            assert p8_contains(pending_page, "status-request-pending")
-            // Invalid confirmation key is rejected.
-            let bad_confirm = http.call(.Get, "/wp-login.php?action=confirmaction&request_id=${exid}&confirm_key=wrongkey", "")
-            assert bad_confirm.status == 403
+            let earb = p8_body(early)
+            assert p8_contains(earb, "1 request marked as complete.")
+            assert p8_contains(earb, "status-request-completed")
+            // Invalid confirmation key returns the captured 500 error.
+            let bad_confirm = http.call(.Get, "/wp-login.php?action=confirmaction&request_id=${e2id}&confirm_key=wrongkey", "")
+            assert bad_confirm.status == 500
+            assert p8_contains(p8_body(bad_confirm), "The confirmation key is invalid for this personal data request.")
             // Confirm the export request with the link shown when mail is unavailable.
-            let e2_link = p8_confirm_path(p8_body(e2))
-            assert e2_link.len() > 0u64
             let confirmed = http.call(.Get, e2_link.clone(), "")
             assert confirmed.status == 200
-            assert p8_contains(p8_body(confirmed), "has been confirmed")
+            assert p8_contains(p8_body(confirmed), "Thanks for confirming your export request.")
             let bulk_done = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${exid}")].to_vec())
             assert bulk_done.status == 200
             let bdb = p8_body(bulk_done)
-            assert p8_contains(bdb, "Selected requests marked as completed.")
+            assert p8_contains(bdb, "1 request marked as complete.")
             assert p8_contains(bdb, "status-request-completed") && p8_contains(bdb, "Completed")
             // Completion must not create a new request: still two export rows.
             assert p8_count(bdb, "name=\"request_id[]\"") == 2i64
@@ -408,7 +419,8 @@ test "phase8 privacy requests split by kind headings bulk actions and completion
             // Real ZIP download of the completed export request.
             let dl = http.call(.Get, "/wp-admin/export-personal-data.php?action=download&request_id=${exid}", cookie.clone())
             assert dl.status == 200
-            assert p8_header(dl.headers, "Content-Disposition") == "attachment; filename=wp-personal-data-export-${exid}.zip"
+            let cd = p8_header(dl.headers, "Content-Disposition")
+            assert cd.starts_with("attachment; filename=wp-personal-data-file-") && cd.ends_with(".zip")
             assert dl.content_type == "application/zip"
             let zbytes = p8_body_bytes(dl)
             assert zbytes.len() > 4u64 && zbytes[0] == 80u8 && zbytes[1] == 75u8
@@ -416,57 +428,61 @@ test "phase8 privacy requests split by kind headings bulk actions and completion
             assert zarch.find("index.html").is_some() && zarch.find("export.json").is_some()
             let zindex = std.text.from_utf8_slice(zarch.bytes("index.html", zip.Options.default())?.view_of()) ?? ""
             assert p8_contains(zindex, "Personal Data Export") && p8_contains(zindex, "@example.test") && p8_contains(zindex, "Table of Contents")
+            assert p8_contains(zindex, "Report generated for") && p8_contains(zindex, "For site")
             let zjson = std.text.from_utf8_slice(zarch.bytes("export.json", zip.Options.default())?.view_of()) ?? ""
-            assert p8_contains(zjson, "\"groups\"") && p8_contains(zjson, "\"group_id\":\"comments\"") && p8_contains(zjson, "\"group_id\":\"user\"")
+            assert p8_contains(zjson, "\"Personal Data Export for ") && p8_contains(zjson, "\"about\"") && p8_contains(zjson, "\"Report generated for\"")
+            // Download the second, confirmed request: it holds a seeded user and comment.
+            let dl2 = http.call(.Get, "/wp-admin/export-personal-data.php?action=download&request_id=${e2id}", cookie.clone())
+            assert dl2.status == 200
+            let zarch2 = zip.Archive.from_bytes(p8_body_bytes(dl2))?
+            let zindex2 = std.text.from_utf8_slice(zarch2.bytes("index.html", zip.Options.default())?.view_of()) ?? ""
+            assert p8_contains(zindex2, "User&#8217;s profile data.") && p8_contains(zindex2, "Comment Content")
+            let zjson2 = std.text.from_utf8_slice(zarch2.bytes("export.json", zip.Options.default())?.view_of()) ?? ""
+            assert p8_contains(zjson2, "\"user\":{\"group_label\":\"User\"") && p8_contains(zjson2, "\"comments\":{\"group_label\":\"Comments\"") && p8_contains(zjson2, "\"user-") && p8_contains(zjson2, "\"comment-")
+            assert p8_contains(zjson2, "\"User Login Name\"") && p8_contains(zjson2, "\"Comment Author IP\"")
             // Details handler shows the request panel.
             let det = http.call(.Get, "/wp-admin/export-personal-data.php?action=details&request_id=${exid}", cookie.clone())
             assert det.status == 200
             let detb = p8_body(det)
             assert p8_contains(detb, "privacy-request-details") && p8_contains(detb, "export1@example.test") && p8_contains(detb, "Completed")
-            // Resend rotates the confirmation link for the remaining pending export request.
-            let e1_link = p8_confirm_path(p8_body(e1))
-            let e1id = p8_query_int(e1_link, "request_id=")
-            assert e1id > 0i64 && e1id != exid
-            let res = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "resend"), ("request_id[]", "${e1id}")].to_vec())
+            // Resend rotates the confirmation link for the pending erase request.
+            let erid = p8_int_after(erpage, "id=\"requester_")
+            let r1_link = p8_confirm_path(p8_body(r1))
+            assert r1_link.len() > 0u64
+            let res = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "resend"), ("request_id[]", "${erid}")].to_vec())
             assert res.status == 200
             let resb = p8_body(res)
-            assert p8_contains(resb, "Confirmation request resent successfully.")
+            assert p8_contains(resb, "1 confirmation request re-sent successfully.")
             assert !p8_contains(resb, "cannot be resent")
             let resend_link = p8_confirm_path(resb)
-            assert resend_link.len() > 0u64 && resend_link != e1_link
-            let old_confirm = http.call(.Get, e1_link.clone(), "")
-            assert old_confirm.status == 403
+            assert resend_link.len() > 0u64 && resend_link != r1_link
+            let old_confirm = http.call(.Get, r1_link.clone(), "")
+            assert old_confirm.status == 500
             let new_confirm = http.call(.Get, resend_link.clone(), "")
             assert new_confirm.status == 200
+            assert p8_contains(p8_body(new_confirm), "Thanks for confirming your erasure request.")
             // Invalid nonces are rejected on GET actions too.
             let bad_get = http.call(.Get, "/wp-admin/export-personal-data.php?action=resend&request_id=${e1id}&_wpnonce=bad", cookie.clone())
             assert bad_get.status == 403
-            let bad_del = http.call(.Get, "/wp-admin/export-personal-data.php?action=delete&request_id=${e1id}&_wpnonce=bad", cookie.clone())
+            let bad_del = http.call(.Get, "/wp-admin/export-personal-data.php?action=delete&request_id=${exid}&_wpnonce=bad", cookie.clone())
             assert bad_del.status == 403
-            // Erase request must be confirmed before completion.
-            let erid = p8_int_after(erpage, "id=\"requester_")
-            let e_early = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${erid}")].to_vec())
-            assert e_early.status == 200
-            assert p8_contains(p8_body(e_early), "The request must be confirmed before it can be completed.")
-            let r1_link = p8_confirm_path(p8_body(r1))
-            assert r1_link.len() > 0u64
-            let rconf = http.call(.Get, r1_link, "")
-            assert rconf.status == 200
+            // Erase request completion.
             let edone = p8_admin_post(token.clone(), "/wp-admin/erase-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${erid}")].to_vec())
             assert edone.status == 200
             let edb = p8_body(edone)
-            assert p8_contains(edb, "Selected requests marked as completed.") && p8_contains(edb, "status-request-completed")
+            assert p8_contains(edb, "1 request marked as complete.") && p8_contains(edb, "status-request-completed")
             let comments_page = p8_body(http.call(.Get, "/wp-admin/edit-comments.php", cookie.clone()))
             assert p8_contains(comments_page, "Erase me comment") && p8_contains(comments_page, "Anonymous")
             assert !p8_contains(comments_page, "erase1@example.test")
+            // The core eraser anonymizes comments and leaves the user account intact.
             let users_page = p8_body(http.call(.Get, "/wp-admin/users.php", cookie.clone()))
-            assert !p8_contains(users_page, "erase1@example.test") && !p8_contains(users_page, "eraseuser")
+            assert p8_contains(users_page, "erase1@example.test") && p8_contains(users_page, "eraseuser")
             // Delete removes the selected row.
             let del = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "delete"), ("request_id[]", "${exid}")].to_vec())
             assert del.status == 200
             let delb = p8_body(del)
             assert p8_contains(delb, "Selected requests deleted.")
-            assert p8_contains(delb, "export1@example.test") && !p8_contains(delb, "export2@example.test")
+            assert p8_contains(delb, "export2@example.test") && !p8_contains(delb, "export1@example.test")
             // Invalid nonce on a bulk action is rejected.
             let bad = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", "badnonce"), ("action", "delete"), ("request_id[]", "1")].to_vec())
             assert bad.status == 403
@@ -496,38 +512,47 @@ test "privacy request creation confirmation resend complete and guards" {
             assert link.len() > 0u64 && p8_contains(link, "action=confirmaction") && p8_contains(link, "confirm_key=")
             let rid = p8_query_int(link, "request_id=")
             assert rid > 0i64
-            // Invalid confirmation key is rejected.
+            // Duplicate incomplete request is rejected without creating a new row.
+            let dup = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "admin@example.test"), ("send_confirmation_email", "1")].to_vec())
+            assert dup.status == 200
+            let dupb = p8_body(dup)
+            assert p8_contains(dupb, "An incomplete personal data request for this email address already exists.")
+            assert p8_count(dupb, "name=\"request_id[]\"") == 1i64
+            // Invalid confirmation key and missing request return captured 500 errors.
             let bad_key = http.call(.Get, "/wp-login.php?action=confirmaction&request_id=${rid}&confirm_key=deadbeef", "")
-            assert bad_key.status == 403
-            assert p8_contains(p8_body(bad_key), "Invalid confirmation link.")
-            // Pending request cannot be completed or downloaded yet.
-            let early = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "complete"), ("request_id[]", "${rid}")].to_vec())
-            assert p8_contains(p8_body(early), "must be confirmed before it can be completed")
+            assert bad_key.status == 500
+            assert p8_contains(p8_body(bad_key), "The confirmation key is invalid for this personal data request.")
+            let missing_req = http.call(.Get, "/wp-login.php?action=confirmaction&request_id=999999&confirm_key=deadbeef", "")
+            assert missing_req.status == 500
+            assert p8_contains(p8_body(missing_req), "Invalid personal data request.")
+            // Pending request download is still blocked until confirmed.
             let early_dl = http.call(.Get, "/wp-admin/export-personal-data.php?action=download&request_id=${rid}", cookie.clone())
             assert early_dl.status == 200 && p8_contains(p8_body(early_dl), "must be confirmed before it can be downloaded")
             // Confirm through the link token.
             let conf = http.call(.Get, link.clone(), "")
-            assert conf.status == 200 && p8_contains(p8_body(conf), "has been confirmed")
+            assert conf.status == 200 && p8_contains(p8_body(conf), "Thanks for confirming your export request.")
             let conf2 = http.call(.Get, link.clone(), "")
-            assert conf2.status == 200 && p8_contains(p8_body(conf2), "already been confirmed")
+            assert conf2.status == 500 && p8_contains(p8_body(conf2), "This personal data request has expired.")
             // Complete with a valid nonce after confirmation.
             let bad_complete = http.call(.Get, "/wp-admin/export-personal-data.php?action=complete&request_id=${rid}&_wpnonce=bad", cookie.clone())
             assert bad_complete.status == 403
             let done = http.call(.Get, "/wp-admin/export-personal-data.php?action=complete&request_id=${rid}&_wpnonce=${nonce_v}", cookie.clone())
-            assert done.status == 200 && p8_contains(p8_body(done), "Request marked as completed.")
+            assert done.status == 200 && p8_contains(p8_body(done), "1 request marked as complete.")
             // Download ZIP for the admin profile.
             let dl = http.call(.Get, "/wp-admin/export-personal-data.php?action=download&request_id=${rid}", cookie.clone())
             assert dl.status == 200 && dl.content_type == "application/zip"
-            assert p8_header(dl.headers, "Content-Disposition") == "attachment; filename=wp-personal-data-export-${rid}.zip"
+            let cd = p8_header(dl.headers, "Content-Disposition")
+            assert cd.starts_with("attachment; filename=wp-personal-data-file-") && cd.ends_with(".zip")
             let arch = zip.Archive.from_bytes(p8_body_bytes(dl))?
             assert arch.find("index.html").is_some() && arch.find("export.json").is_some()
             let jtext = std.text.from_utf8_slice(arch.bytes("export.json", zip.Options.default())?.view_of()) ?? ""
-            assert p8_contains(jtext, "\"group_id\":\"user\"") && p8_contains(jtext, "admin@example.test") && p8_contains(jtext, "user_login")
+            assert p8_contains(jtext, "\"Personal Data Export for admin@example.test\"") && p8_contains(jtext, "\"about\"") && p8_contains(jtext, "\"user\":{\"group_label\":\"User\"") && p8_contains(jtext, "\"user-1\"")
+            assert p8_contains(jtext, "\"User ID\"") && p8_contains(jtext, "\"User Login Name\"") && p8_contains(jtext, "\"User Display Name\"")
             let htext = std.text.from_utf8_slice(arch.bytes("index.html", zip.Options.default())?.view_of()) ?? ""
-            assert p8_contains(htext, "Personal Data Export") && p8_contains(htext, "User Profile")
+            assert p8_contains(htext, "Personal Data Export") && p8_contains(htext, "Table of Contents") && p8_contains(htext, "Report generated for") && p8_contains(htext, "User&#8217;s profile data.")
             // A completed request cannot be resent; it can be deleted with a valid nonce.
             let res = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", nonce_v.clone()), ("action", "resend"), ("request_id[]", "${rid}")].to_vec())
-            assert p8_contains(p8_body(res), "Only pending requests can be resent.")
+            assert p8_contains(p8_body(res), "1 confirmation request failed to resend.")
             assert p8_contains(p8_body(res), "status-request-completed")
             let bad_delete = p8_admin_post(token.clone(), "/wp-admin/export-personal-data.php", [("_wpnonce", "badnonce"), ("action", "delete"), ("request_id[]", "${rid}")].to_vec())
             assert bad_delete.status == 403

@@ -1,0 +1,5 @@
+POST user_login=bpadmin -> 200
+URL: http://127.0.0.1:8088/wp-login.php?checkemail=confirm
+notices: ['Check your email for the confirmation link, then visit the login page .']
+raw_message_blocks: []
+mails_sent: 1

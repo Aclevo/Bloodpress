@@ -1,0 +1,2 @@
+POST /wp-admin/install.php?step=2 fields={"language": "en_US", "weblog_title": "M32 Install Site", "user_name": "m32install", "admin_password": "weak", "admin_password2": "weak", "admin_email": "m32install@example.test", "submit": "Install WordPress"} -> 200
+URL: http://127.0.0.1:8099/wp-admin/install.php?step=2

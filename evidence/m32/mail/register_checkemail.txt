@@ -1,0 +1,3 @@
+GET /wp-login.php?checkemail=registered -> 200
+notices: ["Registration complete. Please check your email, then visit the login page ."]
+raw_message: []

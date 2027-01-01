@@ -1,0 +1,2 @@
+comment_ID	comment_post_ID	comment_parent	comment_author	comment_author_email	comment_author_url	comment_content	comment_approved	user_id
+15	20	13	bpadmin	admin@example.test	http://127.0.0.1:8088	M32 inline reply 1798770788	1	1

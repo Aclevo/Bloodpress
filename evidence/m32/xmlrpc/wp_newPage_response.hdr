@@ -1,0 +1,2 @@
+POST /xmlrpc.php wp.newPage -> 200
+Content-Type: text/xml; charset=UTF-8

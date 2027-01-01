@@ -1,0 +1,2 @@
+POST /xmlrpc.php metaWeblog.getPost -> 200
+Content-Type: text/xml; charset=UTF-8

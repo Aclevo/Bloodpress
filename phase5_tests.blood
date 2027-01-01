@@ -193,7 +193,7 @@ test "phase5 anonymous comment moderation flow and forms" {
             assert p5_index(lb, "Author") >= 0i64
             assert p5_index(lb, "In response to") >= 0i64
             assert p5_index(lb, "Submitted on") >= 0i64
-            assert p5_index(lb, "name=\"replycontent\"") >= 0i64
+            assert p5_index(lb, "name=\"content\"") >= 0i64
             assert p5_index(lb, "name=\"newcomment_author\"") >= 0i64
             assert p5_index(lb, "name=\"newcomment_author_email\"") >= 0i64
             assert p5_index(lb, "name=\"newcomment_author_url\"") >= 0i64
@@ -204,7 +204,9 @@ test "phase5 anonymous comment moderation flow and forms" {
             let nv = nonce("moderate-comment", 1i64)
             let appr = http.call(.Get, "/wp-admin/edit-comments.php?action=approve&c=${cid}&_wpnonce=${nv}", cookie.clone())
             assert appr.status == 302
-            assert p5_index(p5_header(appr.headers, "Location"), "message=approved") >= 0i64
+            assert p5_index(p5_header(appr.headers, "Location"), "p=1&approved=1") >= 0i64
+            let notice_page = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?p=1&approved=1", cookie.clone()))
+            assert p5_index(notice_page, "1 comment approved.") >= 0i64
             // approved comment appears on front for visitors, without edit controls
             let front_after = http.call(.Get, "/?p=1", "")
             assert front_after.status == 200
@@ -460,7 +462,9 @@ test "phase5 admin comments moderation actions and quick edit" {
             // reply link opens inline reply form
             let open = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?action=reply&c=${hid}", cookie.clone()))
             assert p5_index(open, "id=\"reply-row-${hid}\" style=\"display:table-row;\"") >= 0i64
-            assert p5_index(open, "name=\"replycontent\"") >= 0i64
+            assert p5_index(open, "name=\"content\"") >= 0i64
+            assert p5_index(open, "action=\"/wp-admin/admin-ajax.php\"") >= 0i64
+            assert p5_index(open, "name=\"_ajax_nonce-replyto-comment\"") >= 0i64
             // inline reply submit
             let rsub = http.call(.Post, "/wp-admin/edit-comments.php", form_hdrs.clone(), p5_form([
                 ("action", "replyto"), ("comment_ID", "${hid}"), ("comment_post_ID", "1"), ("status", "1"), ("_wpnonce", nv.clone()),
@@ -630,6 +634,75 @@ test "phase5 discussion settings defaults save and effects" {
             // front form appears again for anonymous visitors
             let anon2 = p5_body(http.call(.Get, "/?p=1", ""))
             assert p5_index(anon2, "id=\"commentform\"") >= 0i64
+        }
+    }
+}
+
+test "phase5 comment.php actions notices and admin ajax inline reply" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp5")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p5_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let token = p5_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let form_hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let nv = nonce("moderate-comment", 1i64)
+            let ajax_nv = nonce("replyto-comment", 1i64)
+            let hold = p5_rest_json(token.clone(), "POST", "/wp/v2/comments", "{\"post\":1,\"content\":\"Comment action target\",\"status\":\"hold\"}")
+            assert hold.status == 201
+            let cid = p5_int_after(p5_body(hold), "\"id\":")
+            // comment.php row actions redirect with WordPress query flags and notices.
+            let appr = http.call(.Get, "/wp-admin/comment.php?action=approvecomment&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert appr.status == 302
+            assert p5_index(p5_header(appr.headers, "Location"), "/wp-admin/edit-comments.php?p=1&approved=1") >= 0i64
+            let appr_page = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?p=1&approved=1", cookie.clone()))
+            assert p5_index(appr_page, "1 comment approved.") >= 0i64
+            let unappr = http.call(.Get, "/wp-admin/comment.php?action=unapprovecomment&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert unappr.status == 302
+            assert p5_index(p5_header(unappr.headers, "Location"), "/wp-admin/edit-comments.php?p=1&unapproved=1") >= 0i64
+            let mod_page = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?comment_status=moderated", cookie.clone()))
+            assert p5_index(mod_page, "Comment action target") >= 0i64
+            let _ = http.call(.Get, "/wp-admin/comment.php?action=approvecomment&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            let spam = http.call(.Get, "/wp-admin/comment.php?action=spamcomment&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert spam.status == 302
+            let sloc = p5_header(spam.headers, "Location")
+            assert p5_index(sloc, "spammed=1&ids=${cid}") >= 0i64
+            let spam_page = p5_body(http.call(.Get, sloc, cookie.clone()))
+            assert p5_index(spam_page, "1 comment marked as spam. Undo") >= 0i64
+            let unspam = http.call(.Get, "/wp-admin/comment.php?action=unspamcomment&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert unspam.status == 302
+            assert p5_index(p5_header(unspam.headers, "Location"), "unspammed=1") >= 0i64
+            let unspam_page = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?unspammed=1", cookie.clone()))
+            assert p5_index(unspam_page, "1 comment restored from the spam.") >= 0i64
+            let trash = http.call(.Get, "/wp-admin/comment.php?action=trashcomment&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert trash.status == 302
+            let tloc = p5_header(trash.headers, "Location")
+            assert p5_index(tloc, "trashed=1&ids=${cid}") >= 0i64
+            let trash_page = p5_body(http.call(.Get, tloc, cookie.clone()))
+            assert p5_index(trash_page, "1 comment moved to the Trash. Undo") >= 0i64
+            let restore = http.call(.Get, "/wp-admin/comment.php?action=untrashcomment&c=${cid}&_wpnonce=${nv}", cookie.clone())
+            assert restore.status == 302
+            assert p5_index(p5_header(restore.headers, "Location"), "untrashed=1") >= 0i64
+            let restore_page = p5_body(http.call(.Get, "/wp-admin/edit-comments.php?untrashed=1", cookie.clone()))
+            assert p5_index(restore_page, "1 comment restored from the Trash.") >= 0i64
+            // Inline reply posts to admin-ajax.php and returns WP_Ajax_Response XML.
+            let bad_ajax = http.call(.Post, "/wp-admin/admin-ajax.php", form_hdrs.clone(), p5_form([("action", "replyto-comment"), ("comment_ID", "${cid}"), ("comment_post_ID", "1"), ("content", "Bad nonce reply"), ("_ajax_nonce-replyto-comment", "bad")]))
+            assert bad_ajax.status == 403
+            let empty_ajax = http.call(.Post, "/wp-admin/admin-ajax.php", form_hdrs.clone(), p5_form([("action", "replyto-comment"), ("comment_ID", "${cid}"), ("comment_post_ID", "1"), ("content", "   "), ("_ajax_nonce-replyto-comment", ajax_nv.clone()), ("position", "-1"), ("mode", "single"), ("_wp_unfiltered_html_comment", "")]))
+            assert empty_ajax.status == 200
+            assert p5_index(p5_body(empty_ajax), "Please type your comment text.") >= 0i64
+            let ajax = http.call(.Post, "/wp-admin/admin-ajax.php", form_hdrs.clone(), p5_form([("action", "replyto-comment"), ("comment_ID", "${cid}"), ("comment_post_ID", "1"), ("content", "Ajax inline reply"), ("_ajax_nonce-replyto-comment", ajax_nv), ("position", "-1"), ("mode", "single"), ("_wp_unfiltered_html_comment", "")]))
+            assert ajax.status == 200
+            assert p5_index(ajax.content_type, "text/xml") >= 0i64
+            let ab = p5_body(ajax)
+            assert p5_index(ab, "<wp_ajax>") >= 0i64
+            assert p5_index(ab, "<response action='replyto-comment-") >= 0i64
+            assert p5_index(ab, "<tr id='comment-") >= 0i64
+            assert p5_index(ab, "Ajax inline reply") >= 0i64
+            let front2 = p5_body(http.call(.Get, "/?p=1", ""))
+            assert p5_index(front2, "Ajax inline reply") >= 0i64
         }
     }
 }

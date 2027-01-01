@@ -1,0 +1,4 @@
+POST user_login=m32nobody@example.test -> 200
+URL: http://127.0.0.1:8088/wp-login.php?action=lostpassword
+notices: ['Please enter your username or email address. You will receive an email message with instructions on how to reset your password.', 'Error: There is no account with that username or email address.']
+requested_uri: []

@@ -1,0 +1,2 @@
+GET /wp-login.php?login=bpadmin&key=9cs8lNtvQtCJVkJdfcks&action=rp&wp_lang=en_US -> 200
+set-cookie: wordpress_test_cookie=WP%20Cookie%20check; path=/; HttpOnly, wp_lang=en_US; path=/; HttpOnly

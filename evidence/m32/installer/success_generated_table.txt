@@ -1,0 +1,13 @@
+<table class="form-table install-success">
+	<tr>
+		<th>Username</th>
+		<td>m32install</td>
+	</tr>
+	<tr>
+		<th>Password</th>
+		<td>
+							<code>7JbV2L4yqEM3</code><br />
+						<p><strong><em>Note that password</em></strong> carefully! It is a <em>random</em> password that was generated just for you.</p>
+		</td>
+	</tr>
+</table>

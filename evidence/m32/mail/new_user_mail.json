@@ -1,0 +1,18 @@
+[
+  {
+    "time": "2027-01-01T02:22:18+00:00",
+    "to": "admin@example.test",
+    "subject": "[Bloodpress Lab] New User Registration",
+    "message": "New user registration on your site Bloodpress Lab:\r\n\r\nUsername: m32notif1798770137\r\n\r\nEmail: m32notif1798770137@example.test\r\n",
+    "headers": "",
+    "attachments": []
+  },
+  {
+    "time": "2027-01-01T02:22:18+00:00",
+    "to": "m32notif1798770137@example.test",
+    "subject": "[Bloodpress Lab] Login Details",
+    "message": "To set your password, visit the following address:\r\n\r\nhttp://127.0.0.1:8088/wp-login.php?login=m32notif1798770137&key=tv1Tl5TVba1czhQZIODN&action=rp\r\n",
+    "headers": "",
+    "attachments": []
+  }
+]

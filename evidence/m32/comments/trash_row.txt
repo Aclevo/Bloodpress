@@ -1,0 +1,3 @@
+db_status=trash
+row=
+links=[]

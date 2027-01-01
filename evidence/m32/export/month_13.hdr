@@ -1,0 +1,4 @@
+GET /wp-admin/export.php?download=true&content=posts&post_start_date=2027-13 -> 200
+Content-Type: text/xml; charset=UTF-8
+Content-Disposition: attachment; filename=bloodpresslab.WordPress.2027-01-01.xml
+Content-Length: 3069

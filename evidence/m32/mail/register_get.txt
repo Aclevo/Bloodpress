@@ -1,0 +1,9 @@
+GET /wp-login.php?action=register -> 200
+forms/inputs:
+<form name="registerform" id="registerform" action="http://127.0.0.1:8088/wp-login.php?action=register" method="post" novalidate="novalidate">
+<label for="user_login">
+<input type="text" name="user_login" id="user_login" class="input ltr" value="" size="20" autocapitalize="off" autocomplete="username" required="required" />
+<label for="user_email">
+<input type="email" name="user_email" id="user_email" class="input" value="" size="25" autocomplete="email" required="required" />
+<input type="hidden" name="redirect_to" value="" />
+<input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="Register" />

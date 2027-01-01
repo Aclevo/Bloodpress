@@ -1,0 +1,15 @@
+{
+  "status_label": "Pending",
+  "next_steps": "Waiting for confirmation",
+  "nonces": [
+    "15905afb4a"
+  ],
+  "exporters_count": [
+    "3"
+  ],
+  "erasers_count": [],
+  "links": [
+    "http://127.0.0.1:8088/wp-admin/export-personal-data.php?action=complete&request_id%5B0%5D=31&_wpnonce=b0c0d71eb7"
+  ],
+  "text": "Select m32p21798770525@example.test m32p21798770525@example.test Download personal data Downloading data... Download personal data again Download failed. Retry | Complete request Show more details Show more details Pending 1 second ago Waiting for confirmation"
+}

@@ -191,20 +191,32 @@ test "m23 lost password sends reset link and resets password" {
             assert bad.status == 200
             assert m23_contains(m23_body(bad), "Error: There is no account with that username or email address.")
             let good = http.call(.Post, "/wp-login.php?action=lostpassword", "Content-Type: application/x-www-form-urlencoded", m23_form([("user_login", "admin")]))
-            assert good.status == 200
-            assert m23_contains(m23_body(good), "Check your email for the password reset link.")
+            assert good.status == 302
+            match good.header("Location") {
+                .Some(loc) => assert loc == "/wp-login.php?checkemail=confirm"
+                .None => assert false,
+            }
+            let confirm_page = http.call(.Get, "/wp-login.php?checkemail=confirm", "")
+            assert confirm_page.status == 200
+            assert m23_contains(m23_body(confirm_page), "Check your email for the confirmation link, then visit the")
             let raw = m23_read(sink.clone())
             assert m23_contains(raw, "To: admin@example.test")
             assert m23_contains(raw, "Subject: [Bloodpress Lab] Password Reset")
-            assert m23_contains(raw, "action=rp&key=")
-            let key = m23_token_after(raw.clone(), "action=rp&key=")
-            assert key.len() > 10u64
-            let reset_path = "/wp-login.php?action=rp&key=${key}&login=admin"
+            assert m23_contains(raw, "Site Name: Bloodpress Lab")
+            assert m23_contains(raw, "login=admin&key=")
+            assert m23_contains(raw, "action=rp&wp_lang=en_US")
+            let key = m23_token_after(raw.clone(), "&key=")
+            assert key.len() == 20u64
+            let reset_path = "/wp-login.php?login=admin&key=${key}&action=rp"
             let form_get = http.call(.Get, reset_path.clone(), "")
             assert form_get.status == 200
-            assert m23_contains(m23_body(form_get), "Reset Password")
-            assert m23_contains(m23_body(form_get), "name=\"pass1\"")
-            let changed = http.call(.Post, "/wp-login.php?action=rp", "Content-Type: application/x-www-form-urlencoded", m23_form([("rp_login", "admin"), ("rp_key", key.clone()), ("pass1", "newpass123"), ("pass2", "newpass123")]))
+            let fgb = m23_body(form_get)
+            assert m23_contains(fgb, "Reset Password")
+            assert m23_contains(fgb, "name=\"pass1\"")
+            assert m23_contains(fgb, "action=\"/wp-login.php?action=resetpass\"")
+            assert m23_contains(fgb, "name=\"user_login\"")
+            assert m23_contains(fgb, "name=\"rp_key\"")
+            let changed = http.call(.Post, "/wp-login.php?action=resetpass", "Content-Type: application/x-www-form-urlencoded", m23_form([("user_login", "admin"), ("rp_key", key.clone()), ("pass1", "newpass123"), ("pass2", "newpass123")]))
             assert changed.status == 200
             assert m23_contains(m23_body(changed), "Your password has been reset.")
             let (old_login, old_token) = m23_login("admin", "admin123")
@@ -265,16 +277,24 @@ test "m23 admin email change requires confirmation" {
             let ab = m23_body(after)
             assert m23_contains(ab, "value=\"admin@example.test\"")
             assert !m23_contains(ab, "value=\"newadmin@example.test\"")
-            assert m23_contains(ab, "There is a pending email change for newadmin@example.test")
+            assert m23_contains(ab, "There is a pending change of the administration email to")
+            assert m23_contains(ab, "The administration email address has not been updated yet. Please check the inbox at newadmin@example.test for a confirmation email.")
             let raw = m23_read(sink.clone())
             assert m23_contains(raw, "To: newadmin@example.test")
-            assert m23_contains(raw, "Subject: [Bloodpress Lab] New Administration Email Address")
-            assert m23_contains(raw, "confirm_admin_email&key=")
-            let key = m23_token_after(raw.clone(), "confirm_admin_email&key=")
-            assert key.len() > 10u64
-            let confirm = http.call(.Get, "/wp-admin/options-general.php?action=confirm_admin_email&key=${key}", cookie.clone())
-            assert confirm.status == 200
-            assert m23_contains(m23_body(confirm), "Administration email address updated.")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] New Admin Email Address")
+            assert m23_contains(raw, "A site administrator (admin) recently requested")
+            assert m23_contains(raw, "options.php?adminhash=")
+            let key = m23_token_after(raw.clone(), "adminhash=")
+            assert key.len() == 32u64
+            let confirm = http.call(.Get, "/wp-admin/options.php?adminhash=${key}", cookie.clone())
+            assert confirm.status == 302
+            match confirm.header("Location") {
+                .Some(loc) => assert loc == "/wp-admin/options-general.php?updated=true&admin_email_updated=true"
+                .None => assert false,
+            }
+            let after_confirm = http.call(.Get, "/wp-admin/options-general.php?updated=true&admin_email_updated=true", cookie.clone())
+            assert after_confirm.status == 200
+            assert m23_contains(m23_body(after_confirm), "Administration email updated.")
             assert m23_get_option(db_path.clone(), "new_admin_email", "")? == "newadmin@example.test"
             let after2 = http.call(.Get, "/wp-admin/options-general.php", cookie)
             assert m23_contains(m23_body(after2), "value=\"newadmin@example.test\"")
@@ -311,7 +331,10 @@ test "m23 comment and moderation notification toggles" {
             let anon1 = http.call(.Post, "/wp-comments-post.php", "Content-Type: application/x-www-form-urlencoded\r\n", m23_form([("comment", "Held comment one"), ("author", "Anon One"), ("email", "anon1@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0")]))
             assert anon1.status == 302
             let raw2 = m23_read(sink.clone())
-            assert m23_contains(raw2, "Subject: [Bloodpress Lab] Comment awaiting moderation on Hello world!")
+            assert m23_contains(raw2, "Subject: [Bloodpress Lab] Please moderate: \"Hello world!\"")
+            assert m23_contains(raw2, "is waiting for your approval")
+            assert m23_contains(raw2, "Approve it: http://127.0.0.1:8080/wp-admin/comment.php?action=approve&c=")
+            assert m23_contains(raw2, "comment_status=moderated#wpbody-content")
             assert m23_contains(raw2, "Held comment one")
             // moderation_notify=0 suppresses held comment mail.
             m23_clear_sink(sink.clone())
@@ -344,10 +367,17 @@ test "m23 new user notification checkbox controls mail" {
             ]))
             assert with_mail.status == 302
             let raw = m23_read(sink.clone())
-            assert m23_contains(raw, "To: notified@example.test")
+            assert m23_contains(raw, "To: admin@example.test")
             assert m23_contains(raw, "Subject: [Bloodpress Lab] New User Registration")
+            assert m23_contains(raw, "New user registration on your site Bloodpress Lab:")
             assert m23_contains(raw, "Username: notified")
-            assert m23_contains(raw, "Password: secret123")
+            assert m23_contains(raw, "Email: notified@example.test")
+            assert m23_contains(raw, "To: notified@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] Login Details")
+            assert m23_contains(raw, "To set your password, visit the following address:")
+            assert m23_contains(raw, "login=notified&key=")
+            assert m23_contains(raw, "&action=rp")
+            assert !m23_contains(raw, "Password: secret123")
             m23_clear_sink(sink.clone())
             let without_mail = http.call(.Post, "/wp-admin/user-new.php", cookie, m23_form([
                 ("_wpnonce", nv), ("user_login", "quiet"), ("email", "quiet@example.test"),
@@ -383,10 +413,17 @@ test "m23 registration sends confirmation mail and creates user" {
             assert done.status == 200
             assert m23_contains(m23_body(done), "Registration complete. Please check your email, then visit the")
             let raw = m23_read(sink.clone())
-            assert m23_contains(raw, "To: reguser@example.test")
-            assert m23_contains(raw, "Subject: [Bloodpress Lab] Registration Confirmation")
+            assert m23_contains(raw, "To: admin@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] New User Registration")
+            assert m23_contains(raw, "New user registration on your site Bloodpress Lab:")
             assert m23_contains(raw, "Username: reguser")
-            assert m23_contains(raw, "action=rp&key=")
+            assert m23_contains(raw, "Email: reguser@example.test")
+            assert m23_contains(raw, "To: reguser@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] Login Details")
+            assert m23_contains(raw, "To set your password, visit the following address:")
+            assert m23_contains(raw, "login=reguser&key=")
+            let rkey = m23_token_after(raw.clone(), "&key=")
+            assert rkey.len() == 20u64
         }
         let db = bsqlite.Database.open_rw(db_path.clone())?
         defer db.close()
@@ -396,6 +433,68 @@ test "m23 registration sends confirmation mail and creates user" {
                 assert acc.user.email == "reguser@example.test"
             }
             .None => assert false,
+        }
+    }
+}
+
+test "m23 privacy confirmation resend and erasure fulfilled mails" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        let sink = std.path.join(tmp.path(), "mail.sink")
+        m23_configure_sink(db_path.clone(), sink.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let (login, token) = m23_login("admin", "admin123")
+            assert login.status == 302
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let form_hdrs = "${cookie}Content-Type: application/x-www-form-urlencoded\r\n"
+            let nv = nonce("privacy_request", 1i64)
+            let create = http.call(.Post, "/wp-admin/export-personal-data.php", form_hdrs.clone(), m23_form([("_wpnonce", nv.clone()), ("action", "add_export_personal_data_request"), ("type_of_action", "export_personal_data"), ("username_or_email_for_privacy_request", "admin@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")]))
+            assert create.status == 200
+            let raw = m23_read(sink.clone())
+            assert m23_contains(raw, "To: admin@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] Confirm Action: Export Personal Data")
+            assert m23_contains(raw, "A request has been made to perform the following action on your account:")
+            assert m23_contains(raw, "     Export Personal Data")
+            assert m23_contains(raw, "To confirm this, please click on the following link:")
+            assert m23_contains(raw, "Regards,\r\nAll at Bloodpress Lab")
+            let eid = parse_uint(m23_token_after(raw.clone(), "request_id="))
+            let ekey1 = m23_token_after(raw.clone(), "confirm_key=")
+            assert eid > 0i64 && ekey1.len() == 20u64
+            // Resend sends a fresh key to the same requester.
+            m23_clear_sink(sink.clone())
+            let resend = http.call(.Post, "/wp-admin/export-personal-data.php", form_hdrs.clone(), m23_form([("_wpnonce", nv.clone()), ("action", "resend"), ("request_id[]", "${eid}")]))
+            assert resend.status == 200
+            let rraw = m23_read(sink.clone())
+            assert m23_contains(rraw, "Subject: [Bloodpress Lab] Confirm Action: Export Personal Data")
+            let ekey2 = m23_token_after(rraw.clone(), "confirm_key=")
+            assert ekey2.len() == 20u64 && ekey2 != ekey1
+            let conf = http.call(.Get, "/wp-login.php?action=confirmaction&request_id=${eid}&confirm_key=${ekey2}", "")
+            assert conf.status == 200
+            assert m23_contains(m23_body(conf), "Thanks for confirming your export request.")
+            // Erase request mail, confirmation, completion and fulfilled mail.
+            m23_clear_sink(sink.clone())
+            let erase = http.call(.Post, "/wp-admin/erase-personal-data.php", form_hdrs.clone(), m23_form([("_wpnonce", nv.clone()), ("action", "add_remove_personal_data_request"), ("type_of_action", "remove_personal_data"), ("username_or_email_for_privacy_request", "admin@example.test"), ("send_confirmation_email", "1"), ("submit", "Send Request")]))
+            assert erase.status == 200
+            let eraw = m23_read(sink.clone())
+            assert m23_contains(eraw, "Subject: [Bloodpress Lab] Confirm Action: Erase Personal Data")
+            assert m23_contains(eraw, "     Erase Personal Data")
+            let erid = parse_uint(m23_token_after(eraw.clone(), "request_id="))
+            let erkey = m23_token_after(eraw.clone(), "confirm_key=")
+            assert erid > 0i64 && erkey.len() == 20u64
+            let econf = http.call(.Get, "/wp-login.php?action=confirmaction&request_id=${erid}&confirm_key=${erkey}", "")
+            assert econf.status == 200
+            assert m23_contains(m23_body(econf), "Thanks for confirming your erasure request.")
+            m23_clear_sink(sink.clone())
+            let done = http.call(.Post, "/wp-admin/erase-personal-data.php", form_hdrs, m23_form([("_wpnonce", nv), ("action", "complete"), ("request_id[]", "${erid}")]))
+            assert done.status == 200
+            let draw = m23_read(sink.clone())
+            assert m23_contains(draw, "To: admin@example.test")
+            assert m23_contains(draw, "Subject: [Bloodpress Lab] Erasure Request Fulfilled")
+            assert m23_contains(draw, "Your request to erase your personal data on Bloodpress Lab has been completed.")
+            assert m23_contains(draw, "Regards,\r\nAll at Bloodpress Lab")
         }
     }
 }

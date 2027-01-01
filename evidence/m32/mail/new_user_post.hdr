@@ -1,0 +1,2 @@
+POST /wp-admin/user-new.php user_login=m32notifyuser -> 302
+Location: users.php?update=add&id=9

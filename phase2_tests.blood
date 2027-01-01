@@ -337,9 +337,13 @@ test "phase2 install generated password is not shown" {
             ]))
             assert step2.status == 200
             let body = p2_body(step2)
-            assert p2_index(body, "Your password was auto-generated.") >= 0i64
-            let check = render_install_success("Generated Site", "genadmin", true)
-            assert p2_index(check, "Your password was auto-generated.") >= 0i64
+            assert p2_index(body, "Note that password") >= 0i64
+            assert p2_index(body, "It is a <em>random</em> password that was generated just for you.") >= 0i64
+            assert p2_index(body, "<code>") >= 0i64
+            assert p2_index(body, "Your chosen password.") < 0i64
+            let check = render_install_success("Generated Site", "genadmin", true, "GenPass12345")
+            assert p2_index(check, "<code>GenPass12345</code>") >= 0i64
+            assert p2_index(check, "Note that password") >= 0i64
             assert p2_index(check, "Your chosen password.") < 0i64
         }
     }
@@ -766,6 +770,42 @@ test "phase2 users, roles, profile and subscriber access matrix" {
                 assert verify_password(acc.pass_hash, "subpass1")
             }
             .None => assert false
+        }
+    }
+}
+
+test "phase2 installer failure strings match WordPress 7.2" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp2")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        p2_empty_db(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let _ = http.call(.Get, "/wp-admin/install.php")
+            let _ = http.call(.Post, "/wp-admin/install.php?step=1", "Content-Type: application/x-www-form-urlencoded", p2_body_form([("language", "en_US")]))
+            let hdrs = "Content-Type: application/x-www-form-urlencoded"
+            let base = [("language", "en_US"), ("weblog_title", "Title"), ("user_name", "goodadmin"), ("admin_password", "GoodPass123!"), ("admin_password2", "GoodPass123!"), ("admin_email", "good@example.test"), ("submit", "Install Bloodpress")]
+            let empty_user = http.call(.Post, "/wp-admin/install.php?step=2", hdrs, p2_body_form([("language", "en_US"), ("weblog_title", "Title"), ("user_name", ""), ("admin_password", "GoodPass123!"), ("admin_password2", "GoodPass123!"), ("admin_email", "good@example.test"), ("submit", "Install Bloodpress")]))
+            assert empty_user.status == 200
+            assert p2_index(p2_body(empty_user), "Please provide a valid username.") >= 0i64
+            let bad_user = http.call(.Post, "/wp-admin/install.php?step=2", hdrs, p2_body_form([("language", "en_US"), ("weblog_title", "Title"), ("user_name", "bad user!"), ("admin_password", "GoodPass123!"), ("admin_password2", "GoodPass123!"), ("admin_email", "good@example.test"), ("submit", "Install Bloodpress")]))
+            let bub = p2_body(bad_user)
+            assert p2_index(bub, "The username you provided has invalid characters.") >= 0i64
+            assert p2_index(bub, "<p class=\"message\">") >= 0i64
+            let mismatch = http.call(.Post, "/wp-admin/install.php?step=2", hdrs, p2_body_form([("language", "en_US"), ("weblog_title", "Title"), ("user_name", "goodadmin"), ("admin_password", "GoodPass123!"), ("admin_password2", "OtherPass123!"), ("admin_email", "good@example.test"), ("submit", "Install Bloodpress")]))
+            assert p2_index(p2_body(mismatch), "Your passwords do not match. Please try again.") >= 0i64
+            let empty_email = http.call(.Post, "/wp-admin/install.php?step=2", hdrs, p2_body_form([("language", "en_US"), ("weblog_title", "Title"), ("user_name", "goodadmin"), ("admin_password", "GoodPass123!"), ("admin_password2", "GoodPass123!"), ("admin_email", ""), ("submit", "Install Bloodpress")]))
+            assert p2_index(p2_body(empty_email), "You must provide an email address.") >= 0i64
+            let bad_email = http.call(.Post, "/wp-admin/install.php?step=2", hdrs, p2_body_form([("language", "en_US"), ("weblog_title", "Title"), ("user_name", "goodadmin"), ("admin_password", "GoodPass123!"), ("admin_password2", "GoodPass123!"), ("admin_email", "notanemail"), ("submit", "Install Bloodpress")]))
+            assert p2_index(p2_body(bad_email), "Sorry, that is not a valid email address. Email addresses look like username@example.com.") >= 0i64
+            // Empty site title is accepted and a chosen password gets the chosen-password note.
+            let ok = http.call(.Post, "/wp-admin/install.php?step=2", hdrs, p2_body_form([("language", "en_US"), ("weblog_title", ""), ("user_name", "goodadmin"), ("admin_password", "GoodPass123!"), ("admin_password2", "GoodPass123!"), ("admin_email", "good@example.test"), ("submit", "Install Bloodpress")]))
+            assert ok.status == 200
+            let okb = p2_body(ok)
+            assert p2_index(okb, "Bloodpress has been installed. Thank you, and enjoy!") >= 0i64
+            assert p2_index(okb, "<p><em>Your chosen password.</em></p>") >= 0i64
+            assert p2_index(okb, "Note that password") < 0i64
+            let _ = base
         }
     }
 }

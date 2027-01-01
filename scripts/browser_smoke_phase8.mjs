@@ -262,7 +262,7 @@ async function main() {
     assert(download.status === 200, 'export status');
     assert(download.ct === 'text/xml; charset=UTF-8', 'export content type ' + download.ct);
     const today = new Date().toISOString().slice(0, 10);
-    assert(download.cd === `attachment; filename=bloodpresslab.Bloodpress.${today}.xml`, 'export disposition ' + download.cd);
+    assert(download.cd === `attachment; filename=bloodpresslab.WordPress.${today}.xml`, 'export disposition ' + download.cd);
     assert(download.cdesc === 'File Transfer', 'export content description ' + download.cdesc);
     assert(!download.bad, 'export XML parses');
     for (const el of ['wxr_version', 'wp:base_site_url', 'wp:base_blog_url', 'wp:author', 'wp:category', 'wp:comment', 'Phase Eight Smoke Post', 'Hello world!', 'Sample Page', 'Privacy Policy']) {
@@ -273,7 +273,7 @@ async function main() {
     const mediaDl = await evaluate(`fetch('/wp-admin/export.php?download=true&content=attachment').then(r => r.text())`);
     assert(mediaDl.includes('<rss version="2.0"') && mediaDl.includes('<wp:wxr_version>1.2</wp:wxr_version>'), 'media export valid XML');
     const badMonth = await evaluate(`fetch('/wp-admin/export.php?download=true&content=posts&post_start_date=12').then(async r => ({s: r.status, t: await r.text()}))`);
-    assert(badMonth.s === 400 && badMonth.t.includes('Invalid date filter. Use the YYYY-MM format.') && !badMonth.t.includes('<rss'), 'malformed export month is rejected');
+    assert(badMonth.s === 200 && badMonth.t.includes('<rss') && !badMonth.t.includes('Invalid date filter. Use the YYYY-MM format.'), 'malformed export month returns XML');
 
     // 7. Privacy export and erase request creation and pending row.
     await navigate(`${base}/wp-admin/export-personal-data.php`);
@@ -296,7 +296,7 @@ async function main() {
     const confirmHref = await evaluate(`document.querySelector('a.privacy-confirmation-link') ? document.querySelector('a.privacy-confirmation-link').getAttribute('href') : ''`);
     assert(confirmHref.includes('/wp-login.php?action=confirmaction&request_id='), 'privacy confirmation link shown');
     await navigate(confirmHref.startsWith('http') ? confirmHref : base + confirmHref);
-    assert((await evaluate('document.body.textContent')).includes('has been confirmed'), 'privacy confirmation page');
+    assert((await evaluate('document.body.textContent')).includes('Thanks for confirming your export request.'), 'privacy confirmation page');
     await navigate(`${base}/wp-admin/erase-personal-data.php`);
     assert((await evaluate('document.title')) === 'Erase Personal Data ‹ Bloodpress Lab — Bloodpress', 'privacy erase title');
     body = await evaluate('document.body.textContent');
@@ -323,14 +323,14 @@ async function main() {
       form.querySelector('button[name="bulk_action"]').click();
       true;
     `);
-    await waitFor(`document.body.textContent.includes('Selected requests marked as completed.')`, 'privacy bulk complete');
+    await waitFor(`document.body.textContent.includes('1 request marked as complete.')`, 'privacy bulk complete');
     body = await evaluate('document.body.textContent');
     assert(body.includes('Completed'), 'privacy completed status');
     assert(await evaluate(`!!document.querySelector('tr.status-request-completed a[href*="action=download"]')`), 'privacy download link');
     const privDownload = await evaluate(`
       fetch(document.querySelector('tr.status-request-completed a[href*="action=download"]').getAttribute('href')).then(async r => { const b = new Uint8Array(await r.arrayBuffer()); return {status: r.status, cd: r.headers.get('Content-Disposition'), ct: r.headers.get('Content-Type'), b0: b[0], b1: b[1]}; })
     `);
-    assert(privDownload.status === 200 && privDownload.cd.startsWith('attachment; filename=wp-personal-data-export-') && privDownload.cd.endsWith('.zip'), 'privacy download response ' + JSON.stringify(privDownload).slice(0, 200));
+    assert(privDownload.status === 200 && privDownload.cd.startsWith('attachment; filename=wp-personal-data-file-') && privDownload.cd.endsWith('.zip'), 'privacy download response ' + JSON.stringify(privDownload).slice(0, 200));
     assert(privDownload.ct === 'application/zip' && privDownload.b0 === 80 && privDownload.b1 === 75, 'privacy download is a zip');
     // Bulk delete removes the completed export row.
     await evaluate(`

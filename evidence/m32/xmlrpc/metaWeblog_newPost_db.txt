@@ -1,0 +1,2 @@
+ID	post_title	post_content	post_status	post_type	post_name	post_author
+47	M32 MetaWeblog Post 1798770659	M32 metaweblog body 1798770659	publish	post	m32-metaweblog-post-1798770659	1
