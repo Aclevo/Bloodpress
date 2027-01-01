@@ -1692,16 +1692,64 @@ fn rest_settings(
     rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
 }
 
-fn rest_types() -> str {
-    "{\"post\":{\"capabilities\":{},\"description\":\"\",\"hierarchical\":false,\"name\":\"Posts\",\"slug\":\"post\",\"rest_base\":\"posts\",\"taxonomies\":[\"category\",\"post_tag\"]},\"page\":{\"capabilities\":{},\"description\":\"\",\"hierarchical\":true,\"name\":\"Pages\",\"slug\":\"page\",\"rest_base\":\"pages\",\"taxonomies\":[]},\"attachment\":{\"capabilities\":{},\"description\":\"\",\"hierarchical\":false,\"name\":\"Media\",\"slug\":\"attachment\",\"rest_base\":\"media\",\"taxonomies\":[]}}"
+fn rest_type_json(home: str, slug: str, description: str, hierarchical: bool, name: str, icon: str, taxonomies_json: str, rest_base: str) -> str {
+    let hier = if hierarchical { "true" } else { "false" }
+    let icon_json = if icon.len() == 0u64 { "null" } else { "\"${json_esc(icon)}\"" }
+    let base_e = json_esc(rest_base)
+    "{\"description\":\"${json_esc(description)}\",\"hierarchical\":${hier},\"has_archive\":false,\"name\":\"${json_esc(name)}\",\"slug\":\"${json_esc(slug)}\",\"icon\":${icon_json},\"taxonomies\":${taxonomies_json},\"rest_base\":\"${base_e}\",\"rest_namespace\":\"wp/v2\",\"template\":[],\"template_lock\":false,\"_links\":{\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/types\"}],\"wp:items\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/${base_e}\"}],\"curies\":[{\"name\":\"wp\",\"href\":\"https://api.w.org/{rel}\",\"templated\":true}]}}"
 }
 
-fn rest_taxonomies() -> str {
-    "{\"category\":{\"capabilities\":{},\"description\":\"\",\"hierarchical\":true,\"name\":\"Categories\",\"slug\":\"category\",\"rest_base\":\"categories\",\"types\":[\"post\"]},\"post_tag\":{\"capabilities\":{},\"description\":\"\",\"hierarchical\":false,\"name\":\"Tags\",\"slug\":\"post_tag\",\"rest_base\":\"tags\",\"types\":[\"post\"]}}"
+fn rest_types(home: str) -> str {
+    let items: Vec<str> = Vec.new()
+    items.push("\"post\":${rest_type_json(home, "post", "", false, "Posts", "dashicons-admin-post", "[\"category\",\"post_tag\"]", "posts")}")
+    items.push("\"page\":${rest_type_json(home, "page", "", true, "Pages", "dashicons-admin-page", "[]", "pages")}")
+    items.push("\"attachment\":${rest_type_json(home, "attachment", "", false, "Media", "dashicons-admin-media", "[]", "media")}")
+    items.push("\"nav_menu_item\":${rest_type_json(home, "nav_menu_item", "", false, "Navigation Menu Items", "", "[\"nav_menu\"]", "menu-items")}")
+    items.push("\"wp_block\":${rest_type_json(home, "wp_block", "", false, "Patterns", "", "[\"wp_pattern_category\"]", "blocks")}")
+    items.push("\"wp_template\":${rest_type_json(home, "wp_template", "Templates to include in your theme.", false, "Templates", "", "[]", "templates")}")
+    items.push("\"wp_template_part\":${rest_type_json(home, "wp_template_part", "Template parts to include in your templates.", false, "Template Parts", "", "[]", "template-parts")}")
+    items.push("\"wp_global_styles\":${rest_type_json(home, "wp_global_styles", "Global styles to include in themes.", false, "Global Styles", "", "[]", "global-styles")}")
+    items.push("\"wp_navigation\":${rest_type_json(home, "wp_navigation", "Navigation menus that can be inserted into your site.", false, "Navigation Menus", "", "[]", "navigation")}")
+    items.push("\"wp_font_family\":${rest_type_json(home, "wp_font_family", "", false, "Font Families", "", "[]", "font-families")}")
+    items.push("\"wp_font_face\":${rest_type_json(home, "wp_font_face", "", false, "Font Faces", "", "[]", "font-families/(?P<font_family_id>[\\d]+)/font-faces")}")
+    "{${std.text.join(items, ",")}}"
 }
 
-fn rest_statuses() -> str {
-    "{\"publish\":{\"name\":\"Published\",\"slug\":\"publish\"},\"future\":{\"name\":\"Scheduled\",\"slug\":\"future\"},\"draft\":{\"name\":\"Draft\",\"slug\":\"draft\"},\"pending\":{\"name\":\"Pending\",\"slug\":\"pending\"},\"private\":{\"name\":\"Private\",\"slug\":\"private\"},\"trash\":{\"name\":\"Trash\",\"slug\":\"trash\"}}"
+fn rest_taxonomy_json(home: str, slug: str, name: str, hierarchical: bool, rest_base: str, types_json: str) -> str {
+    let hier = if hierarchical { "true" } else { "false" }
+    let base_e = json_esc(rest_base)
+    "{\"name\":\"${json_esc(name)}\",\"slug\":\"${json_esc(slug)}\",\"description\":\"\",\"types\":${types_json},\"hierarchical\":${hier},\"rest_base\":\"${base_e}\",\"rest_namespace\":\"wp/v2\",\"_links\":{\"collection\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/taxonomies\"}],\"wp:items\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/${base_e}\"}],\"curies\":[{\"name\":\"wp\",\"href\":\"https://api.w.org/{rel}\",\"templated\":true}]}}"
+}
+
+fn rest_taxonomies(home: str) -> str {
+    let items: Vec<str> = Vec.new()
+    items.push("\"category\":${rest_taxonomy_json(home, "category", "Categories", true, "categories", "[\"post\"]")}")
+    items.push("\"post_tag\":${rest_taxonomy_json(home, "post_tag", "Tags", false, "tags", "[\"post\"]")}")
+    items.push("\"nav_menu\":${rest_taxonomy_json(home, "nav_menu", "Navigation Menus", false, "menus", "[\"nav_menu_item\"]")}")
+    items.push("\"wp_pattern_category\":${rest_taxonomy_json(home, "wp_pattern_category", "Pattern Categories", false, "wp_pattern_category", "[\"wp_block\"]")}")
+    "{${std.text.join(items, ",")}}"
+}
+
+fn rest_statuses(home: str) -> str {
+    "{\"publish\":{\"name\":\"Published\",\"public\":true,\"queryable\":true,\"slug\":\"publish\",\"date_floating\":false,\"_links\":{\"archives\":[{\"href\":\"${json_esc(home)}/index.php?rest_route=/wp/v2/posts\"}]}}}"
+}
+
+fn rest_alternate_link(mut db: bsqlite.Database, route: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let segs = rest_route_segments_for(route)
+    if segs.len() != 4u64 { return "" }
+    if segs[0] != "wp" || segs[1] != "v2" { return "" }
+    let id = parse_uint(segs[3])
+    if id <= 0i64 { return "" }
+    let home = home_url(mut db)?
+    if segs[2] == "posts" {
+        match get_post(mut db, id)? {
+            .Some(p) => return "${home}${post_permalink_path(mut db, p)?}",
+            .None => return "${home}/?p=${id}",
+        }
+    }
+    if segs[2] == "pages" { return "${home}/?page_id=${id}" }
+    if segs[2] == "media" { return "${home}/?attachment_id=${id}" }
+    ""
 }
 
 fn template_json(mut db: bsqlite.Database, slug: str, content: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -2089,8 +2137,19 @@ pub fn handle_rest(
     let route = if route_q.len() > 1u64 && route_q.ends_with("/") { route_q[0..route_q.len() - 1u64].clone() } else { route_q }
     let auth_h = rest_auth(mut db, req)?
     let res = rest_dispatch(req, pairs, mut db, db_path)?
+    let method_h = http.Request.method(req)
     match rest_match_row(route.clone()) {
-        .Some(row) => { res = res.with_added_header("Allow", rest_methods_header(row.2.clone())) }
+        .Some(row) => {
+            let anon_get = if match auth_h { RestAuth.Anon => true, _ => false } { method_h is .Get } else { false }
+            let allow = if anon_get { "GET" } else { rest_methods_header(row.2.clone()) }
+            res = res.with_added_header("Allow", allow)
+            if method_h is .Get && row.3.ends_with("*") {
+                let alt = rest_alternate_link(mut db, route.clone())?
+                if alt.len() > 0u64 {
+                    res = res.with_added_header("Link", "<${alt}>; rel=\"alternate\"; type=text/html")
+                }
+            }
+        }
         .None => {}
     }
     match auth_h {
@@ -2359,13 +2418,16 @@ fn rest_dispatch(
             return rest_protected_response(mut db, req, all_pairs, res.clone(), segs, method)?
         }
         if res == "types" && segs.len() == 3u64 && method is .Get {
-            return rest_json(200u16, rest_types())
+            let home = home_url(mut db)?
+            return rest_json(200u16, rest_types(home))
         }
         if res == "taxonomies" && segs.len() == 3u64 && method is .Get {
-            return rest_json(200u16, rest_taxonomies())
+            let home = home_url(mut db)?
+            return rest_json(200u16, rest_taxonomies(home))
         }
         if res == "statuses" && segs.len() == 3u64 && method is .Get {
-            return rest_json(200u16, rest_statuses())
+            let home = home_url(mut db)?
+            return rest_json(200u16, rest_statuses(home))
         }
         if res == "comments" {
             return rest_comments(mut db, req, all_pairs, segs, method, auth, user)?

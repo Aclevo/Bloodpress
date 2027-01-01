@@ -141,6 +141,7 @@ test "phase1 login, cookie, admin guard and logout" {
         provide { Web.Live(db_path.clone()) } {
             let get_login = http.call(.Get, "/wp-login.php")
             assert get_login.status == 200
+            assert index_of(get_login.headers, "wordpress_test_cookie=WP%20Cookie%20check; path=/; HttpOnly") >= 0i64
             let login_html = body_of(get_login)
             assert index_of(login_html, "Log In ‹ Bloodpress Lab — Bloodpress") >= 0i64
             assert index_of(login_html, "name=\"log\"") >= 0i64

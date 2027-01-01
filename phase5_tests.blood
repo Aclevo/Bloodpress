@@ -353,6 +353,7 @@ test "phase5 comment threading and comments feed" {
             assert feed.status == 200
             let fb = p5_body(feed)
             assert p5_index(fb, "<rss version=\"2.0\"") >= 0i64
+            assert p5_index(fb, "<title>Comments for Bloodpress Lab</title>") >= 0i64
             assert p5_index(fb, "<title>Comment on Hello world!</title>") >= 0i64
             assert p5_index(fb, "<dc:creator>admin</dc:creator>") >= 0i64
             assert p5_index(fb, "Thread reply") >= 0i64

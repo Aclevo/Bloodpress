@@ -437,6 +437,8 @@ test "phase3 pages hierarchy, terms, archives and search" {
             assert parent_arch.status == 200
             assert p3_index(p3_body(parent_arch), "Spec Probe Post") >= 0i64
             assert p3_index(p3_body(parent_arch), "category") >= 0i64
+            assert p3_index(p3_body(parent_arch), "<title>Spec Category – Bloodpress Lab</title>") >= 0i64
+            assert p3_index(p3_body(parent_arch), "Spec Category Archives") < 0i64
             // empty category renders 200
             let empty_cat = http.call(.Post, "/wp-admin/edit-tags.php?taxonomy=category", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([("_wpnonce", nonce("manage_categories", 1i64)), ("tag-name", "Empty Cat"), ("slug", "empty-cat"), ("parent", "0"), ("description", "")]))
             assert empty_cat.status == 302
@@ -644,7 +646,10 @@ test "phase3 reading settings, feeds, robots, sitemap" {
             }
             let rah = p3_body(robots_allow)
             assert p3_index(rah, "User-agent: *") >= 0i64
-            assert p3_index(rah, "Disallow: /") < 0i64
+            assert p3_index(rah, "Disallow: /wp-admin/") >= 0i64
+            assert p3_index(rah, "Allow: /wp-admin/admin-ajax.php") >= 0i64
+            assert p3_index(rah, "Sitemap: http://127.0.0.1:8080/?sitemap=index") >= 0i64
+            assert p3_index(rah, "Disallow: /\n") < 0i64
             let disc_save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded", p3_form([
                 ("option_page", "reading"), ("action", "update"), ("_wpnonce", nonce("options-reading", 1i64)),
                 ("show_on_front", "posts"), ("page_on_front", "0"), ("page_for_posts", "0"),
@@ -660,9 +665,12 @@ test "phase3 reading settings, feeds, robots, sitemap" {
                 .None => assert false
             }
             let smh = p3_body(sitemap)
-            assert p3_index(smh, "<urlset") >= 0i64
-            assert p3_index(smh, "Read Three") < 0i64
-            assert p3_index(smh, "/?p=") >= 0i64
+            assert p3_index(smh, "<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">") >= 0i64
+            assert p3_index(smh, "<loc>http://127.0.0.1:8080/?sitemap=posts&amp;sitemap-subtype=post&amp;paged=1</loc>") >= 0i64
+            assert p3_index(smh, "<loc>http://127.0.0.1:8080/?sitemap=posts&amp;sitemap-subtype=page&amp;paged=1</loc>") >= 0i64
+            assert p3_index(smh, "<loc>http://127.0.0.1:8080/?sitemap=taxonomies&amp;sitemap-subtype=category&amp;paged=1</loc>") >= 0i64
+            assert p3_index(smh, "<loc>http://127.0.0.1:8080/?sitemap=users&amp;paged=1</loc>") >= 0i64
+            assert p3_index(smh, "<urlset") < 0i64
             let sm_posts = http.call(.Get, "/?sitemap=posts")
             assert sm_posts.status == 404
             assert p3_index(p3_body(sm_posts), "Page not found.") >= 0i64

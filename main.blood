@@ -25,7 +25,9 @@ fn text_response(status: u16, body: str, ctype: str) -> http.Response {
 }
 
 fn redirect_response(location: str) -> http.Response {
-    http.Response.empty(302).with_added_header("Location", location)
+    text_response(302, "", "text/html; charset=UTF-8")
+        .with_added_header("Location", location)
+        .with_added_header("X-Redirect-By", "WordPress")
 }
 
 fn redirect_absolute(req: http.Request, location: str) -> http.Response {
@@ -249,17 +251,15 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     let sitemap = form_get(pairs, "sitemap")
     if sitemap.len() > 0u64 {
         if sitemap == "index" {
-            let site = site_title(mut db)?
             let home = get_option(mut db, "home", DEFAULT_SITEURL)?
-            let posts = list_published(mut db)?
-            let pages = list_published_pages(mut db)?
-            return text_response(200, render_sitemap_index(site, home, posts, pages), "application/xml; charset=UTF-8")
+            return text_response(200, render_sitemap_index(home), "application/xml; charset=UTF-8")
         }
         return not_found(req, mut db)?
     }
     if form_get(pairs, "robots") == "1" {
         let blog_public = get_option(mut db, "blog_public", "1")?
-        return text_response(200, render_robots(blog_public), "text/plain; charset=utf-8")
+        let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+        return text_response(200, render_robots(blog_public, home), "text/plain; charset=utf-8")
     }
     let embed = form_get(pairs, "embed")
     if embed == "1" || embed == "true" {
@@ -276,7 +276,8 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
                     let cookie_val = http.cookie_str_opt(req.wire(), req.rx.view_of(), pp_name) ?? ""
                     let unlocked = ep.password.len() == 0u64 || embed_admin || post_password_matches(ep.password.clone(), cookie_val)
                     if (ep.status == "publish" && unlocked) || (ep.status == "private" && embed_admin) {
-                        return html_response(200, render_embed_post(site, ep)).with_added_header("X-WP-Embed", "true")
+                        let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+                        return html_response(200, render_embed_post(site, ep, home)).with_added_header("X-WP-Embed", "true")
                     }
                     return not_found(req, mut db)?
                 }
@@ -328,7 +329,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
         let .Some(c) = cat else { return not_found(req, mut db)? }
         let all = list_posts_by_category(mut db, cat_id)?
         let posts = limit_posts(all, posts_per_page_opt(mut db)?)
-        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} Archives – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav))?)
+        return html_response(200, theme_apply(mut db, render_archive(site, "Category: ${c.name}", "${c.name} – ${site}", "category category-${c.slug}", posts, admin_bar, logged_bar, nav))?)
     }
     let tag_slug = form_get(pairs, "tag")
     if tag_slug.len() > 0u64 {
@@ -419,6 +420,7 @@ fn handle_login_get(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     let redirect_to = form_get(pairs, "redirect_to")
     let show_reg = registration_enabled(mut db)?
     html_response(200, render_login_ex(site, "", false, notice, redirect_to, show_reg))
+        .with_added_header("Set-Cookie", "wordpress_test_cookie=WP%20Cookie%20check; path=/; HttpOnly")
 }
 
 fn handle_login_post(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
@@ -537,6 +539,7 @@ fn handle_lostpassword(pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http
 fn handle_register(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     if !registration_enabled(mut db)? {
         return redirect_absolute(req, "/wp-login.php?registration=disabled")
+            .with_added_header("Set-Cookie", "wordpress_test_cookie=WP%20Cookie%20check; path=/; HttpOnly")
     }
     let site = site_title(mut db)?
     if http.Request.method(req) is .Post {

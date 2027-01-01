@@ -207,6 +207,38 @@ test "phase4 REST index, options, errors and public access matrix" {
                 let r = p4_rest_get("", pubs[i].clone())
                 assert r.status == 200
             }
+            // REST types, statuses and taxonomies match captured WordPress shapes.
+            let types = p4_rest_get("", "/wp/v2/types")
+            assert types.status == 200
+            let tb = p4_body(types)
+            for t in ["post", "page", "attachment", "nav_menu_item", "wp_block", "wp_template", "wp_template_part", "wp_global_styles", "wp_navigation", "wp_font_family", "wp_font_face"].to_vec() {
+                assert p4_index(tb, "\"${t}\":{") >= 0i64
+            }
+            assert p4_index(tb, "\"name\":\"Navigation Menu Items\",\"slug\":\"nav_menu_item\",\"icon\":null,\"taxonomies\":[\"nav_menu\"],\"rest_base\":\"menu-items\"") >= 0i64
+            assert p4_index(tb, "\"description\":\"Templates to include in your theme.\"") >= 0i64
+            assert p4_index(tb, "\"rest_base\":\"font-families/(?P<font_family_id>[\\\\d]+)/font-faces\"") >= 0i64
+            let statuses = p4_rest_get("", "/wp/v2/statuses")
+            assert statuses.status == 200
+            let stb = p4_body(statuses)
+            assert p4_index(stb, "\"publish\":{\"name\":\"Published\",\"public\":true,\"queryable\":true,\"slug\":\"publish\",\"date_floating\":false") >= 0i64
+            for s in ["draft", "future", "pending", "private", "trash"].to_vec() {
+                assert p4_index(stb, "\"${s}\":") < 0i64
+            }
+            let tax = p4_rest_get("", "/wp/v2/taxonomies")
+            assert tax.status == 200
+            let taxb = p4_body(tax)
+            for t in ["category", "post_tag", "nav_menu", "wp_pattern_category"].to_vec() {
+                assert p4_index(taxb, "\"${t}\":") >= 0i64
+            }
+            assert p4_index(taxb, "\"name\":\"Navigation Menus\",\"slug\":\"nav_menu\",\"description\":\"\",\"types\":[\"nav_menu_item\"],\"hierarchical\":false,\"rest_base\":\"menus\"") >= 0i64
+            assert p4_index(taxb, "\"name\":\"Pattern Categories\",\"slug\":\"wp_pattern_category\",\"description\":\"\",\"types\":[\"wp_block\"],\"hierarchical\":false,\"rest_base\":\"wp_pattern_category\"") >= 0i64
+            // Anonymous GET advertises only GET and single items add an alternate Link.
+            let anon_posts = p4_rest_get("", "/wp/v2/posts")
+            assert anon_posts.header("Allow") == Option.Some("GET")
+            let anon_single = p4_rest_get("", "/wp/v2/posts/1")
+            assert anon_single.header("Allow") == Option.Some("GET")
+            assert p4_index(anon_single.headers, "<http://127.0.0.1:8080/?p=1>; rel=\"alternate\"; type=text/html") >= 0i64
+            assert p4_index(anon_single.headers, "index.php?rest_route=/>; rel=\"https://api.w.org/\"") >= 0i64
             // private resources 401
             let privs = ["/wp/v2/settings", "/wp/v2/themes", "/wp/v2/plugins", "/wp/v2/templates", "/wp/v2/template-parts", "/wp/v2/global-styles", "/wp/v2/patterns", "/wp/v2/menus", "/wp/v2/sidebars", "/wp/v2/widgets", "/wp/v2/font-families", "/wp/v2/abilities"]
             for i in 0..privs.len() {

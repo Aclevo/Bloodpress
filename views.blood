@@ -438,31 +438,22 @@ pub fn render_404(site: str, admin_bar: str, logged_in: bool, nav: str) -> str {
     front_shell(site, doc_title, classes, admin_bar, nav, content)
 }
 
-pub fn render_robots(blog_public: str) -> str {
+pub fn render_robots(blog_public: str, home: str) -> str {
     if blog_public == "0" {
         "User-agent: *\nDisallow: /\n"
     } else {
-        "User-agent: *\nDisallow:\n"
+        "User-agent: *\nDisallow: /wp-admin/\nAllow: /wp-admin/admin-ajax.php\n\nSitemap: ${esc(home)}/?sitemap=index\n"
     }
 }
 
-pub fn render_sitemap_index(site: str, home: str, posts: Vec<Post>, pages: Vec<Post>) -> str {
-    let _ = site
-    let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
-    out.push("<url><loc>${esc(home)}/</loc></url>\n")
-    for i in 0..posts.len() {
-        match posts.get_view(i) {
-            .Some(p) => out.push("<url><loc>${esc(home)}/?p=${p.id}</loc><lastmod>${esc(p.modified_utc)}</lastmod></url>\n"),
-            .None => {}
-        }
-    }
-    for i in 0..pages.len() {
-        match pages.get_view(i) {
-            .Some(p) => out.push("<url><loc>${esc(home)}/?page_id=${p.id}</loc><lastmod>${esc(p.modified_utc)}</lastmod></url>\n"),
-            .None => {}
-        }
-    }
-    out.push("</urlset>\n")
+pub fn render_sitemap_index(home: str) -> str {
+    let h = esc(home)
+    let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">"
+    out.push("<sitemap><loc>${h}/?sitemap=posts&amp;sitemap-subtype=post&amp;paged=1</loc></sitemap>")
+    out.push("<sitemap><loc>${h}/?sitemap=posts&amp;sitemap-subtype=page&amp;paged=1</loc></sitemap>")
+    out.push("<sitemap><loc>${h}/?sitemap=taxonomies&amp;sitemap-subtype=category&amp;paged=1</loc></sitemap>")
+    out.push("<sitemap><loc>${h}/?sitemap=users&amp;paged=1</loc></sitemap>")
+    out.push("</sitemapindex>\n")
     out
 }
 
@@ -2686,7 +2677,7 @@ pub fn render_comment_failure(site: str, text: str) -> str {
 
 pub fn render_feed_comments_rss(site: str, home: str, description: str, comments: Vec<CommentWithPost>) -> str {
     let out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<channel>\n"
-    out.push("<title>${esc(site)} Comments</title>\n<link>${esc(home)}/</link>\n<description>${esc(description)}</description>\n<language>en-US</language>\n")
+    out.push("<title>Comments for ${esc(site)}</title>\n<link>${esc(home)}/</link>\n<description>${esc(description)}</description>\n<language>en-US</language>\n")
     for i in 0..comments.len() {
         match comments.get_view(i) {
             .Some(cp) => {
@@ -4684,10 +4675,11 @@ pub fn render_about(site: str, user: User) -> str {
     admin_shell(site, "About", user, "about", content, 0i64)
 }
 
-pub fn render_embed_post(site: str, p: Post) -> str {
+pub fn render_embed_post(site: str, p: Post, home: str) -> str {
     let title = esc(p.title)
     let body = esc(p.content)
     let site_e = esc(site)
+    let canonical = "${esc(home)}/?p=${p.id}"
     """
     <!DOCTYPE html>
     <html lang="en">
@@ -4695,6 +4687,8 @@ pub fn render_embed_post(site: str, p: Post) -> str {
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>${title} &#8211; ${site_e}</title>
+      <meta name='robots' content='noindex, follow, max-image-preview:large' />
+      <link rel="canonical" href="${canonical}" />
     </head>
     <body class="single single-post">
       <article>

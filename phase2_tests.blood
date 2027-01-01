@@ -441,6 +441,9 @@ test "phase2 registration toggle and general settings save protocol" {
                 .Some(loc) => assert loc == "http://localhost/wp-login.php?registration=disabled"
                 .None => assert false
             }
+            assert reg.header("Content-Type") == Option.Some("text/html; charset=UTF-8")
+            assert reg.header("X-Redirect-By") == Option.Some("WordPress")
+            assert p2_index(reg.headers, "wordpress_test_cookie=WP%20Cookie%20check; path=/; HttpOnly") >= 0i64
             let reg_disabled = http.call(.Get, "/wp-login.php?registration=disabled")
             assert reg_disabled.status == 200
             assert p2_index(p2_body(reg_disabled), "Error: User registration is currently not allowed.") >= 0i64
