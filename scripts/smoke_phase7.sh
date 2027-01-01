@@ -6,13 +6,14 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/.blood/bin:$PATH"
 
 SMOKE_PORT="${SMOKE_PORT:-8093}"
-DB="${DB:-/tmp/bloodpress_smoke_phase7.db}"
+SCRATCH="$(mktemp -d /tmp/bloodpress_smoke_phase7.XXXXXX)"
+DB="${DB:-$SCRATCH/site.db}"
 rm -f "$DB"
 
 blood run -- reset "$DB" >&2
 blood run -- serve "$DB" "$SMOKE_PORT" >/tmp/bloodpress_smoke_phase7_server.log 2>&1 &
 SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
+trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; rm -rf "$SCRATCH"' EXIT
 
 for _ in $(seq 1 60); do
   if curl -fsS -o /dev/null "http://127.0.0.1:$SMOKE_PORT/"; then

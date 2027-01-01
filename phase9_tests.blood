@@ -190,9 +190,11 @@ test "phase9 site health updates about and abilities" {
             assert p9_contains(ub, "<h2>Plugins</h2>") && p9_contains(ub, "<h2>Themes</h2>")
             assert p9_contains(ub, "action=\"update-core.php?action=do-core-reinstall\"")
             assert p9_contains(ub, "name=\"version\" value=\"7.2\"") && p9_contains(ub, "name=\"locale\" value=\"en_US\"") && p9_contains(ub, "name=\"upgrade\"")
-            let upost = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p9_form([("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            let upost = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p9_form([("_wpnonce", nonce("do-core-reinstall", 1i64)), ("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
             assert upost.status == 200
-            assert p9_contains(p9_body(upost), "Re-install is not available in this phase.")
+            assert p9_contains(p9_body(upost), "Re-install failed: no update source is configured.")
+            let ubad_nonce = http.call(.Post, "/wp-admin/update-core.php?action=do-core-reinstall", "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n", p9_form([("version", "7.2"), ("locale", "en_US"), ("upgrade", "Re-install Now")]))
+            assert ubad_nonce.status == 403
             let uagain = p9_body(http.call(.Get, "/wp-admin/update-core.php", cookie.clone()))
             assert p9_contains(uagain, "Current version: 7.2")
 

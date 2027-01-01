@@ -514,11 +514,11 @@ pub fn site_health_directory_sizes_json(db_path: str) -> str needs { std.sys.Fs 
 pub fn site_health_info_fields(mut db: bsqlite.Database, db_path: str) -> Vec<(str, Vec<(str, str)>)> needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let home = get_option(mut db, "home", DEFAULT_SITEURL)?
     let scheme = if home.starts_with("https://") { "HTTPS" } else if home.starts_with("http://") { "HTTP" } else { "Other" }
-    let plugins = plugin_ids()
+    let plugins = plugin_ids(mut db)
     let active_plugins: Vec<str> = Vec.new()
     for i in 0..plugins.len() {
         if plugin_is_active(mut db, plugins[i].clone())? {
-            active_plugins.push(plugin_name(plugins[i].clone()))
+            active_plugins.push(plugin_name(mut db, plugins[i].clone()))
         }
     }
     let active_names = if active_plugins.len() == 0u64 { "None" } else { std.text.join(active_plugins, ", ") }
@@ -538,7 +538,7 @@ pub fn site_health_info_fields(mut db: bsqlite.Database, db_path: str) -> Vec<(s
         ("Site URL", home.clone()),
         ("Site URL scheme", scheme),
         ("Site title", site_title(mut db)?),
-        ("Active theme", theme_name(active_theme(mut db)?)),
+        ("Active theme", theme_name(mut db, active_theme(mut db)?)),
         ("Active plugins", active_names),
         ("Inactive plugins", "${inactive_count}"),
         ("Debug mode", if debug_is_on(mut db)? { "On" } else { "Off" }),

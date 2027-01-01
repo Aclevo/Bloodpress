@@ -13,8 +13,63 @@ const badPhp = join(profile, 'evil.php');
 writeFileSync(badPhp, '<?php echo "bad";');
 const badZip = join(profile, 'fake.zip');
 writeFileSync(badZip, 'not a zip archive');
-const goodZip = join(profile, 'good-theme.zip');
-writeFileSync(goodZip, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]));
+
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makeZip(entries) {
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const e of entries) {
+    const nameBuf = Buffer.from(e.name, 'utf8');
+    const dataBuf = Buffer.isBuffer(e.data) ? e.data : Buffer.from(e.data, 'utf8');
+    const crc = crc32(dataBuf);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(dataBuf.length, 18);
+    local.writeUInt32LE(dataBuf.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    parts.push(local, nameBuf, dataBuf);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(dataBuf.length, 20);
+    cd.writeUInt32LE(dataBuf.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    central.push(cd, nameBuf);
+    offset += local.length + nameBuf.length + dataBuf.length;
+  }
+  const centralBuf = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, centralBuf, eocd]);
+}
+
+const goodThemeZip = join(profile, 'studio-theme.zip');
+writeFileSync(goodThemeZip, makeZip([
+  { name: 'studio/style.css', data: '/*\nTheme Name: Studio Smoke\nVersion: 1.0\n*/\nbody { margin: 0; }\n' },
+  { name: 'studio/index.php', data: '<?php\n// studio\n' },
+]));
+const goodPluginZip = join(profile, 'm26-demo.zip');
+writeFileSync(goodPluginZip, makeZip([
+  { name: 'm26-demo/m26-demo.php', data: '<?php\n/*\nPlugin Name: M26 Demo Plugin\nVersion: 1.0\nAuthor: Smoke\n*/\n' },
+]));
 
 const browser = spawn('chromium', [
   '--headless=new',
@@ -168,9 +223,11 @@ async function main() {
     await evaluate(`document.querySelector('#install-theme-submit').click(); true;`);
     await waitFor(`document.body.textContent.includes('not a valid .zip')`, 'fake theme zip rejected');
     await navigate(`${base}/wp-admin/theme-install.php?browse=popular`);
-    await setFile('#themezip', [goodZip]);
+    await setFile('#themezip', [goodThemeZip]);
     await evaluate(`document.querySelector('#install-theme-submit').click(); true;`);
-    await waitFor(`document.body.textContent.includes('not available in this phase')`, 'valid theme upload guarded');
+    await waitFor(`document.body.textContent.includes('Theme installed successfully.')`, 'valid theme upload installed');
+    await navigate(`${base}/wp-admin/themes.php`);
+    assert((await evaluate('document.body.textContent')).includes('Studio Smoke'), 'installed theme listed');
 
     // 3. Plugins: list, filters, activate/deactivate Hello Dolly, REST status follows.
     await navigate(`${base}/wp-admin/plugins.php`);
@@ -215,9 +272,11 @@ async function main() {
     await evaluate(`document.querySelector('#install-plugin-submit').click(); true;`);
     await waitFor(`document.body.textContent.includes('safe .zip')`, 'unsafe plugin upload rejected');
     await navigate(`${base}/wp-admin/plugin-install.php`);
-    await setFile('#pluginzip', [goodZip]);
+    await setFile('#pluginzip', [goodPluginZip]);
     await evaluate(`document.querySelector('#install-plugin-submit').click(); true;`);
-    await waitFor(`document.body.textContent.includes('not available in this phase')`, 'valid plugin upload guarded');
+    await waitFor(`document.body.textContent.includes('Plugin installed successfully.')`, 'valid plugin upload installed');
+    await navigate(`${base}/wp-admin/plugins.php`);
+    assert((await evaluate('document.body.textContent')).includes('M26 Demo Plugin'), 'installed plugin listed');
 
     // 5. Fonts screen.
     await navigate(`${base}/wp-admin/font-library.php?p=%2Ffont-list`);
@@ -247,11 +306,20 @@ async function main() {
     await waitFor(`document.body.textContent.includes('Bloodpress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'theme traversal blocked');
     await navigate(`${base}/wp-admin/theme-editor.php`);
     await evaluate(`
-      document.querySelector('textarea[name="newcontent"]').value = '/* changed */';
+      document.querySelector('input[name="_wpnonce"]').value = 'bad-nonce';
       HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
       true;
     `);
-    await waitFor(`document.body.textContent.includes('File saving is disabled in this phase.')`, 'theme save gated');
+    await waitFor(`document.body.textContent.includes('The link you followed has expired.')`, 'theme save bad nonce rejected');
+    await navigate(`${base}/wp-admin/theme-editor.php`);
+    await evaluate(`
+      document.querySelector('textarea[name="newcontent"]').value = '/* changed theme */';
+      HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
+      true;
+    `);
+    await waitFor(`location.pathname === '/wp-admin/theme-editor.php' && location.search.includes('a=1') && document.readyState === 'complete'`, 'theme save redirect');
+    assert((await evaluate('document.body.textContent')).includes('File edited successfully.'), 'theme save notice');
+    assert((await evaluate(`document.querySelector('textarea[name="newcontent"]').value`)).includes('changed theme'), 'theme save persisted');
 
     // 8. Plugin File Editor: screen, selectors, docs, warnings, blocked writes.
     await navigate(`${base}/wp-admin/plugin-editor.php`);
@@ -267,16 +335,25 @@ async function main() {
     await waitFor(`document.body.textContent.includes('Bloodpress › Error') && document.body.textContent.includes('not allowed to edit this file')`, 'plugin traversal blocked');
     await navigate(`${base}/wp-admin/plugin-editor.php`);
     await evaluate(`
-      document.querySelector('textarea[name="newcontent"]').value = '<?php // changed';
+      document.querySelector('input[name="_wpnonce"]').value = 'bad-nonce';
       HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
       true;
     `);
-    await waitFor(`document.body.textContent.includes('File saving is disabled in this phase.')`, 'plugin save gated');
+    await waitFor(`document.body.textContent.includes('The link you followed has expired.')`, 'plugin save bad nonce rejected');
+    await navigate(`${base}/wp-admin/plugin-editor.php`);
+    await evaluate(`
+      document.querySelector('textarea[name="newcontent"]').value = '<?php // changed plugin';
+      HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/wp-admin/theme-editor.php"], form[action="/wp-admin/plugin-editor.php"]'));
+      true;
+    `);
+    await waitFor(`location.pathname === '/wp-admin/plugin-editor.php' && location.search.includes('a=1') && document.readyState === 'complete'`, 'plugin save redirect');
+    assert((await evaluate('document.body.textContent')).includes('File edited successfully.'), 'plugin save notice');
+    assert((await evaluate(`document.querySelector('textarea[name="newcontent"]').value`)).includes('changed plugin'), 'plugin save persisted');
 
     if (errors.length > 0) {
       throw new Error(`JavaScript errors:\n${errors.join('\n')}`);
     }
-    console.log('browser smoke phase 7: PASS (themes switch, Add Themes upload checks, plugins activate/deactivate + REST, Add Plugins, Fonts, legacy errors, both editors with blocked writes; 0 JS errors)');
+    console.log('browser smoke phase 7: PASS (themes switch, theme/plugin zip installs, plugins activate/deactivate + REST, Fonts, legacy errors, both editors traversal/bad-nonce/save with backup; 0 JS errors)');
   } finally {
     try { ws?.close(); } catch {}
     browser.kill('SIGKILL');
