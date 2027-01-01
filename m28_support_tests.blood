@@ -54,7 +54,10 @@ fn m28_stub_serve(listener: std.os.Fd, stop: std.sync.Atomic<u32>) needs { std.s
     while stop.load(std.sync.Ordering.Acquire) == 0u32 {
         let acc: Option<std.os.Fd> = try { Option.Some(std.sys.Net.accept_nonblocking(listener)?) } catch { std.sys.IoError { .. } => Option.None }
         if move acc is .Some(p) {
-            try { m28_stub_answer(move p)? } catch { std.sys.IoError { .. } => () }
+            match try m28_stub_answer(move p) {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
         } else {
             evs.clear()
             let _ = try std.sys.Poll.wait(mut lp, mut evs, Option.Some(10_000_000u64))
