@@ -1,0 +1,75 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hashgraph-online/awesome-blood/main/schema/blood-resource-v1.2.0.schema.json",
+  "specVersion": "1.2.0",
+  "name": "Bloodpress",
+  "version": "0.1.2",
+  "kind": "cli-tool",
+  "summary": "WordPress-style blog engine written in Blood with posts, pages, media, themes, plugins, a block editor, a REST API, XML-RPC and an admin interface.",
+  "url": "https://github.com/Aclevo/Bloodpress",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aclevo/Bloodpress"
+  },
+  "license": "GPL-2.0-or-later",
+  "blood": {
+    "minVersion": "0.0.28",
+    "testedVersions": ["0.0.28"],
+    "notes": "Built and tested against the pinned 0.0.28 toolchain."
+  },
+  "platforms": ["linux"],
+  "maturity": "alpha",
+  "topics": ["blog", "cms", "wordpress", "web", "http", "sqlite"],
+  "maintainers": [
+    {
+      "github": "Aclevo"
+    }
+  ],
+  "packages": [
+    {
+      "path": ".",
+      "releaseTag": "v{version}",
+      "access": [
+        {
+          "kind": "Net",
+          "reason": "Serves HTTP requests and connects to remote hosts for mail, feeds and updates."
+        },
+        {
+          "kind": "Process",
+          "reason": "Runs external commands for blog features such as mail delivery and site checks."
+        },
+        {
+          "kind": "Fs",
+          "reason": "Reads and writes the SQLite database, uploaded media, themes, plugins and backups."
+        },
+        {
+          "kind": "Env",
+          "reason": "Reads environment settings for server, mail and runtime configuration."
+        },
+        {
+          "kind": "Db",
+          "reason": "Stores posts, pages, comments, settings and users in the SQLite database."
+        },
+        {
+          "kind": "Stdio",
+          "reason": "Prints command results and diagnostics to the terminal."
+        },
+        {
+          "kind": "Tty",
+          "reason": "Uses terminal input and output for the command-line commands."
+        },
+        {
+          "kind": "Scheduler",
+          "reason": "Schedules delayed work such as cron events and scheduled posts."
+        },
+        {
+          "kind": "Clock",
+          "reason": "Timestamps posts, comments and sessions and handles scheduled publishing."
+        },
+        {
+          "kind": "Random",
+          "reason": "Generates salts, nonces, passwords and session tokens."
+        }
+      ]
+    }
+  ]
+}

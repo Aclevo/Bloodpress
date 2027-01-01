@@ -1,0 +1,85 @@
+# Accepted findings for the HOL Blood Scanner.
+#
+# The three HARDCODED_SECRET entries are captured WordPress installer evidence.
+# The password in them is a made-up test value used by the M32 installer tests,
+# not a real credential. The evidence files must stay exactly as captured.
+
+[[suppress]]
+rule = "HARDCODED_SECRET"
+path = "evidence/m32/installer/fail_bad_email.hdr"
+reason = "Fake test password in captured WordPress installer evidence, not a real secret."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "HARDCODED_SECRET"
+path = "evidence/m32/installer/fail_bad_username.hdr"
+reason = "Fake test password in captured WordPress installer evidence, not a real secret."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "HARDCODED_SECRET"
+path = "evidence/m32/installer/fail_pw_mismatch.hdr"
+reason = "Fake test password in captured WordPress installer evidence, not a real secret."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+# The sendmail transport is a WordPress-style feature. It starts only the
+# configured sendmail binary with fixed arguments (-t -i) and writes the message
+# to its standard input. It is off by default. See the Mail section of README.md.
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "mail.blood"
+reason = "The optional sendmail mail transport starts the configured sendmail binary, a WordPress-style feature that is off by default."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+# Blood's TLS and crypto packages are pre-alpha and unaudited. Mail over TLS and
+# password hashing are needed. SECURITY.md states this limit.
+# See https://github.com/anomalyco/blood/blob/dev/.github/SECURITY.md.
+
+[[suppress]]
+rule = "UNAUDITED_CRYPTO_DEP"
+path = "package.blood"
+reason = "Blood's tls and tls.io packages are unaudited and needed for mail over TLS. SECURITY.md states this pre-alpha limit."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "UNAUDITED_CRYPTO_USE"
+path = "store.blood"
+reason = "Blood's crypto package is pre-alpha and unaudited. Used for password hashing, password comparison, cookies, nonces and preview tokens. SECURITY.md states this limit."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+# Test-only code. The tests are kept as they are.
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "m23_tests.blood"
+reason = "Test-only code that starts the test server and helper programs for the test harness."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "m28_tests.blood"
+reason = "Test-only code that starts helper programs for the test harness."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "mail_tests.blood"
+reason = "Test-only code that starts helper programs to test the mail transports."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
+
+[[suppress]]
+rule = "UNAUDITED_CRYPTO_USE"
+path = "review_tests.blood"
+reason = "Test-only code that calls std.crypto to check hashes in tests."
+owner = "Bloodpress maintainers"
+expires = "2027-07-01"
