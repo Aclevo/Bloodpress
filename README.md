@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" width="120" alt="Bloodpress logo">
+</p>
+
 # Bloodpress
 
 Bloodpress is a clean-room blog engine written in Blood. It matches the behaviour of WordPress 7.2: pages, responses, headers, data, admin screens and flows. It is not WordPress, is not affiliated with WordPress, and shares no WordPress code.
