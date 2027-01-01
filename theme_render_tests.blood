@@ -1,0 +1,173 @@
+namespace bloodpress
+
+fn tr_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? "",
+        .SizedEmpty(_) => "",
+    }
+}
+
+fn tr_has(hay: str, needle: str) -> bool {
+    match try hay.find(needle) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn tr_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn tr_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(tr_enc(kv.0))
+                out.push("=")
+                out.push(tr_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn tr_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn tr_activate(db_path: str, slug: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+    let .Some(db) = open_db(db_path) else { return false }
+    defer db.close()
+    if slug == "renderprobe" {
+        register_installed_theme(mut db, "renderprobe", "Render Probe")?
+    }
+    let ok = set_active_theme(mut db, slug)?
+    ok
+}
+
+fn tr_login_token() -> str needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", tr_form([("log", "admin"), ("pwd", "admin123")]))
+    assert r.status == 302
+    let marker = "${session_cookie_name(DEFAULT_SITEURL)}="
+    let idx = match try r.headers.find(marker) {
+        .Ok(i) => i,
+        .Err(_) => return "",
+    }
+    let at = idx + marker.len()
+    let out = ""
+    loop {
+        if at >= r.headers.len() { break }
+        let b: u8 = r.headers.byte(at)
+        if b == 59u8 || b == 13u8 || b == 10u8 { break }
+        out.push(std.text.from_utf8_slice([b]) ?? "")
+        at += 1u64
+    }
+    out
+}
+
+test "theme render default switched broken and editor-saved theme" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp-tr")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        tr_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            // Default Ipsum with no theme files keeps the built-in look.
+            let base = http.call(.Get, "/", "")
+            assert base.status == 200
+            let base_html = tr_body(base)
+            assert tr_has(base_html, "home blog wp-theme-ipsum")
+            assert tr_has(base_html, "id=\"global-styles-inline-css\"")
+            assert tr_has(base_html, "Ideas, stories, and notes.")
+            assert !tr_has(base_html, "id=\"theme-style-css\"")
+
+            // A complete theme on disk is loaded by the front: CSS, header and footer.
+            let css = "body { background: rgb(1, 2, 3); } /* probe-css */\n"
+            write_text_ensured(theme_disk_path(db_path.clone(), "renderprobe", "style.css"), css)?
+            write_text_ensured(theme_disk_path(db_path.clone(), "renderprobe", "header.php"), "<div id=\"probe-header\">Probe Header</div><?php echo \"ignored\"; ?>\n")?
+            write_text_ensured(theme_disk_path(db_path.clone(), "renderprobe", "footer.php"), "<div id=\"probe-footer\">Probe Footer</div>\n")?
+            let switched = tr_activate(db_path.clone(), "renderprobe")?
+            assert switched
+
+            let front = http.call(.Get, "/", "")
+            assert front.status == 200
+            let front_html = tr_body(front)
+            assert tr_has(front_html, "wp-theme-renderprobe")
+            assert tr_has(front_html, "<link rel=\"stylesheet\" id=\"theme-style-css\" href=\"/wp-content/themes/renderprobe/style.css\"")
+            assert tr_has(front_html, "<div id=\"probe-header\">Probe Header</div>")
+            assert !tr_has(front_html, "ignored")
+            assert tr_has(front_html, "<div id=\"probe-footer\">Probe Footer</div>")
+            assert !tr_has(front_html, "Ideas, stories, and notes.")
+
+            let css_res = http.call(.Get, "/wp-content/themes/renderprobe/style.css", "")
+            assert css_res.status == 200
+            assert css_res.content_type == "text/css; charset=UTF-8"
+            assert tr_has(tr_body(css_res), "probe-css")
+
+            // Single post and 404 also use the active theme.
+            let single = tr_body(http.call(.Get, "/?p=1", ""))
+            assert tr_has(single, "id=\"theme-style-css\"")
+            let missing = http.call(.Get, "/?p=99999", "")
+            assert missing.status == 404
+            assert tr_has(tr_body(missing), "id=\"theme-style-css\"")
+
+            // A broken theme stylesheet falls back to the built-in look with no visitor error.
+            let bad: Vec<u8> = [255u8, 254u8, 0u8, 1u8].to_vec()
+            let css_path = theme_disk_path(db_path.clone(), "renderprobe", "style.css")
+            std.sys.Fs.write(css_path, bad)?
+            let broken = http.call(.Get, "/", "")
+            assert broken.status == 200
+            let broken_html = tr_body(broken)
+            assert !tr_has(broken_html, "id=\"theme-style-css\"")
+            assert !tr_has(broken_html, "probe-header")
+            assert !tr_has(broken_html, "probe-footer")
+            assert tr_has(broken_html, "Ideas, stories, and notes.")
+            assert !tr_has(broken_html, "Warning")
+            assert !tr_has(broken_html, "Fatal")
+
+            // Theme switch back to Ipsum restores the built-in look right away.
+            let back = tr_activate(db_path.clone(), "ipsum")?
+            assert back
+            let restored = tr_body(http.call(.Get, "/", ""))
+            assert tr_has(restored, "wp-theme-ipsum")
+            assert !tr_has(restored, "id=\"theme-style-css\"")
+
+            // Theme editor save is used by the front immediately and keeps the .bak copy.
+            let token = tr_login_token()
+            let hdrs = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let nv = nonce("edit-theme_ipsum_style.css", 1i64)
+            let saved_css = "body { background: rgb(9, 8, 7); } /* editor-saved-css */\n"
+            let save = http.call(.Post, "/wp-admin/theme-editor.php", hdrs.clone(), tr_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", saved_css), ("_wpnonce", nv), ("submit", "Update File")]))
+            assert save.status == 302
+            let ipsum_css = theme_disk_path(db_path.clone(), "ipsum", "style.css")
+            assert tr_has(read_text_file_or(ipsum_css.clone(), ""), "editor-saved-css")
+            assert tr_has(read_text_file_or("${ipsum_css}.bak", ""), "Theme Name: Ipsum")
+            let after_save = tr_body(http.call(.Get, "/", ""))
+            assert tr_has(after_save, "id=\"theme-style-css\"")
+            assert tr_has(after_save, "href=\"/wp-content/themes/ipsum/style.css\"")
+            let ipsum_css_res = http.call(.Get, "/wp-content/themes/ipsum/style.css", "")
+            assert ipsum_css_res.status == 200
+            assert tr_has(tr_body(ipsum_css_res), "editor-saved-css")
+        }
+    }
+}
