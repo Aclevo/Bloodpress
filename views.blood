@@ -171,6 +171,8 @@ const FRONT_CSS: str = """
     .admin-bar a { color: #d9d9dc; text-decoration: none; }
     .admin-bar a:hover { color: #fff; }
     .admin-bar .spacer { flex: 1; }
+    .admin-bar .wp-logo { display: inline-flex; align-items: center; flex-shrink: 0; }
+    .admin-bar .wp-logo img { display: block; width: 20px; height: 20px; object-fit: contain; }
     .admin-bar .avatar { display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: #8a3b2e; color: #fff; text-align: center; line-height: 20px; font-size: 12px; margin-right: 6px; }
 """
 
@@ -190,7 +192,7 @@ fn admin_bar_html(site: str, user: User, edit_post_id: i64, comment_count: i64, 
     let name_esc = esc(user.display_name)
     """
     <div class="admin-bar"><div class="wrap">
-      <a class="wp-logo" href="/wp-admin/">B</a>
+      <a class="wp-logo" href="/wp-admin/" title="Bloodpress"><img src="/assets/icon-32.png" alt="Bloodpress" width="20" height="20"></a>
       <a href="/">${site_esc}</a>
       <a href="/wp-admin/site-editor.php">Edit Site</a>
       ${bubble}
@@ -601,7 +603,9 @@ pub fn render_feed_rdf(site: str, home: str, description: str, posts: Vec<Post>,
 
 const LOGIN_CSS: str = """
     body { margin: 0; background: #f0f0f1; font-family: system-ui, sans-serif; color: #1d2327; }
-    .login { width: 340px; margin: 8vh auto; }
+    .login { width: 340px; max-width: calc(100vw - 32px); margin: 8vh auto; }
+    .login-logo { text-align: center; margin-bottom: 12px; }
+    .login-logo img { display: block; margin: 0 auto; width: 96px; height: 96px; object-fit: contain; }
     .login h1 { text-align: center; font-size: 22px; margin-bottom: 24px; }
     .login form { background: #fff; border: 1px solid #dcdcde; border-radius: 6px; padding: 26px 24px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
     label { display: block; font-size: 14px; margin-bottom: 6px; }
@@ -661,6 +665,7 @@ priv fn render_login_ex(
     </head>
     <body class="login wp-core-ui">
     <div class="login">
+      <div class="login-logo"><img src="/assets/logo.png" alt="Bloodpress logo" width="96" height="96"></div>
       <h1>${site_esc}</h1>
       ${notice_html}
       <form name="loginform" id="loginform" action="/wp-login.php" method="post">
@@ -686,6 +691,8 @@ const ADMIN_CSS: str = """
     #adminbar { background: #1d2327; color: #e6e6e8; height: 36px; display: flex; align-items: center; padding: 0 16px; gap: 18px; font-size: 13px; }
     #adminbar a { color: #e6e6e8; text-decoration: none; }
     #adminbar .spacer { flex: 1; }
+    #adminbar .wp-logo { display: inline-flex; align-items: center; flex-shrink: 0; }
+    #adminbar .wp-logo img { display: block; width: 24px; height: 24px; object-fit: contain; }
     .admin-layout { display: flex; min-height: calc(100vh - 36px); }
     .admin-menu { width: 172px; background: #1d2327; padding-top: 10px; flex-shrink: 0; }
     .admin-menu a { display: block; padding: 9px 16px; color: #c3c4c7; text-decoration: none; }
@@ -880,7 +887,7 @@ fn admin_shell_opts(
     </head>
     <body class="wp-admin wp-core-ui">
     <div id="adminbar">
-      <a class="wp-logo" href="/wp-admin/" title="Bloodpress">B</a>
+      <a class="wp-logo" href="/wp-admin/" title="Bloodpress"><img src="/assets/icon-32.png" alt="Bloodpress" width="24" height="24"></a>
       <a href="/">${site_esc}</a>
       <a href="/wp-admin/site-editor.php">Edit Site</a>
       <a href="/wp-admin/edit-comments.php">Comments ${bubble}</a>

@@ -242,6 +242,44 @@ test "m29 site icon setting and rendered favicon links" {
     }
 }
 
+test "logo assets are served and used in admin, admin bar and login" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp29logo")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m29_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            // Login page shows the logo and default favicon links.
+            let login = http.call(.Get, "/wp-login.php", "")
+            assert login.status == 200
+            let lb = m29_body(login)
+            assert m29_contains(lb, "<img src=\"/assets/logo.png\" alt=\"Bloodpress logo\"")
+            assert m29_contains(lb, "<link rel=\"icon\" href=\"/assets/icon-32.png\" sizes=\"32x32\">")
+            assert m29_contains(lb, "<link rel=\"apple-touch-icon\" href=\"/assets/icon-180.png\">")
+            // Admin header and admin bar show the small logo mark.
+            let token = m29_login()
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let adm = http.call(.Get, "/wp-admin/", cookie.clone())
+            assert adm.status == 200
+            let ab = m29_body(adm)
+            assert m29_contains(ab, "<a class=\"wp-logo\" href=\"/wp-admin/\" title=\"Bloodpress\"><img src=\"/assets/icon-32.png\"")
+            assert m29_contains(ab, "<link rel=\"icon\" href=\"/assets/icon-32.png\" sizes=\"32x32\">")
+            assert m29_contains(ab, "<link rel=\"apple-touch-icon\" href=\"/assets/icon-180.png\">")
+            let front = http.call(.Get, "/", cookie.clone())
+            assert m29_contains(m29_body(front), "<img src=\"/assets/icon-32.png\" alt=\"Bloodpress\" width=\"20\" height=\"20\">")
+            // Asset URLs return PNG bytes with a cache header.
+            for asset_path in ["/assets/logo.png", "/assets/icon-32.png", "/assets/icon-180.png"].to_vec() {
+                let r = http.call(.Get, asset_path, "")
+                assert r.status == 200
+                assert (r.header("Content-Type") ?? "") == "image/png"
+                assert (r.header("Cache-Control") ?? "") == "public, max-age=86400"
+            }
+            let missing = http.call(.Get, "/assets/nope.png", "")
+            assert missing.status == 404
+        }
+    }
+}
+
 test "m29 application passwords create list revoke and HTTPS REST auth" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("bp29b")?
