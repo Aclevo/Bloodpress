@@ -1724,14 +1724,6 @@ fn m27_vimeo_id(url: str) -> str {
     out
 }
 
-pub fn m27_oembed_providers(method: http.Method) -> http.Response {
-    if !(method is .Get) {
-        return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
-    }
-    let body = "[{\"name\":\"YouTube\",\"slug\":\"youtube\",\"type\":\"video\",\"endpoints\":[{\"schemes\":[\"https://*.youtube.com/watch*\",\"https://youtube.com/watch*\",\"https://*.youtube.com/v/*\",\"https://youtu.be/*\"],\"url\":\"https://www.youtube.com/oembed\",\"discovery\":true}]},{\"name\":\"Vimeo\",\"slug\":\"vimeo\",\"type\":\"video\",\"endpoints\":[{\"schemes\":[\"https://vimeo.com/*\",\"https://vimeo.com/album/*/video/*\",\"https://vimeo.com/channels/*/*\",\"https://vimeo.com/groups/*/videos/*\",\"https://vimeo.com/ondemand/*/*\",\"https://player.vimeo.com/video/*\"],\"url\":\"https://vimeo.com/api/oembed.json\",\"discovery\":true}]}]"
-    rest_json(200u16, body)
-}
-
 pub fn m27_oembed_proxy(mut db: bsqlite.Database, url: str, method: http.Method) -> http.Response needs { std.sys.Fs } fails { bsqlite.Error } {
     if !(method is .Get) {
         return rest_error(404u16, "rest_no_route", "No route was found matching the URL and request method.", "")
@@ -1756,8 +1748,8 @@ pub fn m27_oembed_proxy(mut db: bsqlite.Database, url: str, method: http.Method)
         let html = "<iframe src=\"https://player.vimeo.com/video/${vm}\" width=\"640\" height=\"360\" frameborder=\"0\" allow=\"autoplay; fullscreen; picture-in-picture\" title=\"Vimeo video\"></iframe>"
         return rest_json(200u16, "{\"version\":\"1.0\",\"provider_name\":\"Vimeo\",\"provider_url\":\"https://vimeo.com/\",\"type\":\"video\",\"width\":640,\"height\":360,\"title\":\"Vimeo video\",\"thumbnail_url\":\"\",\"html\":\"${json_esc(html)}\"}")
     }
-    // Unknown external URL: keep the guarded version-only response (provider discovery UNKNOWN).
-    rest_json(200u16, "{\"version\":\"1.0\"}")
+    // Unknown external URL: match WordPress oembed_invalid_url error shape.
+    rest_error(404u16, "oembed_invalid_url", "Not Found", "")
 }
 
 // ---------- Batch /batch/v1 ----------
