@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="assets/logo.png" width="120" alt="Bloodpress logo">
-</p>
+<p align="center"><a href="https://github.com/Aclevo/Bloodpress"><img src="assets/blood-header.png" alt="Bloodpress - Blogging, rewritten in Blood." width="100%"></a></p>
 
 # Bloodpress
 
