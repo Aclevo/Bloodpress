@@ -154,7 +154,8 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
     }
     let user = request_user(mut db, req)?
     let admin = is_admin_option(user)
-    if post.status != "publish" && !admin {
+    let preview_ok = form_get(pairs, "preview") == "true" && preview_token_valid(post.clone(), form_get(pairs, "preview_token"))
+    if post.status != "publish" && !admin && !preview_ok {
         return not_found(req, mut db)?
     }
     let site = site_title(mut db)?
@@ -242,7 +243,7 @@ fn handle_single(mut db: bsqlite.Database, req: http.Request, p_str: str, pairs:
     html_response(200, page).with_added_header("Link", "<${home}/index.php?rest_route=/wp/v2/posts/${post.id}>; rel=\"alternate\"; title=\"JSON\"; type=\"application/json\"")
 }
 
-fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
+fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64, pairs: Vec<(str, str)>) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
     let found = get_post(mut db, page_id)?
     let .Some(page) = found else { return not_found(req, mut db)? }
     if page.post_type != "page" || page.status == "trash" {
@@ -250,7 +251,8 @@ fn handle_page(mut db: bsqlite.Database, req: http.Request, page_id: i64) -> htt
     }
     let user = request_user(mut db, req)?
     let admin = is_admin_option(user)
-    if page.status != "publish" && !admin {
+    let preview_ok = form_get(pairs, "preview") == "true" && preview_token_valid(page.clone(), form_get(pairs, "preview_token"))
+    if page.status != "publish" && !admin && !preview_ok {
         return not_found(req, mut db)?
     }
     let site = site_title(mut db)?
@@ -303,7 +305,7 @@ fn handle_home(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Databa
     }
     let page_id = form_get(pairs, "page_id")
     if page_id.len() > 0u64 {
-        return handle_page(mut db, req, parse_uint(page_id))?
+        return handle_page(mut db, req, parse_uint(page_id), pairs)?
     }
     let p_str = form_get(pairs, "p")
     if p_str.len() > 0u64 {
@@ -945,7 +947,7 @@ fn handle_post_new(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
     let notices = PostFormNotice { notice: "", error: "" }
     let categories = list_categories(mut db)?
     let parents = list_admin_posts(mut db, "page", "")?
-    html_response(200, render_post_form(site, user, data, notices, true, categories, parents, 0i64, nonce("post_action", user.id)))
+    html_response(200, render_post_form(site, user, data, notices, true, categories, parents, 0i64, nonce("post_action", user.id), ""))
 }
 
 fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -996,7 +998,8 @@ fn handle_post_edit(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
     let parents = list_admin_posts(mut db, "page", "")?
     let revisions = count_revisions(mut db, post.id)?
     let nonce_val = nonce("post_action", user.id)
-    html_response(200, render_post_form(site, user, data, notices, false, categories, parents, revisions, nonce_val))
+    let preview_token = preview_token_for(post.clone())
+    html_response(200, render_post_form(site, user, data, notices, false, categories, parents, revisions, nonce_val, preview_token))
 }
 
 fn handle_post_action(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -1119,7 +1122,13 @@ fn handle_post_save(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.D
         let parents = list_admin_posts(mut db, "page", "")?
         let revisions = if post_id > 0i64 { count_revisions(mut db, post_id)? } else { 0i64 }
         let nv = nonce("post_action", user.id)
-        return html_response(200, render_post_form(site, user, data, notices, post_id == 0i64, categories, parents, revisions, nv))
+        let ptoken = if post_id > 0i64 {
+            match get_post(mut db, post_id)? {
+                .Some(pp) => preview_token_for(pp),
+                .None => "",
+            }
+        } else { "" }
+        return html_response(200, render_post_form(site, user, data, notices, post_id == 0i64, categories, parents, revisions, nv, ptoken))
     }
     if !is_valid_post_status(status) {
         return html_response(400, "<!DOCTYPE html><html><head><title>Invalid post status</title></head><body><h1>Invalid post status</h1><p>status is not one of publish, future, draft, pending, and private.</p></body></html>")
@@ -1208,9 +1217,37 @@ fn handle_revision(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Da
     let found = get_post(mut db, post_id)?
     let .Some(post) = found else { return not_found(req, mut db)? }
     let site = site_title(mut db)?
-    let revisions = list_revisions(mut db, post_id)?
     let nv = nonce("restore_revision", user.id)
-    html_response(200, render_revisions(site, user, post, revisions, nv))
+    let users = list_users(mut db, "")?
+    if action == "diff" || action == "compare" {
+        let from_id = parse_uint(form_get(pairs, "from"))
+        let to_id = parse_uint(form_get(pairs, "to"))
+        let from_rev = match get_revision(mut db, from_id)? {
+            .Some(r) => if r.post_id == post.id { r } else { return not_found(req, mut db)? },
+            .None => return not_found(req, mut db)?,
+        }
+        let mut_to_title = post.title.clone()
+        let mut_to_content = post.content.clone()
+        let mut_to_date = post.modified_utc.clone()
+        let mut_to_author = post.author_id
+        let mut_to_id = 0i64
+        if to_id > 0i64 {
+            match get_revision(mut db, to_id)? {
+                .Some(r2) => {
+                    if r2.post_id != post.id { return not_found(req, mut db)? }
+                    mut_to_title = r2.title.clone()
+                    mut_to_content = r2.content.clone()
+                    mut_to_date = r2.created_at.clone()
+                    mut_to_author = r2.author_id
+                    mut_to_id = r2.id
+                }
+                .None => return not_found(req, mut db)?,
+            }
+        }
+        return html_response(200, render_revision_diff(site, user, post, from_rev, mut_to_id, mut_to_title, mut_to_content, mut_to_date, mut_to_author, users, nv))
+    }
+    let revisions = list_revisions(mut db, post_id)?
+    html_response(200, render_revisions(site, user, post, revisions, users, nv))
 }
 
 fn handle_terms(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqlite.Database) -> http.Response needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error } {
@@ -2153,7 +2190,7 @@ fn apply_comment_action(mut db: bsqlite.Database, action: str, id: i64) -> str n
         let _ = set_comment_status(mut db, id, "trash")?
         return "trashed"
     }
-    if action == "untrash" {
+    if action == "untrash" || action == "restore" {
         let _ = set_comment_status(mut db, id, "1")?
         return "untrashed"
     }
@@ -2224,7 +2261,7 @@ fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
             return redirect_response("/wp-admin/edit-comments.php?message=edited")
         }
         let ids_in = form_all(bpairs, "delete_comments[]")
-        if ids_in.len() > 0u64 && (action == "approve" || action == "unapprove" || action == "spam" || action == "unspam" || action == "trash" || action == "untrash" || action == "delete") {
+        if ids_in.len() > 0u64 && (action == "approve" || action == "unapprove" || action == "spam" || action == "unspam" || action == "trash" || action == "untrash" || action == "restore" || action == "delete") {
             let msg = ""
             for i in 0..ids_in.len() {
                 let m = apply_comment_action(mut db, action.clone(), parse_uint(ids_in[i]))?
@@ -2236,7 +2273,7 @@ fn handle_comments_admin(req: http.Request, pairs: Vec<(str, str)>, mut db: bsql
         return render_comments_page(req, bpairs, mut db, user, "")?
     }
     let action = form_get(pairs, "action")
-    if action == "approve" || action == "unapprove" || action == "spam" || action == "unspam" || action == "trash" || action == "untrash" || action == "delete" {
+    if action == "approve" || action == "unapprove" || action == "spam" || action == "unspam" || action == "trash" || action == "untrash" || action == "restore" || action == "delete" {
         if form_get(pairs, "_wpnonce") != nv {
             return forbidden()
         }
@@ -6000,7 +6037,7 @@ fn rewrite_front_route(req: http.Request, path: str, mut db: bsqlite.Database) -
             .Some(pg) => {
                 let pp = normalize_path(page_pretty_path(mut db, pg.clone())?)
                 if pp == norm {
-                    return Option.Some(handle_page(mut db, req, pg.id)?)
+                    return Option.Some(handle_page(mut db, req, pg.id, none_pairs.clone())?)
                 }
             }
             .None => {}
@@ -6020,6 +6057,7 @@ fn dispatch(req: http.Request, db_path: str) -> http.Response needs { std.sys.Fs
     }
     defer db.close()
     create_schema(mut db)?
+    let _ = publish_due_posts(mut db)?
 
     let installed = is_installed(mut db)?
     if !installed && path != "/wp-admin/install.php" {
