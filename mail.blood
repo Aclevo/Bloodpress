@@ -1,0 +1,217 @@
+namespace bloodpress
+
+// Mail layer for Bloodpress.
+//
+// Transports are selected by option `mail_transport` or env
+// BLOODPRESS_MAIL_TRANSPORT:
+//   none      - default; send_mail returns false without sending.
+//   sink      - test/sink transport; appends the raw message to a file
+//               (option `mail_sink_path` or env BLOODPRESS_MAIL_SINK).
+//   sendmail  - pipes the message to a sendmail-compatible binary
+//               (option `mail_sendmail_path` or env BLOODPRESS_SENDMAIL_PATH).
+//   smtp      - plain SMTP over TCP to host/port
+//               (options `mail_smtp_host`/`mail_smtp_port` or env
+//               BLOODPRESS_SMTP_HOST/BLOODPRESS_SMTP_PORT).
+//
+// A From address can be set with option `mail_from` or env
+// BLOODPRESS_MAIL_FROM.
+
+fn mail_env(name: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => v.clone(),
+        .None => "",
+    }
+}
+
+fn mail_setting(mut db: bsqlite.Database, option_name: str, env_name: str, fallback: str) -> str needs { std.sys.Fs, std.sys.Env } fails { bsqlite.Error } {
+    let e = mail_env(env_name)
+    if e.trim().len() > 0u64 {
+        return e.trim().clone()
+    }
+    let o = get_option(mut db, option_name, fallback)?
+    o.trim().clone()
+}
+
+fn mail_header_clean(s: str) -> str {
+    s.replace("\r", " ").replace("\n", " ").trim().clone()
+}
+
+pub fn compose_mail(from: str, to: str, subject: str, body: str) -> str {
+    let norm = body.replace("\r\n", "\n").replace("\r", "\n")
+    let crlf = norm.replace("\n", "\r\n")
+    let out: str = ""
+    out.push("From: ${mail_header_clean(from)}\r\n")
+    out.push("To: ${mail_header_clean(to)}\r\n")
+    out.push("Subject: ${mail_header_clean(subject)}\r\n")
+    out.push("MIME-Version: 1.0\r\n")
+    out.push("Content-Type: text/plain; charset=UTF-8\r\n")
+    out.push("\r\n")
+    out.push(crlf)
+    out
+}
+
+fn transport_default_from(mut db: bsqlite.Database) -> str needs { std.sys.Fs, std.sys.Env } fails { bsqlite.Error } {
+    let configured = mail_setting(mut db, "mail_from", "BLOODPRESS_MAIL_FROM", "")?
+    if configured.len() > 0u64 {
+        return configured
+    }
+    let home = get_option(mut db, "home", DEFAULT_SITEURL)?
+    let host = if home.contains("://") {
+        let rest = home.split("://")[1].clone()
+        let slash = match try rest.find("/") { .Ok(i) => i, .Err(_) => rest.len() }
+        rest[0..slash].clone()
+    } else {
+        "localhost"
+    }
+    let host_only = if host.contains(":") {
+        let c = match try host.find(":") { .Ok(i) => i, .Err(_) => host.len() }
+        host[0..c].clone()
+    } else {
+        host
+    }
+    "wordpress@${host_only}"
+}
+
+fn sink_send(path: str, message: str) -> bool needs { std.sys.Fs } {
+    if path.len() == 0u64 {
+        return false
+    }
+    let exists = std.sys.Fs.exists(path) ?? false
+    let old = if exists { std.sys.Fs.read_text(path) ?? "" } else { "" }
+    let out = "${old}${message}\n---BLOODPRESS-MAIL-END---\n"
+    match try std.sys.write_text(path, out) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn sendmail_send(path: str, message: str) -> bool needs { std.sys.Process } {
+    if path.len() == 0u64 {
+        return false
+    }
+    let cmd = std.sys.command(path)
+    cmd.args.push("-t")
+    cmd.args.push("-i")
+    let child = match try std.sys.spawn_stdin(cmd) {
+        .Ok(c) => c,
+        .Err(_) => return false,
+    }
+    match try child.write_all(std.bytes.of_str(message)) {
+        .Ok(_) => {},
+        .Err(_) => {
+            child.abort()
+            return false
+        }
+    }
+    let exit = match try child.close_exit() {
+        .Ok(e) => e,
+        .Err(_) => return false,
+    }
+    match exit {
+        .Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+fn smtp_read(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv_upto(fd, mut buf, 4096u64)?
+    std.text.from_utf8_slice(buf.view_of()) ?? ""
+}
+
+fn smtp_send(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net } {
+    match try std.sys.Net.send(fd, std.bytes.of_str(text).view_of()) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+fn smtp_command(fd: std.os.Fd, text: str, expect: str) -> bool needs { std.sys.Net } {
+    if !smtp_send(fd, text) {
+        return false
+    }
+    match try smtp_read(fd) {
+        .Ok(r) => r.starts_with(expect),
+        .Err(_) => false,
+    }
+}
+
+fn smtp_exchange(fd: std.os.Fd, from: str, to: str, message: str) -> bool needs { std.sys.Net } {
+    match try smtp_read(fd) {
+        .Ok(r) => if !r.starts_with("220") { return false },
+        .Err(_) => return false,
+    }
+    if !smtp_command(fd, "EHLO localhost\r\n", "250") {
+        return false
+    }
+    if !smtp_command(fd, "MAIL FROM:<${from}>\r\n", "250") {
+        return false
+    }
+    if !smtp_command(fd, "RCPT TO:<${to}>\r\n", "250") {
+        return false
+    }
+    if !smtp_command(fd, "DATA\r\n", "354") {
+        return false
+    }
+    let stuffed = message.replace("\r\n.", "\r\n..")
+    if !smtp_send(fd, "${stuffed}\r\n.\r\n") {
+        return false
+    }
+    match try smtp_read(fd) {
+        .Ok(r) => if !r.starts_with("250") { return false },
+        .Err(_) => return false,
+    }
+    let _ = smtp_command(fd, "QUIT\r\n", "221")
+    true
+}
+
+fn smtp_send_message(host: str, port_raw: str, from: str, to: str, message: str) -> bool needs { std.sys.Net } {
+    let port = parse_uint(port_raw).to_u16()
+    let addr = if host == "localhost" {
+        std.sys.SocketAddr.localhost(port)
+    } else if host == "127.0.0.1" {
+        std.sys.SocketAddr.localhost(port)
+    } else {
+        match try std.sys.SocketAddr.parse_ip(host, port) {
+            .Ok(a) => a,
+            .Err(_) => return false,
+        }
+    }
+    let fd = match try std.sys.Net.connect(addr, Option.Some { value: std.os.Timespec { sec: 5, nsec: 0 } }) {
+        .Ok(f) => f,
+        .Err(_) => return false,
+    }
+    let ok = smtp_exchange(fd, from, to, message)
+    std.sys.Net.close_quiet(move fd)
+    ok
+}
+
+pub fn send_mail(mut db: bsqlite.Database, to: str, subject: str, body: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net } fails { bsqlite.Error } {
+    let recipient = to.trim().clone()
+    if recipient.len() == 0u64 {
+        return false
+    }
+    let transport = mail_setting(mut db, "mail_transport", "BLOODPRESS_MAIL_TRANSPORT", "none")?
+    if transport == "none" || transport.len() == 0u64 {
+        return false
+    }
+    let from = transport_default_from(mut db)?
+    let message = compose_mail(from.clone(), recipient.clone(), subject, body)
+    if transport == "sink" {
+        let path = mail_setting(mut db, "mail_sink_path", "BLOODPRESS_MAIL_SINK", "")?
+        return sink_send(path, message)
+    }
+    if transport == "sendmail" {
+        let path = mail_setting(mut db, "mail_sendmail_path", "BLOODPRESS_SENDMAIL_PATH", "/usr/sbin/sendmail")?
+        return sendmail_send(path, message)
+    }
+    if transport == "smtp" {
+        let host = mail_setting(mut db, "mail_smtp_host", "BLOODPRESS_SMTP_HOST", "")?
+        let port = mail_setting(mut db, "mail_smtp_port", "BLOODPRESS_SMTP_PORT", "25")?
+        if host.len() == 0u64 {
+            return false
+        }
+        return smtp_send_message(host, port, from, recipient, message)
+    }
+    false
+}

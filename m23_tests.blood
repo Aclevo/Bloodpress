@@ -1,0 +1,401 @@
+namespace bloodpress
+
+// M23 mail notes: the mail bodies, reset token details, reset form strings,
+// admin e-mail confirmation URL/notice text, and the WordPress confirmation
+// flow are guessed and remain UNKNOWN because the lab mail transport failed.
+// The visible lost-password failure text keeps the captured WordPress text.
+// Registration validation strings follow the captured auth/register_post_*
+// evidence; the registration confirmation mail body remains UNKNOWN.
+
+fn m23_body(r: http.Response) -> str {
+    match r.body {
+        .Text(t) => t.clone()
+        .Empty => ""
+        .Bytes(b) => std.text.from_utf8_slice(b.view_of()) ?? ""
+        .SizedEmpty(_) => ""
+    }
+}
+
+fn m23_index(hay: str, needle: str) -> i64 {
+    match try hay.find(needle) {
+        .Ok(i) => i.to_i64()
+        .Err(_) => -1i64
+    }
+}
+
+fn m23_contains(hay: str, needle: str) -> bool {
+    m23_index(hay, needle) >= 0i64
+}
+
+fn m23_enc(s: str) -> str {
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if safe {
+            out.push(std.text.from_utf8_slice([b]) ?? "")
+        } else if b == 32u8 {
+            out.push("+")
+        } else {
+            let hex = std.enc.hex_str([b])
+            out.push("%${hex}")
+        }
+    }
+    out
+}
+
+fn m23_form(fields: Vec<(str, str)>) -> str {
+    let out: str = ""
+    for i in 0..fields.len() {
+        if i > 0u64 { out.push("&") }
+        match fields.get_view(i) {
+            .Some(kv) => {
+                out.push(m23_enc(kv.0))
+                out.push("=")
+                out.push(m23_enc(kv.1))
+            }
+            .None => {}
+        }
+    }
+    out
+}
+
+fn m23_cookie(headers: str, name: str) -> str {
+    for line in headers.lines() {
+        let l = line.trim()
+        if l.starts_with("Set-Cookie:") {
+            let v = l["Set-Cookie:".len()..].trim()
+            if v.starts_with("${name}=") {
+                let end = match try v.find(";") { .Ok(k) => k, .Err(_) => v.len() }
+                let start = name.len() + 1u64
+                if end > start { return v[start..end].clone() }
+            }
+        }
+    }
+    ""
+}
+
+fn m23_seed(path: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    reset_and_seed(mut db)?
+}
+
+fn m23_set_option(path: str, name: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    set_option(mut db, name, value)?
+    ()
+}
+
+fn m23_get_option(path: str, name: str, fallback: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    get_option(mut db, name, fallback)?
+}
+
+fn m23_exec(path: str, sql: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer db.close()
+    let _ = db.exec(sql)?
+    ()
+}
+
+fn m23_configure_sink(path: str, sink: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    m23_set_option(path, "mail_transport", "sink")?
+    m23_set_option(path, "mail_sink_path", sink)?
+}
+
+fn m23_read(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) ?? ""
+}
+
+fn m23_clear_sink(path: str) needs { std.sys.Fs } {
+    std.sys.write_text(path, "") ?? ()
+}
+
+fn m23_token_after(hay: str, marker: str) -> str {
+    match try hay.find(marker) {
+        .Ok(i) => {
+            let rest = hay[i + marker.len()..]
+            let end = 0u64
+            let done = false
+            while !done && end < rest.len() {
+                let b: u8 = rest.byte(end)
+                if b == 38u8 || b == 13u8 || b == 10u8 || b == 32u8 {
+                    done = true
+                } else {
+                    end = end + 1u64
+                }
+            }
+            rest[0..end].clone()
+        }
+        .Err(_) => "",
+    }
+}
+
+fn m23_login(ident: str, pwd: str) -> (http.Response, str) needs { http.App } {
+    let r = http.call(.Post, "/wp-login.php", "Content-Type: application/x-www-form-urlencoded\r\n", m23_form([("log", ident.clone()), ("pwd", pwd.clone())]))
+    let token = m23_cookie(r.headers, session_cookie_name(DEFAULT_SITEURL))
+    (r, token)
+}
+
+test "m23 mail transport sink sendmail and safe default" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        let sink = std.path.join(tmp.path(), "mail.sink")
+        let db = bsqlite.Database.open_rw(db_path.clone())?
+        defer db.close()
+        // Default: no transport configured, send fails without crashing.
+        assert !send_mail(mut db, "nobody@example.test", "No transport", "Body")?
+        // Sink transport captures a composed message.
+        set_option(mut db, "mail_transport", "sink")?
+        set_option(mut db, "mail_sink_path", sink.clone())?
+        assert send_mail(mut db, "to@example.test", "Hello Subject", "First line\nSecond line")?
+        let raw = m23_read(sink.clone())
+        assert m23_contains(raw, "To: to@example.test")
+        assert m23_contains(raw, "Subject: Hello Subject")
+        assert m23_contains(raw, "First line\r\nSecond line")
+        // Sendmail transport hands the message to the configured binary on stdin.
+        let script = std.path.join(tmp.path(), "fake-sendmail.sh")
+        let capture = std.path.join(tmp.path(), "captured.eml")
+        let script_text = "#!/bin/sh\ncat > \"${capture}\"\n"
+        std.sys.write_text(script.clone(), script_text) ?? ()
+        let cmd = std.sys.command("chmod")
+        cmd.args.push("+x")
+        cmd.args.push(script.clone())
+        let _ = std.sys.Process.run(cmd)?
+        set_option(mut db, "mail_transport", "sendmail")?
+        set_option(mut db, "mail_sendmail_path", script.clone())?
+        assert send_mail(mut db, "sendmail@example.test", "Sendmail Subject", "Sendmail body")?
+        let cap = m23_read(capture.clone())
+        assert m23_contains(cap, "To: sendmail@example.test")
+        assert m23_contains(cap, "Subject: Sendmail Subject")
+        assert m23_contains(cap, "Sendmail body")
+    }
+}
+
+test "m23 lost password sends reset link and resets password" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        let sink = std.path.join(tmp.path(), "mail.sink")
+        m23_configure_sink(db_path.clone(), sink.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let bad = http.call(.Post, "/wp-login.php?action=lostpassword", "Content-Type: application/x-www-form-urlencoded", m23_form([("user_login", "nobody@example.test")]))
+            assert bad.status == 200
+            assert m23_contains(m23_body(bad), "Error: There is no account with that username or email address.")
+            let good = http.call(.Post, "/wp-login.php?action=lostpassword", "Content-Type: application/x-www-form-urlencoded", m23_form([("user_login", "admin")]))
+            assert good.status == 200
+            assert m23_contains(m23_body(good), "Check your email for the password reset link.")
+            let raw = m23_read(sink.clone())
+            assert m23_contains(raw, "To: admin@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] Password Reset")
+            assert m23_contains(raw, "action=rp&key=")
+            let key = m23_token_after(raw.clone(), "action=rp&key=")
+            assert key.len() > 10u64
+            let reset_path = "/wp-login.php?action=rp&key=${key}&login=admin"
+            let form_get = http.call(.Get, reset_path.clone(), "")
+            assert form_get.status == 200
+            assert m23_contains(m23_body(form_get), "Reset Password")
+            assert m23_contains(m23_body(form_get), "name=\"pass1\"")
+            let changed = http.call(.Post, "/wp-login.php?action=rp", "Content-Type: application/x-www-form-urlencoded", m23_form([("rp_login", "admin"), ("rp_key", key.clone()), ("pass1", "newpass123"), ("pass2", "newpass123")]))
+            assert changed.status == 200
+            assert m23_contains(m23_body(changed), "Your password has been reset.")
+            let (old_login, old_token) = m23_login("admin", "admin123")
+            assert old_login.status == 200
+            assert old_token.len() == 0u64
+            let (new_login, new_token) = m23_login("admin", "newpass123")
+            assert new_login.status == 302
+            assert new_token.len() > 10u64
+            // Invalid key follows the invalid-key response.
+            let bad_reset = http.call(.Post, "/wp-login.php?action=rp", "Content-Type: application/x-www-form-urlencoded", m23_form([("rp_login", "admin"), ("rp_key", "deadbeef"), ("pass1", "x"), ("pass2", "x")]))
+            assert bad_reset.status == 200
+            assert m23_contains(m23_body(bad_reset), "Invalid key.")
+        }
+    }
+}
+
+test "m23 lost password failure default transport keeps captured error" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let lost = http.call(.Post, "/wp-login.php?action=lostpassword", "Content-Type: application/x-www-form-urlencoded", m23_form([("user_login", "admin")]))
+            assert lost.status == 200
+            let b = m23_body(lost)
+            assert m23_contains(b, "Error: The email could not be sent. Your site may not be correctly configured to send emails. Get support for resetting your password.")
+        }
+    }
+}
+
+test "m23 admin email change requires confirmation" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        let sink = std.path.join(tmp.path(), "mail.sink")
+        m23_configure_sink(db_path.clone(), sink.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let (login, token) = m23_login("admin", "admin123")
+            assert login.status == 302
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            let body = m23_form([
+                ("option_page", "general"), ("action", "update"), ("_wpnonce", nonce("options-general", 1i64)),
+                ("_wp_http_referer", "/wp-admin/options-general.php"),
+                ("blogname", "Bloodpress Lab"), ("blogdescription", ""),
+                ("siteurl", "http://127.0.0.1:8080"), ("home", "http://127.0.0.1:8080"),
+                ("new_admin_email", "newadmin@example.test"), ("default_role", "subscriber"),
+                ("WPLANG", ""), ("timezone_string", ""), ("date_format", "F j, Y"),
+                ("time_format", "g:i a"), ("start_of_week", "1"),
+            ])
+            let save = http.call(.Post, "/wp-admin/options.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", body)
+            assert save.status == 302
+            assert m23_get_option(db_path.clone(), "new_admin_email", "")? == "admin@example.test"
+            let after = http.call(.Get, "/wp-admin/options-general.php?settings-updated=true", cookie.clone())
+            assert after.status == 200
+            let ab = m23_body(after)
+            assert m23_contains(ab, "value=\"admin@example.test\"")
+            assert !m23_contains(ab, "value=\"newadmin@example.test\"")
+            assert m23_contains(ab, "There is a pending email change for newadmin@example.test")
+            let raw = m23_read(sink.clone())
+            assert m23_contains(raw, "To: newadmin@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] New Administration Email Address")
+            assert m23_contains(raw, "confirm_admin_email&key=")
+            let key = m23_token_after(raw.clone(), "confirm_admin_email&key=")
+            assert key.len() > 10u64
+            let confirm = http.call(.Get, "/wp-admin/options-general.php?action=confirm_admin_email&key=${key}", cookie.clone())
+            assert confirm.status == 200
+            assert m23_contains(m23_body(confirm), "Administration email address updated.")
+            assert m23_get_option(db_path.clone(), "new_admin_email", "")? == "newadmin@example.test"
+            let after2 = http.call(.Get, "/wp-admin/options-general.php", cookie)
+            assert m23_contains(m23_body(after2), "value=\"newadmin@example.test\"")
+        }
+    }
+}
+
+test "m23 comment and moderation notification toggles" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        let sink = std.path.join(tmp.path(), "mail.sink")
+        m23_configure_sink(db_path.clone(), sink.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let (login, token) = m23_login("admin", "admin123")
+            assert login.status == 302
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\n"
+            // Approved comment with comments_notify=1 sends mail.
+            let c1 = http.call(.Post, "/wp-comments-post.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", m23_form([("comment", "First approved comment"), ("comment_post_ID", "1"), ("comment_parent", "0")]))
+            assert c1.status == 302
+            let raw = m23_read(sink.clone())
+            assert m23_contains(raw, "To: admin@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] New comment on Hello world!")
+            assert m23_contains(raw, "First approved comment")
+            // comments_notify=0 suppresses approved comment mail.
+            m23_clear_sink(sink.clone())
+            m23_set_option(db_path.clone(), "comments_notify", "0")?
+            let c2 = http.call(.Post, "/wp-comments-post.php", "${cookie}Content-Type: application/x-www-form-urlencoded\r\n", m23_form([("comment", "Second approved comment"), ("comment_post_ID", "1"), ("comment_parent", "0")]))
+            assert c2.status == 302
+            assert m23_read(sink.clone()) == ""
+            // Held anonymous comment with moderation_notify=1 sends mail.
+            let anon1 = http.call(.Post, "/wp-comments-post.php", "Content-Type: application/x-www-form-urlencoded\r\n", m23_form([("comment", "Held comment one"), ("author", "Anon One"), ("email", "anon1@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0")]))
+            assert anon1.status == 302
+            let raw2 = m23_read(sink.clone())
+            assert m23_contains(raw2, "Subject: [Bloodpress Lab] Comment awaiting moderation on Hello world!")
+            assert m23_contains(raw2, "Held comment one")
+            // moderation_notify=0 suppresses held comment mail.
+            m23_clear_sink(sink.clone())
+            m23_set_option(db_path.clone(), "moderation_notify", "0")?
+            m23_exec(db_path.clone(), "UPDATE comments SET comment_date = '2000-01-01 00:00:00' WHERE user_id = 0")?
+            let anon2 = http.call(.Post, "/wp-comments-post.php", "Content-Type: application/x-www-form-urlencoded\r\n", m23_form([("comment", "Held comment two"), ("author", "Anon Two"), ("email", "anon2@example.test"), ("comment_post_ID", "1"), ("comment_parent", "0")]))
+            assert anon2.status == 302
+            assert m23_read(sink.clone()) == ""
+        }
+    }
+}
+
+test "m23 new user notification checkbox controls mail" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        let sink = std.path.join(tmp.path(), "mail.sink")
+        m23_configure_sink(db_path.clone(), sink.clone())?
+        provide { Web.Live(db_path.clone()) } {
+            let (login, token) = m23_login("admin", "admin123")
+            assert login.status == 302
+            let cookie = "Cookie: ${session_cookie_name(DEFAULT_SITEURL)}=${token}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            let nv = nonce("create_user", 1i64)
+            let with_mail = http.call(.Post, "/wp-admin/user-new.php", cookie.clone(), m23_form([
+                ("_wpnonce", nv.clone()), ("user_login", "notified"), ("email", "notified@example.test"),
+                ("first_name", "New"), ("last_name", "User"), ("url", ""), ("pass1", "secret123"), ("pass2", "secret123"),
+                ("role", "subscriber"), ("send_user_notification", "1"),
+            ]))
+            assert with_mail.status == 302
+            let raw = m23_read(sink.clone())
+            assert m23_contains(raw, "To: notified@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] New User Registration")
+            assert m23_contains(raw, "Username: notified")
+            assert m23_contains(raw, "Password: secret123")
+            m23_clear_sink(sink.clone())
+            let without_mail = http.call(.Post, "/wp-admin/user-new.php", cookie, m23_form([
+                ("_wpnonce", nv), ("user_login", "quiet"), ("email", "quiet@example.test"),
+                ("first_name", "Quiet"), ("last_name", "User"), ("url", ""), ("pass1", "secret123"), ("pass2", "secret123"),
+                ("role", "subscriber"),
+            ]))
+            assert without_mail.status == 302
+            assert m23_read(sink.clone()) == ""
+        }
+    }
+}
+
+test "m23 registration sends confirmation mail and creates user" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("bp23")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let db_path = std.path.join(tmp.path(), "site.db")
+        m23_seed(db_path.clone())?
+        let sink = std.path.join(tmp.path(), "mail.sink")
+        m23_configure_sink(db_path.clone(), sink.clone())?
+        m23_set_option(db_path.clone(), "users_can_register", "1")?
+        provide { Web.Live(db_path.clone()) } {
+            let form = http.call(.Get, "/wp-login.php?action=register", "")
+            assert form.status == 200
+            assert m23_contains(m23_body(form), "Registration confirmation will be emailed to you.")
+            let reg = http.call(.Post, "/wp-login.php?action=register", "Content-Type: application/x-www-form-urlencoded", m23_form([("user_login", "reguser"), ("user_email", "reguser@example.test"), ("redirect_to", "")]))
+            assert reg.status == 302
+            match reg.header("Location") {
+                .Some(loc) => assert loc == "/wp-login.php?checkemail=registered"
+                .None => assert false,
+            }
+            let done = http.call(.Get, "/wp-login.php?checkemail=registered", "")
+            assert done.status == 200
+            assert m23_contains(m23_body(done), "Registration complete. Please check your email, then visit the")
+            let raw = m23_read(sink.clone())
+            assert m23_contains(raw, "To: reguser@example.test")
+            assert m23_contains(raw, "Subject: [Bloodpress Lab] Registration Confirmation")
+            assert m23_contains(raw, "Username: reguser")
+            assert m23_contains(raw, "action=rp&key=")
+        }
+        let db = bsqlite.Database.open_rw(db_path.clone())?
+        defer db.close()
+        match find_account(mut db, "reguser")? {
+            .Some(acc) => {
+                assert acc.user.role == "subscriber"
+                assert acc.user.email == "reguser@example.test"
+            }
+            .None => assert false,
+        }
+    }
+}
