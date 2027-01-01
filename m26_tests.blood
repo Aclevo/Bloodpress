@@ -174,7 +174,7 @@ test "m26 editors save with nonce backup and reject traversal" {
 
             // Valid save writes the file and keeps the old content in a .bak file.
             let edited = "/* edited theme */\nbody { color: #123456; }\n"
-            let save = http.call(.Post, "/wp-admin/theme-editor.php", post_hdrs.clone(), m26_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", edited.clone()), ("_wpnonce", theme_nonce.clone()), ("submit", "Update File")]))
+            let save = http.call(.Post, "/wp-admin/theme-editor.php", post_hdrs.clone(), m26_form([("theme", "style.css"), ("file", "style.css"), ("newcontent", edited), ("_wpnonce", theme_nonce.clone()), ("submit", "Update File")]))
             assert save.status == 302
             assert m26_index(save.headers, "theme-editor.php?theme=ipsum&file=style.css&a=1") >= 0i64
             let after = http.call(.Get, "/wp-admin/theme-editor.php?theme=ipsum&file=style.css&a=1", cookie.clone())

@@ -1450,7 +1450,7 @@ fn handle_profile_post(req: http.Request, mut db: bsqlite.Database) -> http.Resp
             return forbidden()
         }
         let name_in = form_get(pairs, "app_password_name").trim().clone()
-        let final_name = if name_in.len() == 0u64 { "Application password".clone() } else { name_in }
+        let final_name = if name_in.len() == 0u64 { "Application password" } else { name_in }
         let pw = random_app_password()?
         let _ = create_application_password(mut db, user.id, final_name, pw.clone())?
         let apps = list_application_passwords(mut db, user.id)?
@@ -1603,7 +1603,7 @@ fn handle_general_post(req: http.Request, mut db: bsqlite.Database, db_path: str
             push_flash_notice(mut db, "The Site Icon must be a valid PNG image.")?
             return redirect_response("/wp-admin/options-general.php")
         }
-        let up = upload_file(mut db, db_path.clone(), part.filename.clone(), data.clone(), user.id, 0i64, "Site Icon".clone())?
+        let up = upload_file(mut db, db_path.clone(), part.filename.clone(), data.clone(), user.id, 0i64, "Site Icon")?
         match up {
             UploadResult.Ok { id } => {
                 let base_dir = uploads_base(db_path)
@@ -1616,8 +1616,8 @@ fn handle_general_post(req: http.Request, mut db: bsqlite.Database, db_path: str
                     .Some(resized) => resized,
                     .None => data.clone(),
                 }
-                std.sys.Fs.write(std.path.join(base_dir.clone(), "site-icon-32.png".clone()), icon32)?
-                std.sys.Fs.write(std.path.join(base_dir.clone(), "site-icon-180.png".clone()), icon180)?
+                std.sys.Fs.write(std.path.join(base_dir.clone(), "site-icon-32.png"), icon32)?
+                std.sys.Fs.write(std.path.join(base_dir.clone(), "site-icon-180.png"), icon180)?
                 set_option(mut db, "site_icon", "${id}")?
                 return redirect_response("/wp-admin/options-general.php?settings-updated=true")
             }
@@ -2419,7 +2419,7 @@ fn theme_default_file(file: str) -> str {
 fn m26_parent_dir(path: str) -> str {
     match try std.path.parent(path) {
         .Ok(p) => p,
-        .Err(_) => "".clone()
+        .Err(_) => ""
     }
 }
 
@@ -2446,7 +2446,7 @@ fn theme_disk_path(db_path: str, slug: str, file: str) -> str {
 fn plugin_folder_of(plugin: str) -> str {
     match try plugin.find("/") {
         .Ok(k) => plugin[0..k].clone(),
-        .Err(_) => "".clone()
+        .Err(_) => ""
     }
 }
 
@@ -2505,7 +2505,7 @@ fn m26_zip_paths(archive: zip.Archive) -> Vec<str> {
 
 fn read_upload_archive(bytes: Vec<u8>) -> M26Archive {
     let opts = zip.Options.default()
-    let archive = match try zip.Archive.from_bytes_with(bytes.view_of(), opts.clone()) {
+    let archive = match try zip.Archive.from_bytes_with(bytes.view_of(), opts) {
         .Ok(a) => a,
         .Err(_) => return M26Archive { files: Vec.new(), err: "The package could not be installed. The file is not a valid .zip archive." }
     }
@@ -2533,7 +2533,7 @@ fn read_upload_archive(bytes: Vec<u8>) -> M26Archive {
         if segs.len() < 2u64 {
             return M26Archive { files: Vec.new(), err: "The package could not be installed. The archive does not contain a single folder." }
         }
-        let data = match try zip.Archive.bytes_at(archive, i, opts.clone()) {
+        let data = match try zip.Archive.bytes_at(archive, i, opts) {
             .Ok(b) => b,
             .Err(_) => return M26Archive { files: Vec.new(), err: "The package could not be installed. The file is not a valid .zip archive." }
         }
@@ -2547,7 +2547,7 @@ fn read_upload_archive(bytes: Vec<u8>) -> M26Archive {
 
 fn extract_pkg_files(target_base: str, files: Vec<M26PkgFile>) needs { std.sys.Fs } fails { std.sys.IoError } {
     for f in files {
-        let full = std.path.join(target_base.clone(), f.path.clone())
+        let full = std.path.join(target_base, f.path.clone())
         let parent = m26_parent_dir(full.clone())
         if parent.len() > 0u64 {
             std.sys.Fs.make_dir_all(parent)?
@@ -2567,7 +2567,7 @@ fn plugin_header_value(text: str, key: str) -> str {
             return clean[key.len() + 1u64..].trim().clone()
         }
     }
-    "".clone()
+    ""
 }
 
 fn install_theme_archive(mut db: bsqlite.Database, db_path: str, bytes: Vec<u8>) -> (bool, str) needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
@@ -2628,7 +2628,7 @@ fn install_plugin_archive(mut db: bsqlite.Database, db_path: str, bytes: Vec<u8>
     let id = "${root}/${stem}"
     let name = plugin_header_value(main_text.clone(), "Plugin Name")
     let mut_ver = plugin_header_value(main_text.clone(), "Version")
-    let ver = if mut_ver.len() > 0u64 { mut_ver } else { "1.0.0".clone() }
+    let ver = if mut_ver.len() > 0u64 { mut_ver } else { "1.0.0" }
     let author = plugin_header_value(main_text.clone(), "Author")
     let desc = plugin_header_value(main_text, "Description")
     let files_csv = std.text.join(file_rels, "|")
@@ -2806,7 +2806,6 @@ fn handle_plugin_editor(req: http.Request, pairs: Vec<(str, str)>, mut db: bsqli
         if form_get(body_pairs, "_wpnonce") != nonce("edit-plugin_${plugin}", user.id) {
             return html_response(403, render_wp_error("The link you followed has expired."))
         }
-        let status = if plugin_is_active(mut db, plugin.clone())? { "active" } else { "inactive" }
         let label = plugin_name(mut db, plugin.clone())
         let fallback = if file.ends_with(".php") { "<?php\n// ${label} plugin file: ${file}\n" } else { "/* ${label} ${file} */\n" }
         let path = plugin_disk_path(db_path, plugin.clone(), file.clone())
@@ -3221,7 +3220,7 @@ fn wxr_attr(tag: str, name: str) -> str {
 
 fn wxr_import_category(mut db: bsqlite.Database, item: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let marker = "<category domain=\"category\""
-    let start = match try item.find(marker.clone()) {
+    let start = match try item.find(marker) {
         .Ok(i) => i,
         .Err(_) => return 1i64,
     }
@@ -3244,7 +3243,7 @@ fn wxr_import_category(mut db: bsqlite.Database, item: str) -> i64 needs { std.s
             return cats[i].id
         }
     }
-    let final_name = if name.len() > 0u64 { name } else if slug.len() > 0u64 { slug.clone() } else { "Uncategorized".clone() }
+    let final_name = if name.len() > 0u64 { name } else if slug.len() > 0u64 { slug.clone() } else { "Uncategorized" }
     create_category(mut db, final_name, slug, "", 0i64)?
 }
 
@@ -3254,7 +3253,7 @@ fn wxr_item_tags(item: str) -> str {
     let marker = "<category domain=\"post_tag\""
     loop {
         let rem = item[pos..]
-        let si = match try rem.find(marker.clone()) {
+        let si = match try rem.find(marker) {
             .Ok(i) => i,
             .Err(_) => break,
         }
@@ -3282,7 +3281,7 @@ fn wxr_item_tags(item: str) -> str {
 }
 
 fn wxr_post_format(item: str) -> str {
-    let start = match try item.find("<category domain=\"post_format\"".clone()) {
+    let start = match try item.find("<category domain=\"post_format\"") {
         .Ok(i) => i,
         .Err(_) => return "standard",
     }
@@ -3309,13 +3308,13 @@ fn wxr_import_comments(mut db: bsqlite.Database, item: str, post_id: i64, fallba
     let pos = 0u64
     loop {
         let rem = item[pos..]
-        let si = match try rem.find("<wp:comment>".clone()) {
+        let si = match try rem.find("<wp:comment>") {
             .Ok(i) => i,
             .Err(_) => break,
         }
         let at = pos + si + 12u64
         let rem2 = item[at..]
-        let ei = match try rem2.find("</wp:comment>".clone()) {
+        let ei = match try rem2.find("</wp:comment>") {
             .Ok(i) => i,
             .Err(_) => break,
         }
@@ -3329,10 +3328,10 @@ fn wxr_import_comments(mut db: bsqlite.Database, item: str, post_id: i64, fallba
         let approved = wxr_tag(block.clone(), "wp:comment_approved")
         let ctype = wxr_tag(block.clone(), "wp:comment_type")
         let uid = parse_uint(wxr_tag(block.clone(), "wp:comment_user_id"))
-        let final_author = if author.len() == 0u64 { "Anonymous".clone() } else { author }
+        let final_author = if author.len() == 0u64 { "Anonymous" } else { author }
         let final_date = if date.len() == 0u64 { now_utc() } else { date }
-        let final_approved = if approved == "0" || approved == "1" || approved == "spam" || approved == "trash" { approved } else { "1".clone() }
-        let final_type = if ctype.len() == 0u64 { "comment".clone() } else { ctype }
+        let final_approved = if approved == "0" || approved == "1" || approved == "spam" || approved == "trash" { approved } else { "1" }
+        let final_type = if ctype.len() == 0u64 { "comment" } else { ctype }
         let final_uid = if uid > 0i64 { uid } else { fallback_user }
         let _ = create_comment(mut db, post_id, 0i64, final_author, email, url, "127.0.0.1", content, final_approved, final_date, final_uid, final_type)?
     }
@@ -3345,13 +3344,13 @@ fn wxr_import(mut db: bsqlite.Database, xml: str, current_user: i64) -> (i64, i6
     let pos = 0u64
     loop {
         let rem = xml[pos..]
-        let si = match try rem.find("<item>".clone()) {
+        let si = match try rem.find("<item>") {
             .Ok(i) => i,
             .Err(_) => break,
         }
         let item_start = pos + si + 6u64
         let rem2 = xml[item_start..]
-        let ei = match try rem2.find("</item>".clone()) {
+        let ei = match try rem2.find("</item>") {
             .Ok(i) => i,
             .Err(_) => break,
         }
@@ -3369,8 +3368,8 @@ fn wxr_import(mut db: bsqlite.Database, xml: str, current_user: i64) -> (i64, i6
                 let content = wxr_tag(item.clone(), "content:encoded")
                 let excerpt = wxr_tag(item.clone(), "excerpt:encoded")
                 let status_in = wxr_tag(item.clone(), "wp:status").trim().clone()
-                let status = if is_valid_post_status(status_in.clone()) && status_in != "trash" { status_in.clone() } else { "publish".clone() }
-                let post_type = if ptype == "page" { "page".clone() } else { "post".clone() }
+                let status = if is_valid_post_status(status_in.clone()) && status_in != "trash" { status_in.clone() } else { "publish" }
+                let post_type = if ptype == "page" { "page" } else { "post" }
                 let date_in = wxr_tag(item.clone(), "wp:post_date").trim().clone()
                 let date = if date_in.len() > 0u64 { date_in } else { now_utc() }
                 let author_login = wxr_tag(item.clone(), "dc:creator").trim().clone()
@@ -6288,7 +6287,7 @@ fn handle_favicon(mut db: bsqlite.Database, db_path: str) -> http.Response needs
     if raw.len() == 0u64 || raw == "0" {
         return http.Response.text(404, "Not Found")
     }
-    let abs = std.path.join(uploads_base(db_path), "site-icon-32.png".clone())
+    let abs = std.path.join(uploads_base(db_path), "site-icon-32.png")
     match try std.sys.Fs.read(abs) {
         .Ok(bytes) => http.Response.bytes(200u16, bytes).with_content_type("image/png"),
         .Err(_) => http.Response.text(404, "Not Found"),

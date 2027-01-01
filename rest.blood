@@ -1098,7 +1098,7 @@ fn rest_users(
             }
             if method is .Post {
                 let name_in = param_str(body, pairs, is_json, "name", "")
-                let final_name = if name_in.trim().len() == 0u64 { "Application password".clone() } else { name_in.trim().clone() }
+                let final_name = if name_in.trim().len() == 0u64 { "Application password" } else { name_in.trim().clone() }
                 let pw = match try random_app_password() {
                     .Ok(v) => v,
                     .Err(_) => return rest_error(500u16, "rest_application_password_failed", "Could not create application password.", ""),

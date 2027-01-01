@@ -2981,7 +2981,7 @@ pub fn verify_application_password(mut db: bsqlite.Database, login: str, passwor
             .Some(row) => {
                 let id = cell_i64(row, 0)
                 let hash = cell_text(row, 1)
-                if verify_password(hash, clean.clone()) {
+                if verify_password(hash, clean) {
                     matched = id
                 }
             }
