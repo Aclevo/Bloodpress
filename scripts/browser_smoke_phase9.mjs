@@ -127,7 +127,7 @@ async function main() {
     assert(await evaluate(`getComputedStyle(document.querySelector('#health-js-note')).display === 'none'`), 'no-JS note hidden after checks');
     await navigate(`${base}/wp-admin/site-health.php?tab=info`);
     const info = await evaluate('document.body.textContent');
-    for (const t of ['Bloodpress', 'Server', 'Database', 'Uploads', 'Bloodpress version', '7.2', 'Application package version', '0.1.3', 'Blood version', '0.0.28', 'Operating system', 'Kernel version', 'CPU model', 'CPU cores', 'Total memory', 'Free memory', 'Process RAM use', 'Process startup', 'Database engine', 'SQLite 3', 'Database file size', 'Database writable', 'Uploads folder', 'Uploads folder size', 'Uploads folder permissions', 'Uploads folder size limit', 'Site URL scheme', 'HTTP', 'Maximum upload size', '2.0 MB', 'Active theme']) {
+    for (const t of ['Bloodpress', 'Server', 'Database', 'Uploads', 'Bloodpress version', '7.2', 'Application package version', '0.1.3', 'Blood version', '0.0.30', 'Operating system', 'Kernel version', 'CPU model', 'CPU cores', 'Total memory', 'Free memory', 'Process RAM use', 'Process startup', 'Database engine', 'SQLite 3', 'Database file size', 'Database writable', 'Uploads folder', 'Uploads folder size', 'Uploads folder permissions', 'Uploads folder size limit', 'Site URL scheme', 'HTTP', 'Maximum upload size', '2.0 MB', 'Active theme']) {
       assert(info.includes(t), 'site health info ' + t);
     }
     for (const t of ['PHP', '8.3.38', 'Apache', 'utf8mb4', 'MySQL', 'MariaDB']) {

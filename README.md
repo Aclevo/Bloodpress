@@ -27,7 +27,7 @@ Current release: **v0.1.3** — Linux x86_64:
 
 ## How to run it
 
-You need the Blood toolchain, version **0.0.28**, with `blood` on your `PATH`.
+You need the Blood toolchain, version **0.0.30**, with `blood` on your `PATH`.
 
 From the source tree:
 

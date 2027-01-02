@@ -2866,7 +2866,8 @@ fn m26_zip_paths(archive: zip.Archive) -> Vec<str> {
 }
 
 fn read_upload_archive(bytes: Vec<u8>) -> M26Archive {
-    let opts = zip.Options.default()
+    // Bloodpress validates archive paths itself and reports "unsafe files".
+    let opts = zip.Options { validate_paths: false }
     let archive = match try zip.Archive.from_bytes_with(bytes.view_of(), opts) {
         .Ok(a) => a,
         .Err(_) => return M26Archive { files: Vec.new(), err: "The package could not be installed. The file is not a valid .zip archive." }
