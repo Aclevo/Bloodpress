@@ -2,7 +2,7 @@ namespace bloodpress
 
 // Site Health facts. BLOOD_VERSION matches package.lock (dep tag v0.0.30) and `blood -V`.
 pub const BLOOD_VERSION: str = "0.0.30"
-pub const APP_PACKAGE_VERSION: str = "0.1.3"
+pub const APP_PACKAGE_VERSION: str = "0.1.4"
 pub const PRODUCT_VERSION: str = "7.2"
 pub const UPLOADS_SIZE_LIMIT_BYTES: i64 = 1073741824
 pub const SITE_HEALTH_DEBUG_OPTION: str = "bloodpress_debug"
